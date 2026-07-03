@@ -1,0 +1,43 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: llm-gateway-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: llm_gateway
+      TZ: Asia/Shanghai
+    # 宿主 3307 避免与本地 scoop mysql 9.6 的 3306 冲突
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  gateway:
+    build:
+      context: .
+      extra_hosts:
+        # build 阶段解析宿主代理：Clash fake-ip 劫持容器 DNS，需走 host.docker.internal:7890 代理
+        - "host.docker.internal:host-gateway"
+    container_name: llm-gateway
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # 覆盖 application.yml：指向 compose 内的 mysql 服务
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/llm_gateway?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      # 容器调上游走宿主 Clash 代理（容器 DNS 被 fake-ip 劫持，需走代理才能连公网上游）
+      HTTPS_PROXY: http://host.docker.internal:7890
+      HTTP_PROXY: http://host.docker.internal:7890
+      NO_PROXY: localhost,127.0.0.1,mysql
+    ports:
+      - "8080:8080"
+
+volumes:
+  mysql_data:

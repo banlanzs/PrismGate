@@ -1,0 +1,17 @@
+.claude/
+CLAUDE.md
+DESIGN.md
+
+# Maven / Java
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.class
+*.log
+*.iml
+.idea/
+.vscode/
+HELP.md
+.mvn/
+mvnw
+mvnw.cmd
+.DS_Store

@@ -1,0 +1,27 @@
+<settings>
+  <mirrors>
+    <mirror>
+      <id>aliyun</id>
+      <mirrorOf>central</mirrorOf>
+      <url>https://maven.aliyun.com/repository/public</url>
+    </mirror>
+  </mirrors>
+  <proxies>
+    <proxy>
+      <id>clash-http</id>
+      <active>true</active>
+      <protocol>http</protocol>
+      <host>host.docker.internal</host>
+      <port>7890</port>
+      <nonProxyHosts>localhost|127.*|host.docker.internal</nonProxyHosts>
+    </proxy>
+    <proxy>
+      <id>clash-https</id>
+      <active>true</active>
+      <protocol>https</protocol>
+      <host>host.docker.internal</host>
+      <port>7890</port>
+      <nonProxyHosts>localhost|127.*|host.docker.internal</nonProxyHosts>
+    </proxy>
+  </proxies>
+</settings>
