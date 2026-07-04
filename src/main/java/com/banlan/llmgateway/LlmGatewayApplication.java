@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
-@MapperScan("com.banlan.llmgateway.mapper")
+@MapperScan("com.banlan.llmgateway.infra.mapper")
 @EnableScheduling
 public class LlmGatewayApplication {
 

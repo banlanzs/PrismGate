@@ -1,0 +1,67 @@
+package com.banlan.llmgateway.gateway.resilience;
+
+import com.banlan.llmgateway.core.ir.UnifiedChatRequest;
+import com.banlan.llmgateway.core.ir.UnifiedContent;
+import com.banlan.llmgateway.core.ir.UnifiedMessage;
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
+
+/**
+ * 缓存 key 构造: model + messages + config + tools 的稳定 hash.
+ * 仅对请求的"语义内容"hash, 不含无关字段 (stream/用户无关).
+ */
+@Component
+public class CacheKeyBuilder {
+
+    /** 构造缓存 key: model + messages + config + tools 的 SHA-256. */
+    public String build(UnifiedChatRequest req) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("v1:");             // 版本前缀, 缓存格式变更时换
+        sb.append(nullToEmpty(req.getModel())).append("|");
+
+        if (req.getMessages() != null) {
+            for (UnifiedMessage m : req.getMessages()) {
+                sb.append(nullToEmpty(m.getRole())).append(":");
+                if (m.getContents() != null) {
+                    for (UnifiedContent c : m.getContents()) {
+                        sb.append(nullToEmpty(c.getType())).append(",");
+                        sb.append(nullToEmpty(c.getText())).append(",");
+                    }
+                }
+                sb.append("|");
+            }
+        }
+        if (req.getConfig() != null) {
+            sb.append("t=").append(req.getConfig().getTemperature()).append(",");
+            sb.append("m=").append(req.getConfig().getMaxTokens()).append(",");
+            sb.append("p=").append(req.getConfig().getTopP()).append(",");
+            if (req.getConfig().getStop() != null) {
+                sb.append("s=").append(String.join(",", req.getConfig().getStop())).append(",");
+            }
+        }
+        if (req.getTools() != null && !req.getTools().isEmpty()) {
+            // 工具调用响应含 tool_use 不缓存, 但 key 仍含 tools 区分
+            sb.append("tools=").append(req.getTools().size()).append("|");
+        }
+        return sha256(sb.toString());
+    }
+
+    private String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
+    private String sha256(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] hash = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (Exception e) {
+            // 兜底: 直接用 input hashCode (碰撞概率高但能用)
+            return "fallback:" + Integer.toHexString(input.hashCode());
+        }
+    }
+}
