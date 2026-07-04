@@ -29,6 +29,11 @@ public class AdminUiController {
 
     private final AdminService adminService;
 
+    @GetMapping("/landing")
+    public String landing() {
+        return "admin/landing";
+    }
+
     @GetMapping
     public Mono<String> index(Model model) {
         return Mono.zip(
