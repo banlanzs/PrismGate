@@ -36,9 +36,9 @@ public class AuthFilter implements WebFilter {
     private static final String BEARER = "Bearer ";
     public static final String USER_ID_ATTR = "userId";
 
-    // Knife4j / springdoc 白名单
+    // Knife4j / springdoc / 管理后台 UI 白名单
     private static final Set<String> WHITELIST_PREFIX = Set.of(
-            "/swagger-ui", "/v3/api-docs", "/doc.html", "/webjars/", "/favicon.ico"
+            "/swagger-ui", "/v3/api-docs", "/doc.html", "/webjars/", "/favicon.ico", "/admin/ui"
     );
 
     @Override

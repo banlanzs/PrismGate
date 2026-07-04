@@ -1,0 +1,33 @@
+package com.banlan.llmgateway.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.banlan.llmgateway.dto.UsageAggregate;
+import com.banlan.llmgateway.entity.UsageLog;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
+
+public interface UsageLogMapper extends BaseMapper<UsageLog> {
+
+    /** 按 gateway_model 聚合. */
+    @Select("SELECT gateway_model AS groupKey, " +
+            "COUNT(*) AS requestCount, " +
+            "COALESCE(SUM(prompt_tokens), 0) AS totalPromptTokens, " +
+            "COALESCE(SUM(completion_tokens), 0) AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "COALESCE(AVG(latency_ms), 0) AS avgLatencyMs " +
+            "FROM usage_log GROUP BY gateway_model ORDER BY requestCount DESC")
+    List<UsageAggregate> aggregateByModel();
+
+    /** 按 channel_id 聚合. */
+    @Select("SELECT CAST(channel_id AS CHAR) AS groupKey, " +
+            "COUNT(*) AS requestCount, " +
+            "COALESCE(SUM(prompt_tokens), 0) AS totalPromptTokens, " +
+            "COALESCE(SUM(completion_tokens), 0) AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "COALESCE(AVG(latency_ms), 0) AS avgLatencyMs " +
+            "FROM usage_log GROUP BY channel_id ORDER BY requestCount DESC")
+    List<UsageAggregate> aggregateByChannel();
+}

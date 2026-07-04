@@ -21,6 +21,7 @@
         <java.version>21</java.version>
         <mybatis-plus.version>3.5.7</mybatis-plus.version>
         <knife4j.version>4.5.0</knife4j.version>
+        <caffeine.version>3.1.8</caffeine.version>
         <!-- 覆盖 Spring Boot BOM：本地 Java 25 需 Lombok ≥1.18.40（1.18.38 只到 JDK24）；容器内 21 也兼容 -->
         <lombok.version>1.18.40</lombok.version>
     </properties>
@@ -67,11 +68,38 @@
         </dependency>
         -->
 
+        <!-- springdoc OpenAPI 3 + Swagger UI (WebFlux 兼容, 不含 servlet).
+             Knife4j 4.5.0 与 WebFlux 不兼容 (强依赖 servlet), 改用纯 springdoc. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webflux-ui</artifactId>
+            <version>2.6.0</version>
+        </dependency>
+
+        <!-- Thymeleaf: W9.5 管理后台看板 (服务端渲染, WebFlux 兼容, 不引入前端框架) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-thymeleaf</artifactId>
+        </dependency>
+
         <!-- Lombok -->
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
+        </dependency>
+
+        <!-- Caffeine: W8 Prompt 缓存 (IR 响应缓存, TTL 300s) -->
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+            <version>${caffeine.version}</version>
+        </dependency>
+
+        <!-- Redis (reactive): W8.5 用户级限流 (Lua 滑动窗口) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
         </dependency>
 
         <!-- 测试 -->
