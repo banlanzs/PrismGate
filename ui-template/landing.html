@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Gateway — 用任意 SDK，调任意模型</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+  :root {
+    --bg: #fafafa; --surface: #ffffff; --fg: #111111; --fg-2: var(--fg);
+    --muted: #6b6b6b; --meta: var(--muted); --border: #e5e5e5; --border-soft: var(--border);
+    --accent: #2f6feb; --accent-on: #ffffff; --accent-hover: #2558c7; --accent-active: #1e4ba8;
+    --success: #17a34a; --warn: #eab308; --danger: #dc2626;
+    --font-display: "Inter", -apple-system, system-ui, sans-serif;
+    --font-body: "Inter", -apple-system, system-ui, sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", monospace;
+    --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px;
+    --elev-raised: 0 2px 8px rgba(0,0,0,0.08);
+    --focus-ring: 0 0 0 3px rgba(47,111,235,0.3);
+    --motion-fast: 150ms; --motion-base: 200ms; --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  }
+  [data-bs-theme="dark"] {
+    --bg: #0f1117; --surface: #1a1d27; --fg: #e5e5e5; --fg-2: #c8c8c8;
+    --muted: #9ca3af; --meta: #8b8fa3; --border: #2a2d3a; --border-soft: #22252f;
+    --accent: #4d8bff; --accent-on: #0f1117; --accent-hover: #6da0ff; --accent-active: #8db5ff;
+    --success: #22c55e; --warn: #facc15; --danger: #ef4444;
+    --elev-raised: 0 2px 8px rgba(0,0,0,0.3);
+  }
+  * { font-family: var(--font-body); }
+  body { background: var(--bg); color: var(--fg); transition: background var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard); }
+
+  .navbar { background: color-mix(in oklab, var(--surface), transparent 10%); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+  .navbar-brand { font-family: var(--font-display); font-weight: 600; color: var(--fg); }
+  .navbar-brand:hover { color: var(--accent); }
+  .nav-link { color: var(--muted); font-size: 14px; transition: color var(--motion-fast) var(--ease-standard); }
+  .nav-link:hover { color: var(--accent); }
+  .theme-toggle { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: var(--radius-sm); width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all var(--motion-fast) var(--ease-standard); }
+  .theme-toggle:hover { color: var(--fg); border-color: var(--fg); }
+
+  .hero { padding: 100px 0 80px; }
+  .hero h1 { font-family: var(--font-display); font-size: clamp(32px, 5vw, 56px); font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; color: var(--fg); }
+  .hero .lead { font-size: clamp(16px, 2vw, 20px); color: var(--muted); line-height: 1.6; max-width: 560px; }
+  .hero-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--accent); background: color-mix(in oklab, var(--accent), transparent 90%); padding: 6px 14px; border-radius: var(--radius-sm); margin-bottom: 20px; font-weight: 500; }
+
+  .btn-hero { padding: 12px 28px; font-size: 15px; font-weight: 500; border-radius: var(--radius-sm); }
+  .btn-hero-primary { background: var(--accent); color: var(--accent-on); border: none; }
+  .btn-hero-primary:hover { background: var(--accent-hover); color: var(--accent-on); }
+  .btn-hero-secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+  .btn-hero-secondary:hover { border-color: var(--fg); color: var(--fg); }
+
+  .code-block { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 24px; font-family: var(--font-mono); font-size: 13px; line-height: 1.7; overflow-x: auto; }
+  .code-block .comment { color: var(--muted); }
+  .code-block .keyword { color: var(--accent); }
+  .code-block .string { color: var(--success); }
+
+  .feature-card { padding: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); transition: all var(--motion-base) var(--ease-standard); }
+  .feature-card:hover { border-color: color-mix(in oklab, var(--accent), transparent 60%); box-shadow: var(--elev-raised); }
+  .feature-icon { width: 44px; height: 44px; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; font-size: 20px; margin-bottom: 16px; }
+  .feature-card h3 { font-family: var(--font-display); font-size: 18px; font-weight: 600; margin-bottom: 8px; color: var(--fg); }
+  .feature-card p { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.6; }
+
+  .protocol-visual { display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap; padding: 32px 0; }
+  .protocol-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px 20px; font-family: var(--font-mono); font-size: 13px; font-weight: 500; text-align: center; min-width: 120px; }
+  .protocol-arrow { color: var(--accent); font-size: 24px; }
+  .protocol-gateway { background: color-mix(in oklab, var(--accent), transparent 90%); border: 2px solid var(--accent); border-radius: var(--radius-md); padding: 16px 28px; font-weight: 600; color: var(--accent); font-size: 15px; }
+
+  .stat-section { padding: 60px 0; }
+  .stat-number { font-family: var(--font-mono); font-size: 40px; font-weight: 600; color: var(--fg); letter-spacing: -0.02em; }
+  .stat-label { font-size: 14px; color: var(--muted); margin-top: 4px; }
+
+  .step-card { padding: 24px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+  .step-number { width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--accent-on); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; margin-bottom: 12px; }
+  .step-card h4 { font-size: 16px; font-weight: 600; margin-bottom: 6px; color: var(--fg); }
+  .step-card p { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.5; }
+
+  .cta-section { padding: 80px 0; text-align: center; }
+  .cta-section h2 { font-family: var(--font-display); font-size: 32px; font-weight: 600; letter-spacing: -0.01em; }
+  .cta-section p { color: var(--muted); font-size: 16px; max-width: 480px; margin: 12px auto 0; }
+
+  footer { border-top: 1px solid var(--border); padding: 24px 0; font-size: 13px; color: var(--muted); }
+
+  @media (max-width: 768px) {
+    .hero { padding: 60px 0 40px; }
+    .protocol-visual { gap: 10px; }
+    .protocol-box { min-width: 90px; padding: 10px 14px; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="navbar navbar-expand-lg sticky-top" data-od-id="navbar">
+  <div class="container" style="max-width:1100px;">
+    <a class="navbar-brand d-flex align-items-center gap-2" href="index.html">
+      <i class="bi bi-hdd-network"></i> LLM Gateway
+    </a>
+    <div class="d-flex align-items-center gap-3">
+      <a href="#features" class="nav-link d-none d-md-block">功能</a>
+      <a href="#quickstart" class="nav-link d-none d-md-block">快速接入</a>
+      <a href="usage.html" class="nav-link d-none d-lg-block">管理后台</a>
+      <button class="theme-toggle" id="themeToggle" title="切换暗色模式"><i class="bi bi-moon"></i></button>
+    </div>
+  </div>
+</nav>
+
+<!-- Hero -->
+<section class="hero" data-od-id="hero">
+  <div class="container" style="max-width:1100px;">
+    <div class="row align-items-center g-5">
+      <div class="col-lg-6">
+        <div class="hero-badge"><i class="bi bi-lightning-charge"></i> 零代码改动，即刻接入</div>
+        <h1>用任意 SDK，<br>调任意模型</h1>
+        <p class="lead mt-3">LLM Gateway 是多协议 AI API 网关。使用 OpenAI SDK 发请求，网关自动转换协议，调用 Claude、Gemini 等模型。支持 3 种协议、9 种组合互转。</p>
+        <div class="d-flex gap-3 mt-4 flex-wrap">
+          <a href="#quickstart" class="btn btn-hero btn-hero-primary">快速接入</a>
+          <a href="usage.html" class="btn btn-hero btn-hero-secondary">查看管理后台</a>
+        </div>
+      </div>
+      <div class="col-lg-6">
+        <div class="code-block">
+          <span class="comment">// 用 OpenAI SDK 调用 Claude — 零代码改动</span><br>
+          <span class="keyword">from</span> openai <span class="keyword">import</span> OpenAI<br><br>
+          client = OpenAI(<br>
+          &nbsp;&nbsp;base_url=<span class="string">"https://gw.example.com/v1"</span>,<br>
+          &nbsp;&nbsp;api_key=<span class="string">"gw-live-your-key"</span><br>
+          )<br><br>
+          response = client.chat.completions.create(<br>
+          &nbsp;&nbsp;model=<span class="string">"claude-3.5-sonnet"</span>,<br>
+          &nbsp;&nbsp;messages=[{<span class="string">"role"</span>: <span class="string">"user"</span>, <span class="string">"content"</span>: <span class="string">"你好"</span>}]<br>
+          )<br>
+          <span class="comment"># 网关自动将 OpenAI 格式转换为 Anthropic 格式</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Protocol Visual -->
+<section class="py-5" data-od-id="protocol-visual">
+  <div class="container" style="max-width:1100px;">
+    <div class="protocol-visual">
+      <div class="protocol-box">
+        <div style="color:var(--muted);font-size:11px;margin-bottom:4px;">SDK 输入</div>
+        OpenAI
+      </div>
+      <div class="protocol-box">
+        <div style="color:var(--muted);font-size:11px;margin-bottom:4px;">SDK 输入</div>
+        Anthropic
+      </div>
+      <div class="protocol-box">
+        <div style="color:var(--muted);font-size:11px;margin-bottom:4px;">SDK 输入</div>
+        Gemini
+      </div>
+      <span class="protocol-arrow"><i class="bi bi-arrow-right"></i></span>
+      <div class="protocol-gateway">
+        <i class="bi bi-arrows-angle-expand me-2"></i>LLM Gateway
+      </div>
+      <span class="protocol-arrow"><i class="bi bi-arrow-right"></i></span>
+      <div class="protocol-box">
+        <div style="color:var(--muted);font-size:11px;margin-bottom:4px;">模型输出</div>
+        任意模型
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Features -->
+<section id="features" class="py-5" data-od-id="features">
+  <div class="container" style="max-width:1100px;">
+    <h2 style="font-family:var(--font-display);font-size:28px;font-weight:600;text-align:center;margin-bottom:8px;">核心能力</h2>
+    <p style="text-align:center;color:var(--muted);font-size:15px;margin-bottom:40px;">一个网关，统一所有 AI 模型调用</p>
+    <div class="row g-4">
+      <div class="col-md-4">
+        <div class="feature-card" data-od-id="feature-protocol">
+          <div class="feature-icon" style="background:color-mix(in oklab, var(--accent), transparent 90%);color:var(--accent);">
+            <i class="bi bi-arrow-left-right"></i>
+          </div>
+          <h3>协议自动转换</h3>
+          <p>支持 OpenAI、Anthropic、Gemini 三种协议，9 种组合互转。使用原有 SDK 即可调用任意模型，无需修改代码。</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="feature-card" data-od-id="feature-manage">
+          <div class="feature-icon" style="background:color-mix(in oklab, var(--success), transparent 90%);color:var(--success);">
+            <i class="bi bi-sliders2"></i>
+          </div>
+          <h3>渠道管理</h3>
+          <p>配置多个上游 AI 服务，设置优先级和熔断策略。API Key 加密存储，支持按渠道限流和故障自动切换。</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="feature-card" data-od-id="feature-monitor">
+          <div class="feature-icon" style="background:color-mix(in oklab, var(--warn), transparent 90%);color:var(--warn);">
+            <i class="bi bi-graph-up-arrow"></i>
+          </div>
+          <h3>用量监控</h3>
+          <p>实时查看请求量、Token 消耗、成功率和延迟分布。按用户、模型、渠道多维度聚合统计。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Stats -->
+<section class="stat-section" data-od-id="stats">
+  <div class="container" style="max-width:1100px;">
+    <div class="row g-4 text-center">
+      <div class="col-6 col-md-3">
+        <div class="stat-number">3</div>
+        <div class="stat-label">支持协议</div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="stat-number">9</div>
+        <div class="stat-label">协议转换组合</div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="stat-number">&lt;5ms</div>
+        <div class="stat-label">网关额外延迟</div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="stat-number">99.9%</div>
+        <div class="stat-label">可用性 SLA</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Quick Start -->
+<section id="quickstart" class="py-5" data-od-id="quickstart">
+  <div class="container" style="max-width:1100px;">
+    <h2 style="font-family:var(--font-display);font-size:28px;font-weight:600;text-align:center;margin-bottom:8px;">3 分钟接入</h2>
+    <p style="text-align:center;color:var(--muted);font-size:15px;margin-bottom:40px;">只需三步，即可通过网关调用任意 AI 模型</p>
+    <div class="row g-4">
+      <div class="col-md-4">
+        <div class="step-card" data-od-id="step-1">
+          <div class="step-number">1</div>
+          <h4>创建 API Key</h4>
+          <p>在管理后台创建用户并生成 API Key。支持配置速率限制和 Token 配额。</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="step-card" data-od-id="step-2">
+          <div class="step-number">2</div>
+          <h4>配置上游渠道</h4>
+          <p>添加你的 AI 服务渠道（OpenAI、Anthropic 等），设置 API Key 和优先级。</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="step-card" data-od-id="step-3">
+          <div class="step-number">3</div>
+          <h4>替换 Base URL</h4>
+          <p>将 SDK 的 base_url 指向网关地址，其他代码保持不变。即刻开始调用任意模型。</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Code Examples -->
+    <div class="row g-4 mt-4">
+      <div class="col-lg-6">
+        <div class="card p-4" data-od-id="code-python">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <i class="bi bi-filetype-python" style="font-size:18px;color:var(--accent);"></i>
+            <span style="font-weight:600;font-size:14px;">Python · OpenAI SDK</span>
+          </div>
+          <div class="code-block" style="border:none;padding:0;">
+<span class="keyword">from</span> openai <span class="keyword">import</span> OpenAI
+
+client = OpenAI(
+&nbsp;&nbsp;base_url=<span class="string">"https://gw.example.com/v1"</span>,
+&nbsp;&nbsp;api_key=<span class="string">"gw-live-your-key"</span>
+)
+
+<span class="comment"># 调用 Claude</span>
+r = client.chat.completions.create(
+&nbsp;&nbsp;model=<span class="string">"claude-3.5-sonnet"</span>,
+&nbsp;&nbsp;messages=[{<span class="string">"role"</span>: <span class="string">"user"</span>, <span class="string">"content"</span>: <span class="string">"Hello"</span>}]
+)
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-6">
+        <div class="card p-4" data-od-id="code-curl">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <i class="bi bi-terminal" style="font-size:18px;color:var(--accent);"></i>
+            <span style="font-weight:600;font-size:14px;">cURL · 直接调用</span>
+          </div>
+          <div class="code-block" style="border:none;padding:0;">
+curl https://gw.example.com/v1/chat/completions \
+&nbsp;&nbsp;-H <span class="string">"Authorization: Bearer gw-live-your-key"</span> \
+&nbsp;&nbsp;-H <span class="string">"Content-Type: application/json"</span> \
+&nbsp;&nbsp;-d <span class="string">'{
+&nbsp;&nbsp;&nbsp;&nbsp;"model": "gemini-1.5-pro",
+&nbsp;&nbsp;&nbsp;&nbsp;"messages": [
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;{"role": "user", "content": "Hello"}
+&nbsp;&nbsp;&nbsp;&nbsp;]
+&nbsp;&nbsp;}'</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- CTA -->
+<section class="cta-section" data-od-id="cta">
+  <div class="container" style="max-width:600px;">
+    <h2>开始使用 LLM Gateway</h2>
+    <p>统一你的 AI 模型调用，零代码改动接入任意 SDK。</p>
+    <div class="d-flex gap-3 justify-content-center mt-4 flex-wrap">
+      <a href="channels.html" class="btn btn-hero btn-hero-primary">进入管理后台</a>
+      <a href="index.html" class="btn btn-hero btn-hero-secondary">查看项目导航</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container" style="max-width:1100px;">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <span>LLM Gateway — 多协议 AI API 网关</span>
+      <span>用任意 SDK，调任意模型</span>
+    </div>
+  </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+const html = document.documentElement;
+const toggle = document.getElementById('themeToggle');
+const saved = localStorage.getItem('llm-gw-theme');
+if (saved) html.setAttribute('data-bs-theme', saved);
+updateIcon();
+toggle.addEventListener('click', () => {
+  const next = html.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
+  html.setAttribute('data-bs-theme', next);
+  localStorage.setItem('llm-gw-theme', next);
+  updateIcon();
+});
+function updateIcon() {
+  toggle.innerHTML = html.getAttribute('data-bs-theme') === 'dark' ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
+}
+</script>
+</body>
+</html>

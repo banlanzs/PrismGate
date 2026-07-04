@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>用量统计 — LLM Gateway</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+  :root {
+    --bg: #fafafa; --surface: #ffffff; --fg: #111111; --fg-2: var(--fg);
+    --muted: #6b6b6b; --meta: var(--muted); --border: #e5e5e5; --border-soft: var(--border);
+    --accent: #2f6feb; --accent-on: #ffffff; --accent-hover: #2558c7; --accent-active: #1e4ba8;
+    --success: #17a34a; --warn: #eab308; --danger: #dc2626;
+    --font-display: "Inter", -apple-system, system-ui, sans-serif;
+    --font-body: "Inter", -apple-system, system-ui, sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", monospace;
+    --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px;
+    --elev-raised: 0 2px 8px rgba(0,0,0,0.08);
+    --focus-ring: 0 0 0 3px rgba(47,111,235,0.3);
+    --motion-fast: 150ms; --motion-base: 200ms; --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  }
+  [data-bs-theme="dark"] {
+    --bg: #0f1117; --surface: #1a1d27; --fg: #e5e5e5; --fg-2: #c8c8c8;
+    --muted: #9ca3af; --meta: #8b8fa3; --border: #2a2d3a; --border-soft: #22252f;
+    --accent: #4d8bff; --accent-on: #0f1117; --accent-hover: #6da0ff; --accent-active: #8db5ff;
+    --success: #22c55e; --warn: #facc15; --danger: #ef4444;
+    --elev-raised: 0 2px 8px rgba(0,0,0,0.3);
+  }
+  * { font-family: var(--font-body); }
+  body { background: var(--bg); color: var(--fg); transition: background var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard); }
+  .navbar { background: var(--surface); border-bottom: 1px solid var(--border); }
+  .navbar-brand { font-family: var(--font-display); font-weight: 600; color: var(--fg); }
+  .navbar-brand:hover { color: var(--accent); }
+  .nav-link { color: var(--muted); font-size: 14px; transition: color var(--motion-fast) var(--ease-standard); }
+  .nav-link:hover, .nav-link.active { color: var(--accent); }
+  .nav-link.active { font-weight: 500; }
+  .sidebar { background: var(--surface); border-right: 1px solid var(--border); min-height: calc(100vh - 56px); }
+  .sidebar .nav-link { padding: 10px 20px; font-size: 14px; color: var(--muted); border-radius: var(--radius-sm); margin: 2px 12px; }
+  .sidebar .nav-link:hover { background: color-mix(in oklab, var(--accent), transparent 92%); color: var(--fg); }
+  .sidebar .nav-link.active { background: color-mix(in oklab, var(--accent), transparent 88%); color: var(--accent); font-weight: 500; }
+  .sidebar .nav-link i { width: 20px; text-align: center; margin-right: 10px; }
+  .page-header h1 { font-family: var(--font-display); font-size: 24px; font-weight: 600; color: var(--fg); margin: 0; }
+  .page-header p { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+  .stat-card { padding: 20px; }
+  .stat-card .stat-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .stat-card .stat-value { font-family: var(--font-mono); font-size: 28px; font-weight: 600; color: var(--fg); margin-top: 6px; letter-spacing: -0.02em; }
+  .stat-card .stat-change { font-size: 12px; margin-top: 4px; }
+  .stat-card .stat-change.up { color: var(--success); }
+  .stat-card .stat-change.down { color: var(--danger); }
+  .table { --bs-table-bg: transparent; font-size: 14px; }
+  .table thead th { font-weight: 500; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--border); padding: 12px 16px; }
+  .table tbody td { padding: 12px 16px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; color: var(--fg); }
+  .table tbody tr:last-child td { border-bottom: none; }
+  .table tbody tr:hover { background: color-mix(in oklab, var(--accent), transparent 96%); }
+  .theme-toggle { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: var(--radius-sm); width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all var(--motion-fast) var(--ease-standard); }
+  .theme-toggle:hover { color: var(--fg); border-color: var(--fg); }
+  .btn-outline-secondary { border-color: var(--border); color: var(--muted); border-radius: var(--radius-sm); font-size: 14px; }
+  .btn-outline-secondary:hover { background: color-mix(in oklab, var(--fg), transparent 95%); border-color: var(--border); color: var(--fg); }
+  .badge-status { font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: var(--radius-sm); }
+  .badge-success { background: color-mix(in oklab, var(--success), transparent 88%); color: var(--success); }
+  .badge-warn { background: color-mix(in oklab, var(--warn), transparent 88%); color: var(--warn); }
+  .badge-danger { background: color-mix(in oklab, var(--danger), transparent 88%); color: var(--danger); }
+  .chart-container { position: relative; height: 260px; }
+  .chart-bar { display: flex; align-items: flex-end; gap: 6px; height: 200px; padding-top: 20px; }
+  .chart-bar-item { flex: 1; border-radius: 4px 4px 0 0; transition: all var(--motion-fast) var(--ease-standard); cursor: pointer; position: relative; min-width: 20px; }
+  .chart-bar-item:hover { opacity: 0.8; }
+  .chart-bar-item .bar-tooltip { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 4px 8px; border-radius: 4px; font-size: 11px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.2s; margin-bottom: 4px; }
+  .chart-bar-item:hover .bar-tooltip { opacity: 1; }
+  .chart-labels { display: flex; gap: 6px; margin-top: 8px; }
+  .chart-labels span { flex: 1; text-align: center; font-size: 11px; color: var(--muted); }
+  .model-bar { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+  .model-bar .bar-track { flex: 1; height: 8px; background: color-mix(in oklab, var(--fg), transparent 92%); border-radius: 4px; overflow: hidden; }
+  .model-bar .bar-fill { height: 100%; border-radius: 4px; transition: width 0.6s var(--ease-standard); }
+  @media (max-width: 768px) {
+    .sidebar { display: none; }
+    .stat-card .stat-value { font-size: 22px; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-lg sticky-top" data-od-id="navbar">
+  <div class="container-fluid px-4">
+    <a class="navbar-brand d-flex align-items-center gap-2" href="index.html">
+      <i class="bi bi-hdd-network"></i> LLM Gateway
+    </a>
+    <div class="d-flex align-items-center gap-3">
+      <a href="landing.html" class="nav-link d-none d-lg-block">文档</a>
+      <button class="theme-toggle" id="themeToggle" title="切换暗色模式"><i class="bi bi-moon"></i></button>
+      <div class="dropdown">
+        <button class="btn btn-outline-secondary dropdown-toggle d-flex align-items-center gap-2" data-bs-toggle="dropdown" style="font-size:13px;">
+          <i class="bi bi-person-circle"></i> admin
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+          <li><a class="dropdown-item" href="#">个人设置</a></li>
+          <li><hr class="dropdown-divider"></li>
+          <li><a class="dropdown-item text-danger" href="#">退出登录</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</nav>
+
+<div class="d-flex">
+  <aside class="sidebar d-none d-md-block" style="width:240px;" data-od-id="sidebar">
+    <nav class="nav flex-column pt-3">
+      <a class="nav-link active" href="usage.html"><i class="bi bi-bar-chart-line"></i>用量统计</a>
+      <a class="nav-link" href="channels.html"><i class="bi bi-diagram-3"></i>渠道管理</a>
+      <a class="nav-link" href="users.html"><i class="bi bi-people"></i>用户管理</a>
+      <hr class="mx-3 my-2" style="border-color:var(--border);">
+      <a class="nav-link" href="index.html"><i class="bi bi-grid"></i>项目导航</a>
+    </nav>
+  </aside>
+
+  <main class="flex-grow-1 p-4" style="min-height:calc(100vh - 56px);" data-od-id="main-content">
+    <div class="page-header d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+      <div>
+        <h1>用量统计</h1>
+        <p>查看请求量、Token 消耗和各渠道/模型使用情况</p>
+      </div>
+      <div class="d-flex gap-2">
+        <select class="form-select" style="width:auto;font-size:13px;" id="timeRange">
+          <option value="7d">最近 7 天</option>
+          <option value="30d" selected>最近 30 天</option>
+          <option value="90d">最近 90 天</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Stat Cards -->
+    <div class="row g-3 mb-4" data-od-id="stat-cards">
+      <div class="col-sm-6 col-lg-3">
+        <div class="card stat-card">
+          <div class="stat-label">总请求数</div>
+          <div class="stat-value">127,483</div>
+          <div class="stat-change up"><i class="bi bi-arrow-up-short"></i>+12.3% 较上月</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card stat-card">
+          <div class="stat-label">总 Token 消耗</div>
+          <div class="stat-value">48.2M</div>
+          <div class="stat-change up"><i class="bi bi-arrow-up-short"></i>+8.7% 较上月</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card stat-card">
+          <div class="stat-label">平均成功率</div>
+          <div class="stat-value" style="color:var(--success);">98.6%</div>
+          <div class="stat-change down"><i class="bi bi-arrow-down-short"></i>-0.4% 较上月</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card stat-card">
+          <div class="stat-label">平均延迟</div>
+          <div class="stat-value">342<span style="font-size:16px;font-weight:400;color:var(--muted);">ms</span></div>
+          <div class="stat-change up"><i class="bi bi-arrow-up-short"></i>+15ms 较上月</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+      <!-- Request Volume Chart -->
+      <div class="col-lg-8">
+        <div class="card p-4" data-od-id="request-chart">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h6 style="font-weight:600;font-size:14px;margin:0;">每日请求量</h6>
+            <div class="d-flex gap-3" style="font-size:12px;color:var(--muted);">
+              <span><i class="bi bi-square-fill" style="color:var(--accent);font-size:8px;vertical-align:middle;"></i> 成功</span>
+              <span><i class="bi bi-square-fill" style="color:var(--danger);font-size:8px;vertical-align:middle;"></i> 失败</span>
+            </div>
+          </div>
+          <div class="chart-container">
+            <div class="chart-bar" id="requestChart"></div>
+            <div class="chart-labels" id="chartLabels"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Model Distribution -->
+      <div class="col-lg-4">
+        <div class="card p-4" data-od-id="model-distribution">
+          <h6 style="font-weight:600;font-size:14px;margin:0 0 16px;">模型请求分布</h6>
+          <div id="modelBars">
+            <div class="model-bar">
+              <span style="font-size:13px;min-width:120px;">GPT-4o</span>
+              <div class="bar-track"><div class="bar-fill" style="width:42%;background:var(--accent);"></div></div>
+              <span style="font-family:var(--font-mono);font-size:12px;color:var(--muted);min-width:40px;text-align:right;">42%</span>
+            </div>
+            <div class="model-bar">
+              <span style="font-size:13px;min-width:120px;">Claude 3.5</span>
+              <div class="bar-track"><div class="bar-fill" style="width:28%;background:color-mix(in oklab, var(--accent), white 30%);"></div></div>
+              <span style="font-family:var(--font-mono);font-size:12px;color:var(--muted);min-width:40px;text-align:right;">28%</span>
+            </div>
+            <div class="model-bar">
+              <span style="font-size:13px;min-width:120px;">GPT-4o-mini</span>
+              <div class="bar-track"><div class="bar-fill" style="width:18%;background:color-mix(in oklab, var(--accent), white 50%);"></div></div>
+              <span style="font-family:var(--font-mono);font-size:12px;color:var(--muted);min-width:40px;text-align:right;">18%</span>
+            </div>
+            <div class="model-bar">
+              <span style="font-size:13px;min-width:120px;">Gemini 1.5</span>
+              <div class="bar-track"><div class="bar-fill" style="width:8%;background:color-mix(in oklab, var(--accent), white 70%);"></div></div>
+              <span style="font-family:var(--font-mono);font-size:12px;color:var(--muted);min-width:40px;text-align:right;">8%</span>
+            </div>
+            <div class="model-bar">
+              <span style="font-size:13px;min-width:120px;">其他</span>
+              <div class="bar-track"><div class="bar-fill" style="width:4%;background:var(--muted);"></div></div>
+              <span style="font-family:var(--font-mono);font-size:12px;color:var(--muted);min-width:40px;text-align:right;">4%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Channel Performance -->
+    <div class="row g-3 mb-4">
+      <div class="col-lg-6">
+        <div class="card p-4" data-od-id="channel-perf">
+          <h6 style="font-weight:600;font-size:14px;margin:0 0 16px;">渠道性能</h6>
+          <div class="table-responsive">
+            <table class="table mb-0">
+              <thead>
+                <tr><th>渠道</th><th>请求数</th><th>成功率</th><th>平均延迟</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="fw-medium">OpenAI 主力</span></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">52,340</td>
+                  <td><span style="color:var(--success);font-family:var(--font-mono);font-size:13px;">99.7%</span></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">280ms</td>
+                </tr>
+                <tr>
+                  <td><span class="fw-medium">Claude 生产</span></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">38,210</td>
+                  <td><span style="color:var(--success);font-family:var(--font-mono);font-size:13px;">99.2%</span></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">420ms</td>
+                </tr>
+                <tr>
+                  <td><span class="fw-medium">Gemini 备用</span></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">18,933</td>
+                  <td><span style="color:var(--success);font-family:var(--font-mono);font-size:13px;">98.8%</span></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">310ms</td>
+                </tr>
+                <tr>
+                  <td><span class="fw-medium">Claude Haiku</span></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">12,400</td>
+                  <td><span style="color:var(--warn);font-family:var(--font-mono);font-size:13px;">76.3%</span></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">180ms</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Protocol Distribution -->
+      <div class="col-lg-6">
+        <div class="card p-4" data-od-id="protocol-dist">
+          <h6 style="font-weight:600;font-size:14px;margin:0 0 16px;">协议转换统计</h6>
+          <div class="table-responsive">
+            <table class="table mb-0">
+              <thead>
+                <tr><th>输入协议</th><th>输出协议</th><th>请求数</th><th>占比</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code style="font-size:12px;background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 6px;border-radius:3px;">OpenAI</code></td>
+                  <td><code style="font-size:12px;background:color-mix(in oklab,var(--success),transparent 90%);color:var(--success);padding:2px 6px;border-radius:3px;">Anthropic</code></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">45,210</td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">35.5%</td>
+                </tr>
+                <tr>
+                  <td><code style="font-size:12px;background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 6px;border-radius:3px;">OpenAI</code></td>
+                  <td><code style="font-size:12px;background:color-mix(in oklab,var(--success),transparent 90%);color:var(--success);padding:2px 6px;border-radius:3px;">Gemini</code></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">18,933</td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">14.8%</td>
+                </tr>
+                <tr>
+                  <td><code style="font-size:12px;background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 6px;border-radius:3px;">OpenAI</code></td>
+                  <td><code style="font-size:12px;background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 6px;border-radius:3px;">OpenAI</code></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">52,340</td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">41.0%</td>
+                </tr>
+                <tr>
+                  <td><code style="font-size:12px;background:color-mix(in oklab,var(--warn),transparent 90%);color:var(--warn);padding:2px 6px;border-radius:3px;">Anthropic</code></td>
+                  <td><code style="font-size:12px;background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 6px;border-radius:3px;">OpenAI</code></td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">11,000</td>
+                  <td style="font-family:var(--font-mono);font-size:13px;">8.6%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recent Requests -->
+    <div class="card" data-od-id="recent-requests">
+      <div class="d-flex justify-content-between align-items-center p-4 pb-0">
+        <h6 style="font-weight:600;font-size:14px;margin:0;">最近请求</h6>
+        <button class="btn btn-sm btn-outline-secondary"><i class="bi bi-download me-1"></i>导出 CSV</button>
+      </div>
+      <div class="table-responsive p-3 pt-2">
+        <table class="table mb-0">
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>用户</th>
+              <th>模型</th>
+              <th>输入 → 输出协议</th>
+              <th>Token</th>
+              <th>延迟</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">14:32:18</td>
+              <td style="font-size:13px;">张伟</td>
+              <td><span style="font-size:13px;">GPT-4o</span></td>
+              <td style="font-size:12px;"><code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code> → <code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code></td>
+              <td style="font-family:var(--font-mono);font-size:12px;">1,247</td>
+              <td style="font-family:var(--font-mono);font-size:12px;">283ms</td>
+              <td><span class="badge-status badge-success">200</span></td>
+            </tr>
+            <tr>
+              <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">14:31:55</td>
+              <td style="font-size:13px;">刘娜</td>
+              <td><span style="font-size:13px;">Claude 3.5 Sonnet</span></td>
+              <td style="font-size:12px;"><code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code> → <code style="background:color-mix(in oklab,var(--success),transparent 90%);color:var(--success);padding:2px 5px;border-radius:3px;">Anthropic</code></td>
+              <td style="font-family:var(--font-mono);font-size:12px;">3,891</td>
+              <td style="font-family:var(--font-mono);font-size:12px;">512ms</td>
+              <td><span class="badge-status badge-success">200</span></td>
+            </tr>
+            <tr>
+              <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">14:31:42</td>
+              <td style="font-size:13px;">王开发</td>
+              <td><span style="font-size:13px;">Gemini 1.5 Pro</span></td>
+              <td style="font-size:12px;"><code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code> → <code style="background:color-mix(in oklab,var(--warn),transparent 90%);color:var(--warn);padding:2px 5px;border-radius:3px;">Gemini</code></td>
+              <td style="font-family:var(--font-mono);font-size:12px;">2,105</td>
+              <td style="font-family:var(--font-mono);font-size:12px;">298ms</td>
+              <td><span class="badge-status badge-success">200</span></td>
+            </tr>
+            <tr>
+              <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">14:31:20</td>
+              <td style="font-size:13px;">陈 ML</td>
+              <td><span style="font-size:13px;">Claude 3 Haiku</span></td>
+              <td style="font-size:12px;"><code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code> → <code style="background:color-mix(in oklab,var(--success),transparent 90%);color:var(--success);padding:2px 5px;border-radius:3px;">Anthropic</code></td>
+              <td style="font-family:var(--font-mono);font-size:12px;">—</td>
+              <td style="font-family:var(--font-mono);font-size:12px;">—</td>
+              <td><span class="badge-status badge-danger">429</span></td>
+            </tr>
+            <tr>
+              <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">14:30:58</td>
+              <td style="font-size:13px;">张伟</td>
+              <td><span style="font-size:13px;">GPT-4o-mini</span></td>
+              <td style="font-size:12px;"><code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code> → <code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code></td>
+              <td style="font-family:var(--font-mono);font-size:12px;">856</td>
+              <td style="font-family:var(--font-mono);font-size:12px;">145ms</td>
+              <td><span class="badge-status badge-success">200</span></td>
+            </tr>
+            <tr>
+              <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">14:30:31</td>
+              <td style="font-size:13px;">刘娜</td>
+              <td><span style="font-size:13px;">GPT-4o</span></td>
+              <td style="font-size:12px;"><code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code> → <code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">OpenAI</code></td>
+              <td style="font-family:var(--font-mono);font-size:12px;">2,340</td>
+              <td style="font-family:var(--font-mono);font-size:12px;">301ms</td>
+              <td><span class="badge-status badge-success">200</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+const html = document.documentElement;
+const toggle = document.getElementById('themeToggle');
+const saved = localStorage.getItem('llm-gw-theme');
+if (saved) html.setAttribute('data-bs-theme', saved);
+updateIcon();
+toggle.addEventListener('click', () => {
+  const next = html.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
+  html.setAttribute('data-bs-theme', next);
+  localStorage.setItem('llm-gw-theme', next);
+  updateIcon();
+});
+function updateIcon() {
+  toggle.innerHTML = html.getAttribute('data-bs-theme') === 'dark' ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
+}
+
+// Generate chart bars
+const chartData = [
+  {d:'06/05',v:3200,f:45},{d:'06/06',v:4100,f:38},{d:'06/07',v:3800,f:52},
+  {d:'06/08',v:4500,f:41},{d:'06/09',v:5200,f:35},{d:'06/10',v:4800,f:28},
+  {d:'06/11',v:3900,f:62},{d:'06/12',v:4200,f:33},{d:'06/13',v:5800,f:47},
+  {d:'06/14',v:6100,f:39},{d:'06/15',v:4300,f:55},{d:'06/16',v:4700,f:31},
+  {d:'06/17',v:5500,f:42},{d:'06/18',v:5100,f:36}
+];
+const maxV = Math.max(...chartData.map(d => d.v));
+const chart = document.getElementById('requestChart');
+const labels = document.getElementById('chartLabels');
+chartData.forEach(d => {
+  const h = (d.v / maxV) * 180;
+  const fh = (d.f / maxV) * 180;
+  chart.innerHTML += `<div class="chart-bar-item" style="height:${h}px;background:var(--accent);"><div class="bar-tooltip">${d.d}: ${d.v.toLocaleString()} 请求</div></div>`;
+  labels.innerHTML += `<span>${d.d.slice(5)}</span>`;
+});
+</script>
+</body>
+</html>

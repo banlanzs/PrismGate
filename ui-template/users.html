@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>用户管理 — LLM Gateway</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+  :root {
+    --bg: #fafafa; --surface: #ffffff; --fg: #111111; --fg-2: var(--fg);
+    --muted: #6b6b6b; --meta: var(--muted); --border: #e5e5e5; --border-soft: var(--border);
+    --accent: #2f6feb; --accent-on: #ffffff; --accent-hover: #2558c7; --accent-active: #1e4ba8;
+    --success: #17a34a; --warn: #eab308; --danger: #dc2626;
+    --font-display: "Inter", -apple-system, system-ui, sans-serif;
+    --font-body: "Inter", -apple-system, system-ui, sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", monospace;
+    --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px;
+    --elev-raised: 0 2px 8px rgba(0,0,0,0.08);
+    --focus-ring: 0 0 0 3px rgba(47,111,235,0.3);
+    --motion-fast: 150ms; --motion-base: 200ms; --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  }
+  [data-bs-theme="dark"] {
+    --bg: #0f1117; --surface: #1a1d27; --fg: #e5e5e5; --fg-2: #c8c8c8;
+    --muted: #9ca3af; --meta: #8b8fa3; --border: #2a2d3a; --border-soft: #22252f;
+    --accent: #4d8bff; --accent-on: #0f1117; --accent-hover: #6da0ff; --accent-active: #8db5ff;
+    --success: #22c55e; --warn: #facc15; --danger: #ef4444;
+    --elev-raised: 0 2px 8px rgba(0,0,0,0.3);
+  }
+  * { font-family: var(--font-body); }
+  body { background: var(--bg); color: var(--fg); transition: background var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard); }
+  .navbar { background: var(--surface); border-bottom: 1px solid var(--border); }
+  .navbar-brand { font-family: var(--font-display); font-weight: 600; color: var(--fg); }
+  .navbar-brand:hover { color: var(--accent); }
+  .nav-link { color: var(--muted); font-size: 14px; transition: color var(--motion-fast) var(--ease-standard); }
+  .nav-link:hover, .nav-link.active { color: var(--accent); }
+  .nav-link.active { font-weight: 500; }
+  .sidebar { background: var(--surface); border-right: 1px solid var(--border); min-height: calc(100vh - 56px); }
+  .sidebar .nav-link { padding: 10px 20px; font-size: 14px; color: var(--muted); border-radius: var(--radius-sm); margin: 2px 12px; }
+  .sidebar .nav-link:hover { background: color-mix(in oklab, var(--accent), transparent 92%); color: var(--fg); }
+  .sidebar .nav-link.active { background: color-mix(in oklab, var(--accent), transparent 88%); color: var(--accent); font-weight: 500; }
+  .sidebar .nav-link i { width: 20px; text-align: center; margin-right: 10px; }
+  .page-header h1 { font-family: var(--font-display); font-size: 24px; font-weight: 600; color: var(--fg); margin: 0; }
+  .page-header p { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+  .table { --bs-table-bg: transparent; font-size: 14px; }
+  .table thead th { font-weight: 500; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--border); padding: 12px 16px; }
+  .table tbody td { padding: 14px 16px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; color: var(--fg); }
+  .table tbody tr:last-child td { border-bottom: none; }
+  .table tbody tr:hover { background: color-mix(in oklab, var(--accent), transparent 96%); }
+  .badge-status { font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: var(--radius-sm); }
+  .badge-active { background: color-mix(in oklab, var(--success), transparent 88%); color: var(--success); }
+  .badge-suspended { background: color-mix(in oklab, var(--danger), transparent 88%); color: var(--danger); }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-on); border-radius: var(--radius-sm); font-size: 14px; font-weight: 500; transition: all var(--motion-fast) var(--ease-standard); }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-outline-secondary { border-color: var(--border); color: var(--muted); border-radius: var(--radius-sm); font-size: 14px; }
+  .btn-outline-secondary:hover { background: color-mix(in oklab, var(--fg), transparent 95%); border-color: var(--border); color: var(--fg); }
+  .form-control, .form-select { background: var(--surface); border-color: var(--border); color: var(--fg); border-radius: var(--radius-sm); font-size: 14px; }
+  .form-control:focus, .form-select:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
+  .form-label { font-size: 14px; font-weight: 500; color: var(--fg); }
+  .form-text { font-size: 12px; color: var(--muted); }
+  .modal-content { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  .modal-header { border-bottom: 1px solid var(--border); }
+  .modal-footer { border-top: 1px solid var(--border); }
+  .theme-toggle { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: var(--radius-sm); width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all var(--motion-fast) var(--ease-standard); }
+  .theme-toggle:hover { color: var(--fg); border-color: var(--fg); }
+  .api-key-cell { font-family: var(--font-mono); font-size: 12px; }
+  .api-key-cell code { background: color-mix(in oklab, var(--accent), transparent 92%); color: var(--accent); padding: 3px 8px; border-radius: 4px; cursor: pointer; transition: all var(--motion-fast) var(--ease-standard); }
+  .api-key-cell code:hover { background: color-mix(in oklab, var(--accent), transparent 85%); }
+  .copy-toast { position: fixed; bottom: 24px; right: 24px; background: var(--fg); color: var(--bg); padding: 10px 20px; border-radius: var(--radius-sm); font-size: 14px; z-index: 9999; opacity: 0; transform: translateY(10px); transition: all 0.3s ease; pointer-events: none; }
+  .copy-toast.show { opacity: 1; transform: translateY(0); }
+  @media (max-width: 768px) {
+    .sidebar { display: none; }
+    .table-responsive { font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-lg sticky-top" data-od-id="navbar">
+  <div class="container-fluid px-4">
+    <a class="navbar-brand d-flex align-items-center gap-2" href="index.html">
+      <i class="bi bi-hdd-network"></i> LLM Gateway
+    </a>
+    <div class="d-flex align-items-center gap-3">
+      <a href="landing.html" class="nav-link d-none d-lg-block">文档</a>
+      <button class="theme-toggle" id="themeToggle" title="切换暗色模式"><i class="bi bi-moon"></i></button>
+      <div class="dropdown">
+        <button class="btn btn-outline-secondary dropdown-toggle d-flex align-items-center gap-2" data-bs-toggle="dropdown" style="font-size:13px;">
+          <i class="bi bi-person-circle"></i> admin
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+          <li><a class="dropdown-item" href="#">个人设置</a></li>
+          <li><hr class="dropdown-divider"></li>
+          <li><a class="dropdown-item text-danger" href="#">退出登录</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</nav>
+
+<div class="d-flex">
+  <aside class="sidebar d-none d-md-block" style="width:240px;" data-od-id="sidebar">
+    <nav class="nav flex-column pt-3">
+      <a class="nav-link" href="usage.html"><i class="bi bi-bar-chart-line"></i>用量统计</a>
+      <a class="nav-link" href="channels.html"><i class="bi bi-diagram-3"></i>渠道管理</a>
+      <a class="nav-link active" href="users.html"><i class="bi bi-people"></i>用户管理</a>
+      <hr class="mx-3 my-2" style="border-color:var(--border);">
+      <a class="nav-link" href="index.html"><i class="bi bi-grid"></i>项目导航</a>
+    </nav>
+  </aside>
+
+  <main class="flex-grow-1 p-4" style="min-height:calc(100vh - 56px);" data-od-id="main-content">
+    <div class="page-header d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+      <div>
+        <h1>用户管理</h1>
+        <p>管理网关用户及其 API Key，控制访问权限</p>
+      </div>
+      <button class="btn btn-primary d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#userModal" onclick="resetUserForm()">
+        <i class="bi bi-plus-lg"></i>新增用户
+      </button>
+    </div>
+
+    <!-- Stats -->
+    <div class="row g-3 mb-4" data-od-id="user-stats">
+      <div class="col-sm-6 col-lg-3">
+        <div class="card p-3">
+          <div style="font-size:12px;color:var(--muted);">总用户数</div>
+          <div class="fw-semibold fs-4 mt-1">24</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card p-3">
+          <div style="font-size:12px;color:var(--muted);">活跃用户</div>
+          <div class="fw-semibold fs-4 mt-1" style="color:var(--success);">21</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card p-3">
+          <div style="font-size:12px;color:var(--muted);">已暂停</div>
+          <div class="fw-semibold fs-4 mt-1" style="color:var(--danger);">3</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card p-3">
+          <div style="font-size:12px;color:var(--muted);">总 API Keys</div>
+          <div class="fw-semibold fs-4 mt-1">31</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Search -->
+    <div class="mb-3">
+      <div class="input-group" style="max-width:320px;">
+        <span class="input-group-text" style="background:var(--surface);border-color:var(--border);color:var(--muted);"><i class="bi bi-search"></i></span>
+        <input type="text" class="form-control" placeholder="搜索用户名或邮箱…" id="userSearch" oninput="filterUsers()">
+      </div>
+    </div>
+
+    <!-- Users Table -->
+    <div class="card" data-od-id="users-table">
+      <div class="table-responsive">
+        <table class="table mb-0">
+          <thead>
+            <tr>
+              <th>用户</th>
+              <th>API Key</th>
+              <th>状态</th>
+              <th>本月请求</th>
+              <th>Token 消耗</th>
+              <th>创建时间</th>
+              <th style="width:100px;">操作</th>
+            </tr>
+          </thead>
+          <tbody id="userTableBody">
+            <tr data-name="zhangwei">
+              <td>
+                <div class="fw-medium">张伟</div>
+                <div style="font-size:12px;color:var(--muted);">zhangwei@example.com</div>
+              </td>
+              <td class="api-key-cell">
+                <code onclick="copyKey('gw-live-a1b2c3d4e5f6', this)" title="点击复制">gw-live-••••••f6</code>
+              </td>
+              <td><span class="badge-status badge-active">活跃</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">8,432</td>
+              <td style="font-family:var(--font-mono);font-size:13px;">2.4M</td>
+              <td style="font-size:13px;color:var(--muted);">2024-11-03</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="重置 Key"><i class="bi bi-key"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="暂停"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="liuna">
+              <td>
+                <div class="fw-medium">刘娜</div>
+                <div style="font-size:12px;color:var(--muted);">liuna@corp.cn</div>
+              </td>
+              <td class="api-key-cell">
+                <code onclick="copyKey('gw-live-x7y8z9w0v1u2', this)" title="点击复制">gw-live-••••••u2</code>
+              </td>
+              <td><span class="badge-status badge-active">活跃</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">12,891</td>
+              <td style="font-family:var(--font-mono);font-size:13px;">5.1M</td>
+              <td style="font-size:13px;color:var(--muted);">2024-09-18</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="重置 Key"><i class="bi bi-key"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="暂停"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="wangdev">
+              <td>
+                <div class="fw-medium">王开发</div>
+                <div style="font-size:12px;color:var(--muted);">wangdev@startup.io</div>
+              </td>
+              <td class="api-key-cell">
+                <code onclick="copyKey('gw-live-m3n4b5v6c7x8', this)" title="点击复制">gw-live-••••••x8</code>
+              </td>
+              <td><span class="badge-status badge-active">活跃</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">3,205</td>
+              <td style="font-family:var(--font-mono);font-size:13px;">1.8M</td>
+              <td style="font-size:13px;color:var(--muted);">2025-01-12</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="重置 Key"><i class="bi bi-key"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="暂停"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="chenml">
+              <td>
+                <div class="fw-medium">陈 ML</div>
+                <div style="font-size:12px;color:var(--muted);">chenml@research.edu</div>
+              </td>
+              <td class="api-key-cell">
+                <code onclick="copyKey('gw-live-p9o0i1u2y3t4', this)" title="点击复制">gw-live-••••••t4</code>
+              </td>
+              <td><span class="badge-status badge-active">活跃</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">6,718</td>
+              <td style="font-family:var(--font-mono);font-size:13px;">3.9M</td>
+              <td style="font-size:13px;color:var(--muted);">2024-12-22</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="重置 Key"><i class="bi bi-key"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="暂停"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="spam-user">
+              <td>
+                <div class="fw-medium">测试账户</div>
+                <div style="font-size:12px;color:var(--muted);">spam@test.com</div>
+              </td>
+              <td class="api-key-cell">
+                <code onclick="copyKey('gw-live-z6x7c8v9b0n1', this)" title="点击复制">gw-live-••••••n1</code>
+              </td>
+              <td><span class="badge-status badge-suspended">已暂停</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">—</td>
+              <td style="font-family:var(--font-mono);font-size:13px;">—</td>
+              <td style="font-size:13px;color:var(--muted);">2025-03-01</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="恢复"><i class="bi bi-play-circle"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="删除"><i class="bi bi-trash"></i></button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="mt-3" style="font-size:12px;color:var(--muted);">
+      <i class="bi bi-info-circle"></i> 点击 API Key 可复制完整密钥。密钥仅在创建时显示一次，请妥善保管。
+    </div>
+  </main>
+</div>
+
+<!-- Add User Modal -->
+<div class="modal fade" id="userModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="userModalTitle">新增用户</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <form id="userForm">
+          <div class="mb-3">
+            <label class="form-label">用户名 <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" placeholder="显示名称" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">邮箱 <span class="text-danger">*</span></label>
+            <input type="email" class="form-control" placeholder="user@example.com" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">请求速率限制</label>
+            <div class="input-group">
+              <input type="number" class="form-control" value="60" min="1">
+              <span class="input-group-text" style="font-size:13px;">次/分钟</span>
+            </div>
+            <div class="form-text">单用户每分钟最大请求数，0 为不限制</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">月度 Token 配额</label>
+            <div class="input-group">
+              <input type="number" class="form-control" value="10" min="0">
+              <span class="input-group-text" style="font-size:13px;">百万 Token</span>
+            </div>
+            <div class="form-text">超出配额后请求将被拒绝，0 为不限制</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">允许的模型</label>
+            <input type="text" class="form-control" placeholder="留空表示全部可用">
+            <div class="form-text">逗号分隔模型名称，留空则允许访问所有已配置模型</div>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-primary" onclick="saveUser()">创建用户</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Copy Toast -->
+<div class="copy-toast" id="copyToast">API Key 已复制到剪贴板</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+const html = document.documentElement;
+const toggle = document.getElementById('themeToggle');
+const saved = localStorage.getItem('llm-gw-theme');
+if (saved) html.setAttribute('data-bs-theme', saved);
+updateIcon();
+toggle.addEventListener('click', () => {
+  const next = html.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
+  html.setAttribute('data-bs-theme', next);
+  localStorage.setItem('llm-gw-theme', next);
+  updateIcon();
+});
+function updateIcon() {
+  toggle.innerHTML = html.getAttribute('data-bs-theme') === 'dark' ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
+}
+
+function filterUsers() {
+  const q = document.getElementById('userSearch').value.toLowerCase();
+  document.querySelectorAll('#userTableBody tr').forEach(row => {
+    row.style.display = row.dataset.name.includes(q) || row.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+}
+
+function copyKey(key, el) {
+  navigator.clipboard.writeText(key).then(() => {
+    const toast = document.getElementById('copyToast');
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 2000);
+  });
+}
+
+function resetUserForm() {
+  document.getElementById('userModalTitle').textContent = '新增用户';
+  document.getElementById('userForm').reset();
+}
+
+function saveUser() {
+  bootstrap.Modal.getInstance(document.getElementById('userModal')).hide();
+}
+</script>
+</body>
+</html>

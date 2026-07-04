@@ -1,111 +1,172 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('用量看板')}"></head>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN" data-bs-theme="light">
+<head th:replace="~{fragments/layout :: head('用量统计')}">
+</head>
 <body>
+
 <nav th:replace="~{fragments/layout :: nav('usage')}"></nav>
-<div class="container">
-    <h4 class="mb-3">用量看板</h4>
 
-    <!-- 统计卡片 -->
-    <div class="row mb-4 g-3">
-        <div class="col-md-4">
-            <div class="card stat-card"><div class="card-body">
-                <div class="stat-label">总请求数</div>
-                <div class="stat-value text-primary" th:text="${totalRequests}">0</div>
-            </div></div>
-        </div>
-        <div class="col-md-4">
-            <div class="card stat-card"><div class="card-body">
-                <div class="stat-label">总 Token</div>
-                <div class="stat-value text-info" th:text="${totalTokens}">0</div>
-            </div></div>
-        </div>
-        <div class="col-md-4">
-            <div class="card stat-card"><div class="card-body">
-                <div class="stat-label">成功率</div>
-                <div class="stat-value text-success" th:text="${successRate}">0%</div>
-            </div></div>
-        </div>
-    </div>
+<div class="d-flex">
+    <aside th:replace="~{fragments/layout :: sidebar('usage')}"></aside>
 
-    <div class="row g-3">
-        <!-- 按模型聚合 -->
-        <div class="col-md-6">
-            <div class="card stat-card">
-                <div class="card-header bg-white">按模型聚合</div>
-                <div class="card-body p-0">
-                    <table class="table table-sm table-hover mb-0">
-                        <thead class="table-light">
-                        <tr><th>模型</th><th>请求数</th><th>Token</th><th>成功率</th><th>均延迟</th></tr>
-                        </thead>
-                        <tbody>
-                        <tr th:each="a : ${byModel}">
-                            <td th:text="${a.groupKey}"></td>
-                            <td th:text="${a.requestCount}"></td>
-                            <td th:text="${a.totalTokens}"></td>
-                            <td><span th:text="${#numbers.formatPercent(a.successRate, 1, 1)}"></span></td>
-                            <td th:text="${a.avgLatencyMs != null ? #numbers.formatInteger(a.avgLatencyMs, 0) + 'ms' : '-'}"></td>
-                        </tr>
-                        <tr th:if="${byModel.isEmpty()}"><td colspan="5" class="text-center text-muted">暂无数据</td></tr>
-                        </tbody>
-                    </table>
+    <main class="flex-grow-1 p-4" style="min-height:calc(100vh - 56px);">
+        <div class="page-header mb-4">
+            <h1>用量统计</h1>
+            <p>查看请求量、Token 消耗、成功率和延迟分布</p>
+        </div>
+
+        <!-- Stats Cards -->
+        <div class="row g-3 mb-4">
+            <div class="col-sm-6 col-lg-3">
+                <div class="card p-3">
+                    <div style="font-size:12px;color:var(--muted);">总请求数</div>
+                    <div class="fw-semibold fs-4 mt-1" th:text="${totalRequests}">0</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card p-3">
+                    <div style="font-size:12px;color:var(--muted);">总 Token</div>
+                    <div class="fw-semibold fs-4 mt-1" style="color:var(--accent);" th:text="${totalTokens}">0</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card p-3">
+                    <div style="font-size:12px;color:var(--muted);">成功率</div>
+                    <div class="fw-semibold fs-4 mt-1" style="color:var(--success);" th:text="${successRate}">0%</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card p-3">
+                    <div style="font-size:12px;color:var(--muted);">活跃渠道</div>
+                    <div class="fw-semibold fs-4 mt-1" th:text="${#lists.size(byChannel)}">0</div>
                 </div>
             </div>
         </div>
 
-        <!-- 按渠道聚合 -->
-        <div class="col-md-6">
-            <div class="card stat-card">
-                <div class="card-header bg-white">按渠道聚合</div>
-                <div class="card-body p-0">
-                    <table class="table table-sm table-hover mb-0">
-                        <thead class="table-light">
-                        <tr><th>渠道 ID</th><th>请求数</th><th>Token</th><th>成功率</th><th>均延迟</th></tr>
-                        </thead>
-                        <tbody>
-                        <tr th:each="a : ${byChannel}">
-                            <td th:text="${a.groupKey}"></td>
-                            <td th:text="${a.requestCount}"></td>
-                            <td th:text="${a.totalTokens}"></td>
-                            <td><span th:text="${#numbers.formatPercent(a.successRate, 1, 1)}"></span></td>
-                            <td th:text="${a.avgLatencyMs != null ? #numbers.formatInteger(a.avgLatencyMs, 0) + 'ms' : '-'}"></td>
-                        </tr>
-                        <tr th:if="${byChannel.isEmpty()}"><td colspan="5" class="text-center text-muted">暂无数据</td></tr>
-                        </tbody>
-                    </table>
+        <div class="row g-3 mb-4">
+            <!-- By Model -->
+            <div class="col-lg-6">
+                <div class="card">
+                    <div class="card-header" style="font-weight:500;">
+                        <i class="bi bi-cpu me-2"></i>按模型聚合
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table mb-0">
+                            <thead>
+                                <tr>
+                                    <th>模型</th>
+                                    <th>请求数</th>
+                                    <th>Token</th>
+                                    <th>成功率</th>
+                                    <th>均延迟</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr th:each="a : ${byModel}">
+                                    <td class="fw-medium" th:text="${a.groupKey}">模型名</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px;" th:text="${a.requestCount}">0</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px;" th:text="${a.totalTokens}">0</td>
+                                    <td>
+                                        <span style="font-family:var(--font-mono);font-size:13px;" th:classappend="${a.successRate >= 0.95} ? 'text-success' : (${a.successRate >= 0.8} ? 'text-warning' : 'text-danger')" th:text="${#numbers.formatPercent(a.successRate, 1, 1)}">0%</span>
+                                    </td>
+                                    <td style="font-family:var(--font-mono);font-size:13px;" th:text="${a.avgLatencyMs != null ? #numbers.formatInteger(a.avgLatencyMs, 0) + 'ms' : '-'}">-</td>
+                                </tr>
+                                <tr th:if="${byModel.isEmpty()}">
+                                    <td colspan="5" class="text-center" style="color:var(--muted);">暂无数据</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- By Channel -->
+            <div class="col-lg-6">
+                <div class="card">
+                    <div class="card-header" style="font-weight:500;">
+                        <i class="bi bi-diagram-3 me-2"></i>按渠道聚合
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table mb-0">
+                            <thead>
+                                <tr>
+                                    <th>渠道 ID</th>
+                                    <th>请求数</th>
+                                    <th>Token</th>
+                                    <th>成功率</th>
+                                    <th>均延迟</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr th:each="a : ${byChannel}">
+                                    <td class="fw-medium" th:text="'#' + ${a.groupKey}">渠道</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px;" th:text="${a.requestCount}">0</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px;" th:text="${a.totalTokens}">0</td>
+                                    <td>
+                                        <span style="font-family:var(--font-mono);font-size:13px;" th:classappend="${a.successRate >= 0.95} ? 'text-success' : (${a.successRate >= 0.8} ? 'text-warning' : 'text-danger')" th:text="${#numbers.formatPercent(a.successRate, 1, 1)}">0%</span>
+                                    </td>
+                                    <td style="font-family:var(--font-mono);font-size:13px;" th:text="${a.avgLatencyMs != null ? #numbers.formatInteger(a.avgLatencyMs, 0) + 'ms' : '-'}">-</td>
+                                </tr>
+                                <tr th:if="${byChannel.isEmpty()}">
+                                    <td colspan="5" class="text-center" style="color:var(--muted);">暂无数据</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
-    </div>
 
-    <!-- 最近请求 -->
-    <div class="card stat-card mt-3">
-        <div class="card-header bg-white">最近 50 条请求</div>
-        <div class="card-body p-0">
-            <table class="table table-sm table-hover mb-0">
-                <thead class="table-light">
-                <tr><th>ID</th><th>用户</th><th>渠道</th><th>入口</th><th>出口</th><th>模型</th>
-                    <th>Token (P/C)</th><th>延迟</th><th>状态</th><th>时间</th></tr>
-                </thead>
-                <tbody>
-                <tr th:each="u : ${recent}">
-                    <td th:text="${u.id}"></td>
-                    <td th:text="${u.userId}"></td>
-                    <td th:text="${u.channelId}"></td>
-                    <td><span class="badge bg-secondary" th:text="${u.ingressProtocol}"></span></td>
-                    <td><span class="badge bg-secondary" th:text="${u.egressProtocol}"></span></td>
-                    <td th:text="${u.gatewayModel}"></td>
-                    <td><span th:text="${u.promptTokens} + '/' + ${u.completionTokens}"></span></td>
-                    <td th:text="${u.latencyMs} + 'ms'"></td>
-                    <td><span class="badge" th:classappend="${u.status == 1} ? 'bg-success' : 'bg-danger'"
-                              th:text="${u.status == 1} ? '成功' : '失败'"></span></td>
-                    <td th:text="${u.createdAt != null ? #temporals.format(u.createdAt, 'MM-dd HH:mm:ss') : '-'}"></td>
-                </tr>
-                <tr th:if="${recent.isEmpty()}"><td colspan="10" class="text-center text-muted">暂无数据</td></tr>
-                </tbody>
-            </table>
+        <!-- Recent Requests -->
+        <div class="card">
+            <div class="card-header" style="font-weight:500;">
+                <i class="bi bi-clock-history me-2"></i>最近 50 条请求
+            </div>
+            <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>用户</th>
+                            <th>渠道</th>
+                            <th>入口</th>
+                            <th>出口</th>
+                            <th>模型</th>
+                            <th>Token (P/C)</th>
+                            <th>延迟</th>
+                            <th>状态</th>
+                            <th>时间</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="u : ${recent}">
+                            <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);" th:text="${u.id}">ID</td>
+                            <td th:text="${u.userId}">用户</td>
+                            <td style="font-family:var(--font-mono);font-size:12px;" th:text="'#' + ${u.channelId}">渠道</td>
+                            <td><span class="protocol-badge" th:text="${u.ingressProtocol}">协议</span></td>
+                            <td><span class="protocol-badge" th:text="${u.egressProtocol}">协议</span></td>
+                            <td style="font-size:13px;" th:text="${u.gatewayModel}">模型</td>
+                            <td style="font-family:var(--font-mono);font-size:13px;">
+                                <span th:text="${u.promptTokens} ?: '-'">0</span>
+                                <span style="color:var(--muted);">/</span>
+                                <span th:text="${u.completionTokens} ?: '-'">0</span>
+                            </td>
+                            <td style="font-family:var(--font-mono);font-size:13px;" th:text="${u.latencyMs} + 'ms'">0ms</td>
+                            <td>
+                                <span class="badge-status" th:classappend="${u.status == 1} ? 'badge-online' : 'badge-disabled'" th:text="${u.status == 1} ? '成功' : '失败'">状态</span>
+                            </td>
+                            <td style="font-size:12px;color:var(--muted);" th:text="${u.createdAt != null ? #temporals.format(u.createdAt, 'MM-dd HH:mm:ss') : '-'}">时间</td>
+                        </tr>
+                        <tr th:if="${recent.isEmpty()}">
+                            <td colspan="10" class="text-center" style="color:var(--muted);">暂无数据</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
-    </div>
+    </main>
 </div>
+
+<div th:replace="~{fragments/layout :: scripts}"></div>
 </body>
 </html>

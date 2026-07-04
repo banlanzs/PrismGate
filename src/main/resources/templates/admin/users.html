@@ -1,43 +1,98 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('用户管理')}"></head>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN" data-bs-theme="light">
+<head th:replace="~{fragments/layout :: head('用户管理')}">
+</head>
 <body>
+
 <nav th:replace="~{fragments/layout :: nav('users')}"></nav>
-<div class="container">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <h4 class="mb-0">用户管理</h4>
-        <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#userModal"
-                onclick="resetUserForm()">+ 新增用户</button>
-    </div>
-    <div class="card stat-card">
-        <div class="card-body p-0">
-            <table class="table table-hover mb-0">
-                <thead class="table-light">
-                <tr><th>ID</th><th>用户名</th><th>API Key</th><th>配额</th><th>已用</th><th>状态</th><th>操作</th></tr>
-                </thead>
-                <tbody>
-                <tr th:each="u : ${users}">
-                    <td th:text="${u.id}"></td>
-                    <td th:text="${u.username}"></td>
-                    <td><code class="api-key" th:text="${u.apiKey}"></code>
-                        <button class="btn btn-sm btn-outline-secondary py-0 copy-btn" th:data-key="${u.apiKey}">复制</button></td>
-                    <td th:text="${u.quotaToken}"></td>
-                    <td th:text="${u.usedToken}"></td>
-                    <td><span class="badge" th:classappend="${u.status == 1} ? 'bg-success' : 'bg-secondary'"
-                              th:text="${u.status == 1} ? '启用' : '禁用'"></span></td>
-                    <td>
-                        <form th:action="'/admin/ui/users/' + ${u.id} + '/delete'" method="get" class="d-inline"
-                              onsubmit="return confirm('确定删除? 该用户的所有用量记录保留')">
-                            <button class="btn btn-sm btn-outline-danger">删除</button>
-                        </form>
-                    </td>
-                </tr>
-                </tbody>
-            </table>
+
+<div class="d-flex">
+    <aside th:replace="~{fragments/layout :: sidebar('users')}"></aside>
+
+    <main class="flex-grow-1 p-4" style="min-height:calc(100vh - 56px);">
+        <div class="page-header d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+            <div>
+                <h1>用户管理</h1>
+                <p>管理网关用户及其 API Key，控制访问权限</p>
+            </div>
+            <button class="btn btn-primary d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#userModal" onclick="resetForm()">
+                <i class="bi bi-plus-lg"></i>新增用户
+            </button>
         </div>
-    </div>
+
+        <!-- Stats Row -->
+        <div class="row g-3 mb-4">
+            <div class="col-sm-6 col-lg-3">
+                <div class="card p-3">
+                    <div style="font-size:12px;color:var(--muted);">总用户数</div>
+                    <div class="fw-semibold fs-4 mt-1" th:text="${#lists.size(users)}">0</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card p-3">
+                    <div style="font-size:12px;color:var(--muted);">活跃用户</div>
+                    <div class="fw-semibold fs-4 mt-1" style="color:var(--success);" th:text="${users.?[status == 1].size()}">0</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card p-3">
+                    <div style="font-size:12px;color:var(--muted);">已禁用</div>
+                    <div class="fw-semibold fs-4 mt-1" style="color:var(--danger);" th:text="${users.?[status == 0].size()}">0</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card p-3">
+                    <div style="font-size:12px;color:var(--muted);">总 API Keys</div>
+                    <div class="fw-semibold fs-4 mt-1" th:text="${#lists.size(users)}">0</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Users Table -->
+        <div class="card">
+            <div class="table-responsive">
+                <table class="table mb-0">
+                    <thead>
+                        <tr>
+                            <th>用户名</th>
+                            <th>API Key</th>
+                            <th>配额</th>
+                            <th>已用</th>
+                            <th>状态</th>
+                            <th style="width:100px;">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="u : ${users}">
+                            <td>
+                                <div class="fw-medium" th:text="${u.username}">用户名</div>
+                            </td>
+                            <td class="api-key-cell">
+                                <code th:text="${u.apiKey}" th:data-key="${u.apiKey}" class="copy-btn" title="点击复制">sk-...</code>
+                            </td>
+                            <td style="font-family:var(--font-mono);font-size:13px;" th:text="${u.quotaToken}">0</td>
+                            <td style="font-family:var(--font-mono);font-size:13px;" th:text="${u.usedToken}">0</td>
+                            <td>
+                                <span class="badge-status" th:classappend="${u.status == 1} ? 'badge-active' : 'badge-suspended'">
+                                    <span th:text="${u.status == 1} ? '启用' : '禁用'">状态</span>
+                                </span>
+                            </td>
+                            <td>
+                                <div class="d-flex gap-1">
+                                    <form th:action="@{/admin/ui/users/{id}/delete(id=${u.id})}" method="get" class="d-inline" onsubmit="return confirm('确定删除此用户？')">
+                                        <button class="btn btn-sm btn-outline-secondary text-danger" title="删除"><i class="bi bi-trash"></i></button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
 </div>
 
+<!-- Add User Modal -->
 <div class="modal fade" id="userModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -47,29 +102,63 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="mb-2"><label class="form-label">用户名</label><input class="form-control" name="username" required/></div>
-                    <div class="mb-2"><label class="form-label">API Key (留空自动生成 sk-UUID)</label><input class="form-control" name="apiKey" placeholder="自动生成"/></div>
-                    <div class="mb-2"><label class="form-label">配额 (token)</label><input type="number" class="form-control" name="quotaToken" value="1000000"/></div>
-                    <div class="mb-2"><label class="form-label">状态</label>
-                        <select class="form-select" name="status"><option value="1">启用</option><option value="0">禁用</option></select></div>
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label">用户名 <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control" name="username" placeholder="例如：dev-team" required/>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label">API Key</label>
+                            <input type="text" class="form-control" name="apiKey" placeholder="留空自动生成 sk-UUID"/>
+                            <div class="form-text">留空将自动生成以 sk- 开头的密钥</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">配额 (Token)</label>
+                            <input type="number" class="form-control" name="quotaToken" value="1000000"/>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">状态</label>
+                            <select class="form-select" name="status">
+                                <option value="1">启用</option>
+                                <option value="0">禁用</option>
+                            </select>
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary">保存</button>
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="btn btn-primary">保存用户</button>
                 </div>
             </form>
         </div>
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<!-- Copy Toast -->
+<div id="copyToast" style="position:fixed;bottom:24px;right:24px;background:var(--fg);color:var(--bg);padding:10px 20px;border-radius:var(--radius-sm);font-size:14px;z-index:9999;opacity:0;transform:translateY(10px);transition:all 0.3s ease;pointer-events:none;">
+    API Key 已复制到剪贴板
+</div>
+
+<div th:replace="~{fragments/layout :: scripts}"></div>
 <script>
-    function resetUserForm() {
+    function resetForm() {
         document.getElementById('userForm').reset();
     }
+
+    // Copy API Key
     document.addEventListener('click', function(e) {
         const btn = e.target.closest('.copy-btn');
-        if (btn) navigator.clipboard.writeText(btn.dataset.key);
+        if (btn) {
+            navigator.clipboard.writeText(btn.dataset.key).then(() => {
+                const toast = document.getElementById('copyToast');
+                toast.style.opacity = '1';
+                toast.style.transform = 'translateY(0)';
+                setTimeout(() => {
+                    toast.style.opacity = '0';
+                    toast.style.transform = 'translateY(10px)';
+                }, 2000);
+            });
+        }
     });
 </script>
 </body>

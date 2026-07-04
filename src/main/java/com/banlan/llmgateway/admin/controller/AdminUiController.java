@@ -30,8 +30,15 @@ public class AdminUiController {
     private final AdminService adminService;
 
     @GetMapping
-    public String index() {
-        return "redirect:/admin/ui/channels";
+    public Mono<String> index(Model model) {
+        return Mono.zip(
+                adminService.listChannels(),
+                adminService.listUsers()
+        ).doOnNext(tuple -> {
+            model.addAttribute("channels", tuple.getT1());
+            model.addAttribute("users", tuple.getT2());
+            model.addAttribute("active", "index");
+        }).thenReturn("admin/index");
     }
 
     @GetMapping("/channels")

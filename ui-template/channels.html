@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>渠道管理 — LLM Gateway</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+  :root {
+    --bg: #fafafa;
+    --surface: #ffffff;
+    --fg: #111111;
+    --fg-2: var(--fg);
+    --muted: #6b6b6b;
+    --meta: var(--muted);
+    --border: #e5e5e5;
+    --border-soft: var(--border);
+    --accent: #2f6feb;
+    --accent-on: #ffffff;
+    --accent-hover: #2558c7;
+    --accent-active: #1e4ba8;
+    --success: #17a34a;
+    --warn: #eab308;
+    --danger: #dc2626;
+    --font-display: "Inter", -apple-system, system-ui, sans-serif;
+    --font-body: "Inter", -apple-system, system-ui, sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", monospace;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --elev-raised: 0 2px 8px rgba(0,0,0,0.08);
+    --focus-ring: 0 0 0 3px rgba(47,111,235,0.3);
+    --motion-fast: 150ms;
+    --motion-base: 200ms;
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  [data-bs-theme="dark"] {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --fg: #e5e5e5;
+    --fg-2: #c8c8c8;
+    --muted: #9ca3af;
+    --meta: #8b8fa3;
+    --border: #2a2d3a;
+    --border-soft: #22252f;
+    --accent: #4d8bff;
+    --accent-on: #0f1117;
+    --accent-hover: #6da0ff;
+    --accent-active: #8db5ff;
+    --success: #22c55e;
+    --warn: #facc15;
+    --danger: #ef4444;
+    --elev-raised: 0 2px 8px rgba(0,0,0,0.3);
+  }
+
+  * { font-family: var(--font-body); }
+  body { background: var(--bg); color: var(--fg); transition: background var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard); }
+
+  .navbar { background: var(--surface); border-bottom: 1px solid var(--border); }
+  .navbar-brand { font-family: var(--font-display); font-weight: 600; color: var(--fg); letter-spacing: -0.01em; }
+  .navbar-brand:hover { color: var(--accent); }
+  .nav-link { color: var(--muted); font-size: 14px; transition: color var(--motion-fast) var(--ease-standard); }
+  .nav-link:hover, .nav-link.active { color: var(--accent); }
+  .nav-link.active { font-weight: 500; }
+
+  .sidebar { background: var(--surface); border-right: 1px solid var(--border); min-height: calc(100vh - 56px); }
+  .sidebar .nav-link { padding: 10px 20px; font-size: 14px; color: var(--muted); border-radius: var(--radius-sm); margin: 2px 12px; }
+  .sidebar .nav-link:hover { background: color-mix(in oklab, var(--accent), transparent 92%); color: var(--fg); }
+  .sidebar .nav-link.active { background: color-mix(in oklab, var(--accent), transparent 88%); color: var(--accent); font-weight: 500; }
+  .sidebar .nav-link i { width: 20px; text-align: center; margin-right: 10px; }
+
+  .page-header { margin-bottom: 28px; }
+  .page-header h1 { font-family: var(--font-display); font-size: 24px; font-weight: 600; color: var(--fg); letter-spacing: -0.01em; margin: 0; }
+  .page-header p { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+  .card-header { background: transparent; border-bottom: 1px solid var(--border); font-weight: 500; font-size: 14px; }
+
+  .table { --bs-table-bg: transparent; font-size: 14px; }
+  .table thead th { font-weight: 500; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--border); padding: 12px 16px; }
+  .table tbody td { padding: 14px 16px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; color: var(--fg); }
+  .table tbody tr:last-child td { border-bottom: none; }
+  .table tbody tr:hover { background: color-mix(in oklab, var(--accent), transparent 96%); }
+
+  .badge-status { font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: var(--radius-sm); }
+  .badge-online { background: color-mix(in oklab, var(--success), transparent 88%); color: var(--success); }
+  .badge-circuit { background: color-mix(in oklab, var(--warn), transparent 88%); color: var(--warn); }
+  .badge-disabled { background: color-mix(in oklab, var(--muted), transparent 88%); color: var(--muted); }
+
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-on); border-radius: var(--radius-sm); font-size: 14px; font-weight: 500; transition: all var(--motion-fast) var(--ease-standard); }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-outline-secondary { border-color: var(--border); color: var(--muted); border-radius: var(--radius-sm); font-size: 14px; }
+  .btn-outline-secondary:hover { background: color-mix(in oklab, var(--fg), transparent 95%); border-color: var(--border); color: var(--fg); }
+
+  .form-control, .form-select { background: var(--surface); border-color: var(--border); color: var(--fg); border-radius: var(--radius-sm); font-size: 14px; }
+  .form-control:focus, .form-select:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
+  .form-label { font-size: 14px; font-weight: 500; color: var(--fg); }
+  .form-text { font-size: 12px; color: var(--muted); }
+
+  .modal-content { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  .modal-header { border-bottom: 1px solid var(--border); }
+  .modal-footer { border-top: 1px solid var(--border); }
+
+  .theme-toggle { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: var(--radius-sm); width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all var(--motion-fast) var(--ease-standard); }
+  .theme-toggle:hover { color: var(--fg); border-color: var(--fg); }
+
+  .protocol-badge { font-family: var(--font-mono); font-size: 12px; background: color-mix(in oklab, var(--accent), transparent 90%); color: var(--accent); padding: 3px 8px; border-radius: 4px; }
+
+  .search-input { max-width: 280px; }
+
+  @media (max-width: 768px) {
+    .sidebar { display: none; }
+    .table-responsive { font-size: 13px; }
+    .search-input { max-width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Top Navbar -->
+<nav class="navbar navbar-expand-lg sticky-top" data-od-id="navbar">
+  <div class="container-fluid px-4">
+    <a class="navbar-brand d-flex align-items-center gap-2" href="index.html">
+      <i class="bi bi-hdd-network"></i>
+      LLM Gateway
+    </a>
+    <div class="d-flex align-items-center gap-3">
+      <a href="landing.html" class="nav-link d-none d-lg-block">文档</a>
+      <button class="theme-toggle" id="themeToggle" title="切换暗色模式">
+        <i class="bi bi-moon"></i>
+      </button>
+      <div class="dropdown">
+        <button class="btn btn-outline-secondary dropdown-toggle d-flex align-items-center gap-2" data-bs-toggle="dropdown" style="font-size:13px;">
+          <i class="bi bi-person-circle"></i> admin
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+          <li><a class="dropdown-item" href="#">个人设置</a></li>
+          <li><hr class="dropdown-divider"></li>
+          <li><a class="dropdown-item text-danger" href="#">退出登录</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</nav>
+
+<div class="d-flex">
+  <!-- Sidebar -->
+  <aside class="sidebar d-none d-md-block" style="width:240px;" data-od-id="sidebar">
+    <nav class="nav flex-column pt-3">
+      <a class="nav-link" href="usage.html"><i class="bi bi-bar-chart-line"></i>用量统计</a>
+      <a class="nav-link active" href="channels.html"><i class="bi bi-diagram-3"></i>渠道管理</a>
+      <a class="nav-link" href="users.html"><i class="bi bi-people"></i>用户管理</a>
+      <hr class="mx-3 my-2" style="border-color:var(--border);">
+      <a class="nav-link" href="index.html"><i class="bi bi-grid"></i>项目导航</a>
+    </nav>
+  </aside>
+
+  <!-- Main Content -->
+  <main class="flex-grow-1 p-4" style="min-height:calc(100vh - 56px);" data-od-id="main-content">
+    <div class="page-header d-flex flex-wrap justify-content-between align-items-start gap-3">
+      <div>
+        <h1>渠道管理</h1>
+        <p>配置上游 AI 服务接入点，管理协议类型和 API 密钥</p>
+      </div>
+      <button class="btn btn-primary d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#channelModal" onclick="resetChannelForm()">
+        <i class="bi bi-plus-lg"></i>新增渠道
+      </button>
+    </div>
+
+    <!-- Stats Row -->
+    <div class="row g-3 mb-4" data-od-id="stats-row">
+      <div class="col-sm-6 col-lg-3">
+        <div class="card p-3">
+          <div class="text-muted" style="font-size:12px;">总渠道数</div>
+          <div class="fw-semibold fs-4 mt-1">6</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card p-3">
+          <div class="text-muted" style="font-size:12px;">在线渠道</div>
+          <div class="fw-semibold fs-4 mt-1" style="color:var(--success);">4</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card p-3">
+          <div class="text-muted" style="font-size:12px;">熔断中</div>
+          <div class="fw-semibold fs-4 mt-1" style="color:var(--warn);">1</div>
+        </div>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <div class="card p-3">
+          <div class="text-muted" style="font-size:12px;">已禁用</div>
+          <div class="fw-semibold fs-4 mt-1" style="color:var(--muted);">1</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Search & Filter -->
+    <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+      <div class="input-group search-input">
+        <span class="input-group-text" style="background:var(--surface);border-color:var(--border);color:var(--muted);"><i class="bi bi-search"></i></span>
+        <input type="text" class="form-control" placeholder="搜索渠道名称…" id="channelSearch" oninput="filterChannels()">
+      </div>
+      <select class="form-select" style="width:auto;font-size:13px;" id="statusFilter" onchange="filterChannels()">
+        <option value="">全部状态</option>
+        <option value="online">在线</option>
+        <option value="circuit">熔断</option>
+        <option value="disabled">已禁用</option>
+      </select>
+      <select class="form-select" style="width:auto;font-size:13px;" id="protocolFilter" onchange="filterChannels()">
+        <option value="">全部协议</option>
+        <option value="openai">OpenAI</option>
+        <option value="anthropic">Anthropic</option>
+        <option value="gemini">Gemini</option>
+      </select>
+    </div>
+
+    <!-- Channels Table -->
+    <div class="card" data-od-id="channels-table">
+      <div class="table-responsive">
+        <table class="table mb-0">
+          <thead>
+            <tr>
+              <th>渠道名称</th>
+              <th>协议</th>
+              <th>Base URL</th>
+              <th>状态</th>
+              <th>今日请求</th>
+              <th>成功率</th>
+              <th style="width:100px;">操作</th>
+            </tr>
+          </thead>
+          <tbody id="channelTableBody">
+            <tr data-name="openai-primary" data-status="online" data-protocol="openai">
+              <td>
+                <div class="fw-medium">OpenAI 主力</div>
+                <div class="text-muted" style="font-size:12px;">GPT-4o / GPT-4o-mini</div>
+              </td>
+              <td><span class="protocol-badge">OpenAI</span></td>
+              <td><code style="font-size:12px;color:var(--muted);">https://api.openai.com/v1</code></td>
+              <td><span class="badge-status badge-online">在线</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">12,847</td>
+              <td style="font-family:var(--font-mono);font-size:13px;color:var(--success);">99.7%</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑" onclick="editChannel('openai-primary')"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="测试连接"><i class="bi bi-lightning"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="禁用"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="claude-production" data-status="online" data-protocol="anthropic">
+              <td>
+                <div class="fw-medium">Claude 生产</div>
+                <div class="text-muted" style="font-size:12px;">Claude 3.5 Sonnet / Haiku</div>
+              </td>
+              <td><span class="protocol-badge">Anthropic</span></td>
+              <td><code style="font-size:12px;color:var(--muted);">https://api.anthropic.com/v1</code></td>
+              <td><span class="badge-status badge-online">在线</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">8,234</td>
+              <td style="font-family:var(--font-mono);font-size:13px;color:var(--success);">99.2%</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑" onclick="editChannel('claude-production')"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="测试连接"><i class="bi bi-lightning"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="禁用"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="gemini-backup" data-status="online" data-protocol="gemini">
+              <td>
+                <div class="fw-medium">Gemini 备用</div>
+                <div class="text-muted" style="font-size:12px;">Gemini 1.5 Pro / Flash</div>
+              </td>
+              <td><span class="protocol-badge">Gemini</span></td>
+              <td><code style="font-size:12px;color:var(--muted);">https://generativelanguage.googleapis.com</code></td>
+              <td><span class="badge-status badge-online">在线</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">3,102</td>
+              <td style="font-family:var(--font-mono);font-size:13px;color:var(--success);">98.8%</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑" onclick="editChannel('gemini-backup')"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="测试连接"><i class="bi bi-lightning"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="禁用"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="openai-gpt4" data-status="online" data-protocol="openai">
+              <td>
+                <div class="fw-medium">OpenAI GPT-4</div>
+                <div class="text-muted" style="font-size:12px;">GPT-4-Turbo</div>
+              </td>
+              <td><span class="protocol-badge">OpenAI</span></td>
+              <td><code style="font-size:12px;color:var(--muted);">https://api.openai.com/v1</code></td>
+              <td><span class="badge-status badge-online">在线</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">5,621</td>
+              <td style="font-family:var(--font-mono);font-size:13px;color:var(--success);">97.5%</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑" onclick="editChannel('openai-gpt4')"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="测试连接"><i class="bi bi-lightning"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="禁用"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="claude-haiku" data-status="circuit" data-protocol="anthropic">
+              <td>
+                <div class="fw-medium">Claude Haiku</div>
+                <div class="text-muted" style="font-size:12px;">Claude 3 Haiku (限速)</div>
+              </td>
+              <td><span class="protocol-badge">Anthropic</span></td>
+              <td><code style="font-size:12px;color:var(--muted);">https://api.anthropic.com/v1</code></td>
+              <td><span class="badge-status badge-circuit">熔断</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">1,890</td>
+              <td style="font-family:var(--font-mono);font-size:13px;color:var(--warn);">76.3%</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑" onclick="editChannel('claude-haiku')"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="重置熔断"><i class="bi bi-arrow-counterclockwise"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="禁用"><i class="bi bi-pause-circle"></i></button>
+                </div>
+              </td>
+            </tr>
+            <tr data-name="gemini-test" data-status="disabled" data-protocol="gemini">
+              <td>
+                <div class="fw-medium">Gemini 测试</div>
+                <div class="text-muted" style="font-size:12px;">Gemini 1.0 Pro (已下线)</div>
+              </td>
+              <td><span class="protocol-badge">Gemini</span></td>
+              <td><code style="font-size:12px;color:var(--muted);">https://generativelanguage.googleapis.com</code></td>
+              <td><span class="badge-status badge-disabled">已禁用</span></td>
+              <td style="font-family:var(--font-mono);font-size:13px;">—</td>
+              <td style="font-family:var(--font-mono);font-size:13px;color:var(--muted);">—</td>
+              <td>
+                <div class="d-flex gap-1">
+                  <button class="btn btn-sm btn-outline-secondary" title="编辑" onclick="editChannel('gemini-test')"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary" title="启用"><i class="bi bi-play-circle"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary text-danger" title="删除"><i class="bi bi-trash"></i></button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Protocol Legend -->
+    <div class="mt-3 d-flex flex-wrap gap-3" style="font-size:12px;color:var(--muted);">
+      <span><i class="bi bi-circle-fill" style="color:var(--success);font-size:8px;vertical-align:middle;"></i> 在线 — 正常处理请求</span>
+      <span><i class="bi bi-circle-fill" style="color:var(--warn);font-size:8px;vertical-align:middle;"></i> 熔断 — 连续失败触发保护</span>
+      <span><i class="bi bi-circle-fill" style="color:var(--muted);font-size:8px;vertical-align:middle;"></i> 已禁用 — 手动停止</span>
+    </div>
+  </main>
+</div>
+
+<!-- Add/Edit Channel Modal -->
+<div class="modal fade" id="channelModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="modalTitle">新增渠道</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <form id="channelForm">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label">渠道名称 <span class="text-danger">*</span></label>
+              <input type="text" class="form-control" placeholder="例如：OpenAI 主力" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">协议类型 <span class="text-danger">*</span></label>
+              <select class="form-select" required>
+                <option value="">选择协议</option>
+                <option value="openai">OpenAI 兼容</option>
+                <option value="anthropic">Anthropic Messages</option>
+                <option value="gemini">Google Gemini</option>
+              </select>
+            </div>
+            <div class="col-12">
+              <label class="form-label">Base URL <span class="text-danger">*</span></label>
+              <input type="url" class="form-control" placeholder="https://api.openai.com/v1" required>
+              <div class="form-text">上游 API 的完整地址，不含路径后缀</div>
+            </div>
+            <div class="col-12">
+              <label class="form-label">API Key <span class="text-danger">*</span></label>
+              <div class="input-group">
+                <input type="password" class="form-control" id="apiKeyInput" placeholder="sk-..." required>
+                <button class="btn btn-outline-secondary" type="button" onclick="toggleApiKey()">
+                  <i class="bi bi-eye" id="apiKeyIcon"></i>
+                </button>
+              </div>
+              <div class="form-text">密钥将加密存储，仅在转发请求时使用</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">支持模型</label>
+              <input type="text" class="form-control" placeholder="gpt-4o, gpt-4o-mini">
+              <div class="form-text">逗号分隔，留空则自动探测</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">优先级</label>
+              <select class="form-select">
+                <option value="1">1 — 最高</option>
+                <option value="2">2 — 高</option>
+                <option value="3" selected>3 — 普通</option>
+                <option value="4">4 — 低</option>
+                <option value="5">5 — 最低（备用）</option>
+              </select>
+            </div>
+            <div class="col-12">
+              <label class="form-label">熔断阈值</label>
+              <div class="row g-2">
+                <div class="col-sm-6">
+                  <div class="input-group">
+                    <span class="input-group-text" style="font-size:13px;">连续失败</span>
+                    <input type="number" class="form-control" value="5" min="1" max="100">
+                    <span class="input-group-text" style="font-size:13px;">次</span>
+                  </div>
+                </div>
+                <div class="col-sm-6">
+                  <div class="input-group">
+                    <span class="input-group-text" style="font-size:13px;">恢复等待</span>
+                    <input type="number" class="form-control" value="60" min="10" max="3600">
+                    <span class="input-group-text" style="font-size:13px;">秒</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-primary" onclick="saveChannel()">保存渠道</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+// Dark mode toggle with localStorage
+const html = document.documentElement;
+const toggle = document.getElementById('themeToggle');
+const saved = localStorage.getItem('llm-gw-theme');
+if (saved) html.setAttribute('data-bs-theme', saved);
+updateIcon();
+
+toggle.addEventListener('click', () => {
+  const current = html.getAttribute('data-bs-theme');
+  const next = current === 'dark' ? 'light' : 'dark';
+  html.setAttribute('data-bs-theme', next);
+  localStorage.setItem('llm-gw-theme', next);
+  updateIcon();
+});
+
+function updateIcon() {
+  const isDark = html.getAttribute('data-bs-theme') === 'dark';
+  toggle.innerHTML = isDark ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
+}
+
+// Channel search & filter
+function filterChannels() {
+  const search = document.getElementById('channelSearch').value.toLowerCase();
+  const status = document.getElementById('statusFilter').value;
+  const protocol = document.getElementById('protocolFilter').value;
+  document.querySelectorAll('#channelTableBody tr').forEach(row => {
+    const name = row.dataset.name.toLowerCase();
+    const rowStatus = row.dataset.status;
+    const rowProtocol = row.dataset.protocol;
+    const text = row.textContent.toLowerCase();
+    const show = text.includes(search) && (!status || rowStatus === status) && (!protocol || rowProtocol === protocol);
+    row.style.display = show ? '' : 'none';
+  });
+}
+
+// Modal helpers
+function resetChannelForm() {
+  document.getElementById('modalTitle').textContent = '新增渠道';
+  document.getElementById('channelForm').reset();
+}
+
+function editChannel(id) {
+  document.getElementById('modalTitle').textContent = '编辑渠道';
+  const modal = new bootstrap.Modal(document.getElementById('channelModal'));
+  modal.show();
+}
+
+function toggleApiKey() {
+  const input = document.getElementById('apiKeyInput');
+  const icon = document.getElementById('apiKeyIcon');
+  if (input.type === 'password') {
+    input.type = 'text';
+    icon.className = 'bi bi-eye-slash';
+  } else {
+    input.type = 'password';
+    icon.className = 'bi bi-eye';
+  }
+}
+
+function saveChannel() {
+  bootstrap.Modal.getInstance(document.getElementById('channelModal')).hide();
+}
+</script>
+</body>
+</html>
