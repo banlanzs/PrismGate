@@ -9,6 +9,7 @@ import com.banlan.llmgateway.core.codec.StreamCodec;
 import com.banlan.llmgateway.core.codec.impl.anthropic.AnthropicCodec;
 import com.banlan.llmgateway.core.codec.impl.gemini.GeminiCodec;
 import com.banlan.llmgateway.core.codec.impl.openai.OpenAIChatCodec;
+import com.banlan.llmgateway.core.codec.impl.openai.OpenAIResponsesCodec;
 import com.banlan.llmgateway.gateway.exception.GatewayException;
 import com.banlan.llmgateway.admin.dto.SelectedChannel;
 import com.banlan.llmgateway.infra.entity.Channel;
@@ -128,7 +129,8 @@ public class ChatService {
                 ctx.channel().getBaseUrl(), proto, ctx.upstreamModel(), ctx.gatewayModel());
         AtomicBoolean emitted = new AtomicBoolean(false);
         String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
-        String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + egressPath(proto, ctx.upstreamModel());
+        // W10.2: 流式透传用 streamPath (Gemini :streamGenerateContent?alt=sse), 非流式 egressPath 会拿到非 SSE 响应导致 bodyToFlux 0 元素
+        String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + streamPath(proto, ctx.upstreamModel());
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyAuth(spec, proto, ctx.channel().getApiKey());
         return spec
@@ -137,11 +139,6 @@ public class ChatService {
                 .retrieve()
                 .bodyToFlux(SSE_TYPE)
                 .filter(sse -> !"[DONE]".equals(sse.data()))
-                .map(sse -> ServerSentEvent.<String>builder()
-                        .id(sse.id())
-                        .event(sse.event())
-                        .data(sse.data())
-                        .build())
                 .doOnNext(e -> emitted.set(true))
                 .onBackpressureBuffer()
                 .onErrorResume(e -> {
@@ -368,6 +365,7 @@ public class ChatService {
     private String egressPath(String proto, String model) {
         return switch (proto) {
             case OpenAIChatCodec.PROTOCOL -> "/chat/completions";
+            case OpenAIResponsesCodec.PROTOCOL -> "/responses";
             case AnthropicCodec.PROTOCOL -> "/v1/messages";
             case GeminiCodec.PROTOCOL -> "/v1beta/models/" + model + ":generateContent";
             default -> throw new GatewayException(500, "internal_error", "unsupported_protocol",

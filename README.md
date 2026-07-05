@@ -121,11 +121,11 @@ com.banlan.llmgateway/
 
 ## 📊 项目统计
 
-- **代码行数**：~4500 行
-- **Java 文件**：50 个
-- **测试用例**：56 个（全部通过）
-- **协议支持**：3 种（OpenAI / Anthropic / Gemini）
-- **矩阵组合**：9 种（含工具调用）
+- **代码行数**：~5200 行
+- **Java 文件**：53 个
+- **测试用例**：81 个（全部通过）
+- **协议支持**：4 种（OpenAI Chat / OpenAI Responses / Anthropic / Gemini）
+- **矩阵组合**：16 种（4×4，含工具调用 + 流式）
 
 ---
 
@@ -215,6 +215,8 @@ curl -X POST http://localhost:8080/v1beta/models/gemini-2.5-flash:generateConten
 - [x] W9：G↔A + 管理后台
 - [x] W9.5：Swagger UI
 - [x] W9.6：Thymeleaf 看板
+- [x] W10.1：OpenAI Responses API（/v1/responses，第四协议，矩阵扩为 4×4=16 组合）
+- [x] W10.2：Responses 流式（StreamCodec，事件驱动 SSE，Codex CLI 兼容）
 
 ---
 
