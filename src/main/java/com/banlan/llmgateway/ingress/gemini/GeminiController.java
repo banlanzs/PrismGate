@@ -45,7 +45,9 @@ public class GeminiController {
                                                         ServerWebExchange exchange) {
         String bodyWithModel = injectModel(rawBody, model);
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
-        return chatService.chatNonStream(GeminiCodec.PROTOCOL, bodyWithModel, userId)
+        String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
+        String ip = extractClientIp(exchange);
+        return chatService.chatNonStream(GeminiCodec.PROTOCOL, bodyWithModel, userId, ua, ip)
                 .map(body -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
@@ -58,7 +60,9 @@ public class GeminiController {
                                                                ServerWebExchange exchange) {
         String bodyWithModel = injectModel(rawBody, model);
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
-        return chatService.chatStream(GeminiCodec.PROTOCOL, bodyWithModel, userId);
+        String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
+        String ip = extractClientIp(exchange);
+        return chatService.chatStream(GeminiCodec.PROTOCOL, bodyWithModel, userId, ua, ip);
     }
 
     /** 把 path model 注入 rawBody 的 model 字段 (若已存在则覆盖). 解析失败抛 400. */
@@ -71,5 +75,16 @@ public class GeminiController {
         } catch (Exception e) {
             throw new GatewayException(400, "invalid_request_error", "invalid_json", "malformed request body");
         }
+    }
+
+    private String extractClientIp(ServerWebExchange exchange) {
+        String xff = exchange.getRequest().getHeaders().getFirst("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            return xff.split(",")[0].trim();
+        }
+        if (exchange.getRequest().getRemoteAddress() != null) {
+            return exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
+        }
+        return null;
     }
 }

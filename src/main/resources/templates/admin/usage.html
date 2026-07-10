@@ -36,6 +36,7 @@
             <a class="nav-link active" href="/admin/ui/usage"><i class="bi bi-bar-chart-line"></i>用量统计</a>
             <a class="nav-link" href="/admin/ui/channels"><i class="bi bi-diagram-3"></i>渠道管理</a>
             <a class="nav-link" href="/admin/ui/users"><i class="bi bi-people"></i>用户管理</a>
+            <a class="nav-link" href="/admin/ui/model-mapping"><i class="bi bi-arrow-left-right"></i>模型映射</a>
             <hr class="mx-3 my-2" style="border-color:var(--border);"/>
             <a class="nav-link" href="/admin/ui"><i class="bi bi-grid"></i>项目导航</a>
         </nav>
@@ -57,29 +58,29 @@
         </div>
 
         <!-- Stat Cards -->
-        <div class="row g-3 mb-4">
+        <div class="row g-3 mb-4" id="statCards">
             <div class="col-sm-6 col-lg-3">
                 <div class="card" style="padding:20px;">
                     <div style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">总请求数</div>
-                    <div style="font-family:var(--font-mono);font-size:28px;font-weight:600;color:var(--fg);margin-top:6px;letter-spacing:-0.02em;" th:text="${totalRequests}">0</div>
+                    <div id="statRequests" style="font-family:var(--font-mono);font-size:28px;font-weight:600;color:var(--fg);margin-top:6px;letter-spacing:-0.02em;" th:text="${totalRequests}">0</div>
                 </div>
             </div>
             <div class="col-sm-6 col-lg-3">
                 <div class="card" style="padding:20px;">
                     <div style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">总 Token 消耗</div>
-                    <div style="font-family:var(--font-mono);font-size:28px;font-weight:600;color:var(--fg);margin-top:6px;letter-spacing:-0.02em;" th:text="${totalTokens}">0</div>
+                    <div id="statTokens" style="font-family:var(--font-mono);font-size:28px;font-weight:600;color:var(--fg);margin-top:6px;letter-spacing:-0.02em;" th:text="${totalTokens}">0</div>
                 </div>
             </div>
             <div class="col-sm-6 col-lg-3">
                 <div class="card" style="padding:20px;">
                     <div style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">平均成功率</div>
-                    <div style="font-family:var(--font-mono);font-size:28px;font-weight:600;color:var(--success);margin-top:6px;letter-spacing:-0.02em;" th:text="${successRate}">0%</div>
+                    <div id="statRate" style="font-family:var(--font-mono);font-size:28px;font-weight:600;color:var(--success);margin-top:6px;letter-spacing:-0.02em;" th:text="${successRate}">0%</div>
                 </div>
             </div>
             <div class="col-sm-6 col-lg-3">
                 <div class="card" style="padding:20px;">
                     <div style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">活跃渠道</div>
-                    <div style="font-family:var(--font-mono);font-size:28px;font-weight:600;color:var(--fg);margin-top:6px;letter-spacing:-0.02em;" th:text="${#lists.size(byChannel)}">0</div>
+                    <div id="statChannels" style="font-family:var(--font-mono);font-size:28px;font-weight:600;color:var(--fg);margin-top:6px;letter-spacing:-0.02em;" th:text="${#lists.size(byChannel)}">0</div>
                 </div>
             </div>
         </div>
@@ -89,15 +90,18 @@
             <div class="col-lg-8">
                 <div class="card p-4">
                     <div class="d-flex justify-content-between align-items-center mb-3">
-                        <h6 style="font-weight:600;font-size:14px;margin:0;">每日请求量</h6>
+                        <h6 style="font-weight:600;font-size:14px;margin:0;">每日请求量 (最近 14 天)</h6>
                         <div class="d-flex gap-3" style="font-size:12px;color:var(--muted);">
                             <span><i class="bi bi-square-fill" style="color:var(--accent);font-size:8px;vertical-align:middle;"></i> 成功</span>
                             <span><i class="bi bi-square-fill" style="color:var(--danger);font-size:8px;vertical-align:middle;"></i> 失败</span>
                         </div>
                     </div>
                     <div style="position:relative;height:260px;">
-                        <div id="requestChart" style="display:flex;align-items:flex-end;gap:6px;height:200px;padding-top:20px;"></div>
-                        <div id="chartLabels" style="display:flex;gap:6px;margin-top:8px;"></div>
+                        <div id="requestChart" style="display:flex;align-items:flex-end;gap:4px;height:200px;padding-top:20px;"></div>
+                        <div id="chartLabels" style="display:flex;gap:4px;margin-top:8px;"></div>
+                    </div>
+                    <div id="chartEmpty" class="text-center py-4" style="color:var(--muted);display:none;">
+                        暂无数据，发送请求后将自动统计
                     </div>
                 </div>
             </div>
@@ -129,7 +133,7 @@
                         <table class="table mb-0">
                             <thead>
                                 <tr>
-                                    <th>渠道 ID</th>
+                                    <th>渠道</th>
                                     <th>请求数</th>
                                     <th>成功率</th>
                                     <th>平均延迟</th>
@@ -137,7 +141,7 @@
                             </thead>
                             <tbody>
                                 <tr th:each="a : ${byChannel}">
-                                    <td><span class="fw-medium" th:text="'#' + ${a.groupKey}">渠道</span></td>
+                                    <td><span class="fw-medium" th:text="${channelNameMap.get(T(java.lang.Long).parseLong(a.groupKey))} ?: ('渠道#' + ${a.groupKey})">渠道</span></td>
                                     <td style="font-family:var(--font-mono);font-size:13px;" th:text="${a.requestCount}">0</td>
                                     <td>
                                         <span style="font-family:var(--font-mono);font-size:13px;" th:classappend="${a.successRate >= 0.95} ? 'text-success' : (${a.successRate >= 0.8} ? 'text-warning' : 'text-danger')" th:text="${#numbers.formatPercent(a.successRate, 1, 1)}">0%</span>
@@ -186,7 +190,12 @@
         <div class="card">
             <div class="d-flex justify-content-between align-items-center p-4 pb-0">
                 <h6 style="font-weight:600;font-size:14px;margin:0;">最近请求</h6>
-                <button class="btn btn-sm btn-outline-secondary"><i class="bi bi-download me-1"></i>导出 CSV</button>
+                <div class="d-flex align-items-center gap-3">
+                    <span id="refreshIndicator" style="font-size:12px;color:var(--muted);">
+                        <i class="bi bi-arrow-clockwise"></i> 每 10 秒自动刷新
+                    </span>
+                    <button class="btn btn-sm btn-outline-secondary" onclick="refreshDashboard()"><i class="bi bi-arrow-clockwise me-1"></i>立即刷新</button>
+                </div>
             </div>
             <div class="table-responsive p-3 pt-2">
                 <table class="table mb-0">
@@ -195,28 +204,34 @@
                             <th>时间</th>
                             <th>用户</th>
                             <th>模型</th>
-                            <th>输入 → 输出协议</th>
+                            <th>渠道</th>
+                            <th>协议</th>
                             <th>Token</th>
                             <th>延迟</th>
+                            <th>IP</th>
+                            <th>User-Agent</th>
                             <th>状态</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody id="recentTableBody">
                         <tr th:each="u : ${recent}">
-                            <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);" th:text="${u.createdAt != null ? #temporals.format(u.createdAt, 'HH:mm:ss') : '-'}">时间</td>
+                            <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);" th:text="${u.createdAt != null ? #temporals.format(u.createdAt, 'yyyy-MM-dd HH:mm:ss') : '-'}">时间</td>
                             <td style="font-size:13px;" th:text="${u.userId}">用户</td>
                             <td><span style="font-size:13px;" th:text="${u.gatewayModel}">模型</span></td>
+                            <td><span style="font-size:12px;color:var(--muted);" th:text="${channelNameMap.get(u.channelId)} ?: '-'">渠道</span></td>
                             <td style="font-size:12px;">
                                 <code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;" th:text="${u.ingressProtocol}">输入</code>
                                 <span style="color:var(--muted);"> → </span>
                                 <code style="background:color-mix(in oklab,var(--success),transparent 90%);color:var(--success);padding:2px 5px;border-radius:3px;" th:text="${u.egressProtocol}">输出</code>
                             </td>
                             <td style="font-family:var(--font-mono);font-size:12px;">
-                                <span th:text="${u.promptTokens} ?: '-'">0</span>
+                                <span th:text="${u.promptTokens != null ? u.promptTokens : '-'}">-</span>
                                 <span style="color:var(--muted);">/</span>
-                                <span th:text="${u.completionTokens} ?: '-'">0</span>
+                                <span th:text="${u.completionTokens != null ? u.completionTokens : '-'}">-</span>
                             </td>
-                            <td style="font-family:var(--font-mono);font-size:12px;" th:text="${u.latencyMs} + 'ms'">0ms</td>
+                            <td style="font-family:var(--font-mono);font-size:12px;" th:text="${u.latencyMs != null ? u.latencyMs + 'ms' : '-'}">-</td>
+                            <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);" th:text="${u.clientIp ?: '-'}">-</td>
+                            <td style="font-size:11px;color:var(--muted);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" th:text="${u.userAgent ?: '-'}" th:title="${u.userAgent}">-</td>
                             <td>
                                 <span class="badge-status" th:classappend="${u.status == 1} ? 'badge-online' : 'badge-disabled'" th:text="${u.status == 1} ? '200' : '500'">状态</span>
                             </td>
@@ -229,7 +244,10 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script>
+<script th:inline="javascript">
+    // 服务端注入的每日请求数据
+    const byDayData = /*[[${byDay}]]*/ [];
+    const channelNameMap = /*[[${channelNameMap}]]*/ {};
     const html = document.documentElement;
     const toggle = document.getElementById('themeToggle');
     const saved = localStorage.getItem('llm-gw-theme');
@@ -247,22 +265,119 @@
         toggle.innerHTML = isDark ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
     }
 
-    // Generate chart bars
-    const chartData = [
-        {d:'06/21',v:45},{d:'06/22',v:52},{d:'06/23',v:38},
-        {d:'06/24',v:61},{d:'06/25',v:48},{d:'06/26',v:55},
-        {d:'06/27',v:42},{d:'06/28',v:58},{d:'06/29',v:63},
-        {d:'06/30',v:47},{d:'07/01',v:51},{d:'07/02',v:59},
-        {d:'07/03',v:44},{d:'07/04',v:67}
-    ];
-    const maxV = Math.max(...chartData.map(d => d.v));
-    const chart = document.getElementById('requestChart');
-    const labels = document.getElementById('chartLabels');
-    chartData.forEach(d => {
-        const h = (d.v / maxV) * 180;
-        chart.innerHTML += '<div style="height:' + h + 'px;background:var(--accent);border-radius:4px 4px 0 0;flex:1;min-width:20px;cursor:pointer;position:relative;transition:opacity 0.15s;" onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1"><div style="position:absolute;bottom:100%;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:4px 8px;border-radius:4px;font-size:11px;white-space:nowrap;opacity:0;pointer-events:none;margin-bottom:4px;" class="tooltip">' + d.d + ': ' + d.v + ' 请求</div></div>';
-        labels.innerHTML += '<span style="flex:1;text-align:center;font-size:11px;color:var(--muted);">' + d.d.slice(5) + '</span>';
-    });
+    // 格式化数字 (千分位)
+    function fmtNum(n) {
+        if (n == null) return '-';
+        return n.toLocaleString('zh-CN');
+    }
+
+    // 格式化时间: yyyy-MM-dd HH:mm:ss (与系统时间一致)
+    function fmtTime(ts) {
+        if (!ts) return '-';
+        try {
+            let d;
+            // 处理 LocalDateTime 数组格式 [2025,7,8,14,30,25,123456789]
+            if (Array.isArray(ts)) {
+                d = new Date(ts[0], ts[1]-1, ts[2], ts[3]||0, ts[4]||0, ts[5]||0);
+            } else {
+                d = new Date(ts);
+            }
+            const pad = n => String(n).padStart(2, '0');
+            return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + ' ' +
+                   pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+        } catch { return '-'; }
+    }
+
+    // 渲染每日请求量柱状图
+    function renderDailyChart(byDay) {
+        const chart = document.getElementById('requestChart');
+        const labels = document.getElementById('chartLabels');
+        const empty = document.getElementById('chartEmpty');
+        if (!byDay || byDay.length === 0) {
+            chart.innerHTML = '';
+            labels.innerHTML = '';
+            empty.style.display = 'block';
+            return;
+        }
+        empty.style.display = 'none';
+        const maxV = Math.max(...byDay.map(d => d.requestCount || 0));
+        chart.innerHTML = byDay.map(d => {
+            const total = d.requestCount || 0;
+            const success = d.successCount || 0;
+            const fail = total - success;
+            const h = maxV === 0 ? 0 : (total / maxV) * 180;
+            const hSuccess = maxV === 0 ? 0 : (success / maxV) * 180;
+            const hFail = maxV === 0 ? 0 : (fail / maxV) * 180;
+            return '<div style="height:' + h + 'px;flex:1;min-width:20px;display:flex;flex-direction:column;justify-content:flex-end;gap:1px;cursor:pointer;">' +
+                   '<div style="height:' + hFail + 'px;background:var(--danger);border-radius:2px 2px 0 0;"></div>' +
+                   '<div style="height:' + hSuccess + 'px;background:var(--accent);border-radius:0 0 2px 2px;"></div>' +
+                   '</div>';
+        }).join('');
+        labels.innerHTML = byDay.map(d => {
+            const parts = d.groupKey.split('-');
+            return '<span style="flex:1;text-align:center;font-size:11px;color:var(--muted);">' + (parts[1]||'') + '/' + (parts[2]||'') + '</span>';
+        }).join('');
+    }
+
+    // 刷新仪表盘数据
+    async function refreshDashboard() {
+        try {
+            const resp = await fetch('/admin/ui/api/usage-dashboard');
+            if (!resp.ok) return;
+            const data = await resp.json();
+
+            // 更新统计卡片
+            document.getElementById('statRequests').textContent = fmtNum(data.totalRequests);
+            document.getElementById('statTokens').textContent = fmtNum(data.totalTokens);
+            document.getElementById('statRate').textContent = data.successRate;
+            document.getElementById('statChannels').textContent = data.byChannel ? data.byChannel.length : 0;
+
+            // 更新每日请求图表
+            if (data.byDay) {
+                renderDailyChart(data.byDay);
+            }
+
+            // 更新最近请求表格
+            if (data.recent && data.recent.length > 0) {
+                const tbody = document.getElementById('recentTableBody');
+                tbody.innerHTML = data.recent.map(u => `
+                    <tr>
+                        <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">${fmtTime(u.createdAt)}</td>
+                        <td style="font-size:13px;">${u.userId ?? '-'}</td>
+                        <td><span style="font-size:13px;">${u.gatewayModel ?? '-'}</span></td>
+                        <td><span style="font-size:12px;color:var(--muted);">${(data.channelNameMap && data.channelNameMap[String(u.channelId)]) || '-'}</span></td>
+                        <td style="font-size:12px;">
+                            <code style="background:color-mix(in oklab,var(--accent),transparent 90%);color:var(--accent);padding:2px 5px;border-radius:3px;">${u.ingressProtocol ?? '-'}</code>
+                            <span style="color:var(--muted);"> → </span>
+                            <code style="background:color-mix(in oklab,var(--success),transparent 90%);color:var(--success);padding:2px 5px;border-radius:3px;">${u.egressProtocol ?? '-'}</code>
+                        </td>
+                        <td style="font-family:var(--font-mono);font-size:12px;">
+                            ${u.promptTokens != null ? u.promptTokens : '-'}<span style="color:var(--muted);">/</span>${u.completionTokens != null ? u.completionTokens : '-'}
+                        </td>
+                        <td style="font-family:var(--font-mono);font-size:12px;">${u.latencyMs != null ? u.latencyMs + 'ms' : '-'}</td>
+                        <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">${u.clientIp ?? '-'}</td>
+                        <td style="font-size:11px;color:var(--muted);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(u.userAgent ?? '').replace(/"/g, '&quot;')}">${u.userAgent ?? '-'}</td>
+                        <td>
+                            <span class="badge-status ${u.status == 1 ? 'badge-online' : 'badge-disabled'}">${u.status == 1 ? '200' : '500'}</span>
+                        </td>
+                    </tr>
+                `).join('');
+            }
+
+            // 闪烁刷新指示器
+            const indicator = document.getElementById('refreshIndicator');
+            indicator.style.color = 'var(--success)';
+            setTimeout(() => { indicator.style.color = 'var(--muted)'; }, 1000);
+        } catch (e) {
+            console.warn('刷新仪表盘失败:', e);
+        }
+    }
+
+    // 页面加载时渲染每日请求图表
+    renderDailyChart(byDayData);
+
+    // 每 10 秒自动刷新
+    setInterval(refreshDashboard, 10000);
 </script>
 </body>
 </html>

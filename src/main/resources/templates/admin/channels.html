@@ -36,6 +36,7 @@
             <a class="nav-link" href="/admin/ui/usage"><i class="bi bi-bar-chart-line"></i>用量统计</a>
             <a class="nav-link active" href="/admin/ui/channels"><i class="bi bi-diagram-3"></i>渠道管理</a>
             <a class="nav-link" href="/admin/ui/users"><i class="bi bi-people"></i>用户管理</a>
+            <a class="nav-link" href="/admin/ui/model-mapping"><i class="bi bi-arrow-left-right"></i>模型映射</a>
             <hr class="mx-3 my-2" style="border-color:var(--border);"/>
             <a class="nav-link" href="/admin/ui"><i class="bi bi-grid"></i>项目导航</a>
         </nav>
@@ -89,6 +90,7 @@
                             <th>渠道名称</th>
                             <th>协议</th>
                             <th>Base URL</th>
+                            <th>模型</th>
                             <th>状态</th>
                             <th>失败次数</th>
                             <th style="width:100px;">操作</th>
@@ -102,6 +104,17 @@
                             </td>
                             <td><span class="protocol-badge" th:text="${ch.protocol}">OPENAI</span></td>
                             <td><code style="font-size:12px;color:var(--muted);" th:text="${ch.baseUrl}">https://...</code></td>
+                            <td>
+                                <div th:if="${channelModelsMap.get(ch.id) != null and !channelModelsMap.get(ch.id).isEmpty()}" class="d-flex flex-wrap gap-1" style="max-width:280px;">
+                                    <span th:each="m, iter : ${channelModelsMap.get(ch.id)}"
+                                          th:if="${iter.index < 3}"
+                                          class="badge" style="font-size:11px;font-weight:normal;background:color-mix(in oklab,var(--accent),transparent 88%);color:var(--accent);" th:text="${m}">model</span>
+                                    <span th:if="${channelModelsMap.get(ch.id).size() > 3}"
+                                          class="badge" style="font-size:11px;font-weight:normal;background:var(--surface);color:var(--muted);"
+                                          th:text="'+' + (${channelModelsMap.get(ch.id).size() - 3})">+N</span>
+                                </div>
+                                <span th:if="${channelModelsMap.get(ch.id) == null or channelModelsMap.get(ch.id).isEmpty()}" style="font-size:12px;color:var(--muted);">-</span>
+                            </td>
                             <td>
                                 <span class="badge-status" th:classappend="${ch.status == 1} ? 'badge-online' : (${ch.status == -1} ? 'badge-circuit' : (${ch.status == 2} ? 'badge-circuit' : 'badge-disabled'))">
                                     <span th:if="${ch.status == 1}">在线</span>
@@ -138,17 +151,19 @@
 <div class="modal fade" id="channelModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
-            <form id="channelForm" method="post" action="/admin/ui/channels">
+            <form id="channelForm" method="post" action="/admin/ui/channels" onsubmit="return submitChannel(event)">
                 <div class="modal-header">
                     <h5 class="modal-title" id="modalTitle">新增渠道</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <input type="hidden" id="channelId" name="id"/>
+                    <input type="hidden" name="modelMappingsJson" id="modelMappingsJson"/>
+                    <input type="hidden" name="modelsJson" id="modelsJson"/>
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label class="form-label">渠道名称 <span class="text-danger">*</span></label>
-                            <input type="text" class="form-control" name="name" placeholder="例如：OpenAI 主力" required/>
+                            <input type="text" class="form-control" name="name" id="channelName" placeholder="例如：OpenAI 主力" required/>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label">提供商类型</label>
@@ -160,7 +175,7 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label">协议类型 <span class="text-danger">*</span></label>
-                            <select class="form-select" name="protocol" required>
+                            <select class="form-select" name="protocol" id="protocolSelect" required>
                                 <option value="OPENAI_CHAT">OpenAI Chat</option>
                                 <option value="OPENAI_RESPONSES">OpenAI Responses</option>
                                 <option value="ANTHROPIC">Anthropic Messages</option>
@@ -173,7 +188,7 @@
                         </div>
                         <div class="col-12">
                             <label class="form-label">Base URL <span class="text-danger">*</span></label>
-                            <input type="url" class="form-control" name="baseUrl" placeholder="https://api.openai.com/v1" required/>
+                            <input type="url" class="form-control" name="baseUrl" id="baseUrlInput" placeholder="https://api.openai.com/v1" required/>
                         </div>
                         <div class="col-12">
                             <label class="form-label">API Key <span class="text-danger">*</span></label>
@@ -196,10 +211,39 @@
                             <input type="number" class="form-control" name="priority" value="0"/>
                         </div>
                     </div>
+
+                    <!-- 模型配置区域 -->
+                    <hr class="my-4" style="border-color:var(--border);"/>
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h6 style="font-weight:600;font-size:14px;margin:0;">
+                            <i class="bi bi-cpu me-1" style="color:var(--accent);"></i>模型配置
+                        </h6>
+                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="fetchModels()">
+                            <i class="bi bi-cloud-download me-1"></i>从上游拉取模型
+                        </button>
+                    </div>
+                    <div id="fetchModelsStatus" class="mb-2" style="font-size:12px;display:none;"></div>
+                    <div id="modelSelection" style="display:none;">
+                        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+                            勾选要使用的模型，并设置"对外模型名"（客户端调用时使用的名称）
+                        </div>
+                        <div class="table-responsive" style="max-height:240px;overflow-y:auto;">
+                            <table class="table table-sm mb-0" style="font-size:13px;">
+                                <thead style="position:sticky;top:0;background:var(--surface);">
+                                    <tr>
+                                        <th style="width:40px;"></th>
+                                        <th>上游模型名</th>
+                                        <th>对外模型名（可编辑）</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="modelTableBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary">保存渠道</button>
+                    <button type="submit" class="btn btn-primary" id="saveBtn">保存渠道</button>
                 </div>
             </form>
         </div>
@@ -226,11 +270,18 @@
         toggle.innerHTML = isDark ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
     }
 
+    let fetchedModels = []; // 拉取到的上游模型列表
+
     function resetForm() {
         document.getElementById('modalTitle').textContent = '新增渠道';
-        document.getElementById('channelForm').reset();
-        document.getElementById('channelForm').action = '/admin/ui/channels';
+        const form = document.getElementById('channelForm');
+        form.reset();
+        form.action = '/admin/ui/channels';
         document.getElementById('channelId').value = '';
+        fetchedModels = [];
+        document.getElementById('modelSelection').style.display = 'none';
+        document.getElementById('fetchModelsStatus').style.display = 'none';
+        document.getElementById('modelTableBody').innerHTML = '';
     }
 
     function editChannel(id) {
@@ -238,8 +289,8 @@
         if (!ch) return;
         document.getElementById('modalTitle').textContent = '编辑渠道';
         document.getElementById('channelId').value = ch.id;
-        document.getElementById('channelForm').action = '/admin/ui/channels/' + id;
         const form = document.getElementById('channelForm');
+        form.action = '/admin/ui/channels/' + id;
         form.name.value = ch.name || '';
         form.providerType.value = ch.providerType || 'OPENAI';
         form.protocol.value = ch.protocol || 'OPENAI_CHAT';
@@ -248,6 +299,25 @@
         form.weight.value = ch.weight || 1;
         form.status.value = ch.status ?? 1;
         form.priority.value = ch.priority || 0;
+        // 回显已保存的模型列表
+        fetchedModels = [];
+        document.getElementById('fetchModelsStatus').style.display = 'none';
+        const tbody = document.getElementById('modelTableBody');
+        const selection = document.getElementById('modelSelection');
+        const savedModels = ch.models ? JSON.parse(ch.models) : [];
+        if (savedModels.length > 0) {
+            tbody.innerHTML = savedModels.map(m => `
+                <tr>
+                    <td><input type="checkbox" class="form-check-input model-check" value="${m}" checked onchange="updateModelCheck(this)"/></td>
+                    <td><code style="font-size:12px;">${m}</code></td>
+                    <td><input type="text" class="form-control form-control-sm gateway-model-input" value="${m}" data-upstream="${m}" style="font-size:12px;"/></td>
+                </tr>
+            `).join('');
+            selection.style.display = 'block';
+        } else {
+            tbody.innerHTML = '';
+            selection.style.display = 'none';
+        }
         new bootstrap.Modal(document.getElementById('channelModal')).show();
     }
 
@@ -262,6 +332,88 @@
             icon.className = 'bi bi-eye';
         }
     }
+
+    // 从上游拉取模型列表
+    async function fetchModels() {
+        const baseUrl = document.getElementById('baseUrlInput').value.trim();
+        const apiKey = document.getElementById('apiKeyInput').value.trim();
+        const protocol = document.getElementById('protocolSelect').value;
+        if (!baseUrl || !apiKey) {
+            alert('请先填写 Base URL 和 API Key');
+            return;
+        }
+        const status = document.getElementById('fetchModelsStatus');
+        const selection = document.getElementById('modelSelection');
+        const tbody = document.getElementById('modelTableBody');
+        status.style.display = 'block';
+        status.style.color = 'var(--muted)';
+        status.innerHTML = '<i class="bi bi-arrow-repeat" style="animation:spin 1s linear infinite;display:inline-block;"></i> 正在从上游拉取模型列表...';
+        try {
+            const params = new URLSearchParams({baseUrl, apiKey, protocol});
+            const resp = await fetch('/admin/ui/api/fetch-models?' + params);
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const models = await resp.json();
+            fetchedModels = models;
+            if (models.length === 0) {
+                status.style.color = 'var(--warn)';
+                status.textContent = '上游未返回模型列表（协议可能不支持），请在模型映射页面手动配置';
+                selection.style.display = 'none';
+            } else {
+                status.style.color = 'var(--success)';
+                status.innerHTML = '拉取到 <strong>' + models.length + '</strong> 个模型，请勾选要使用的模型：';
+                tbody.innerHTML = models.map(m => `
+                    <tr>
+                        <td><input type="checkbox" class="form-check-input model-check" value="${m}" checked onchange="updateModelCheck(this)"/></td>
+                        <td><code style="font-size:12px;">${m}</code></td>
+                        <td><input type="text" class="form-control form-control-sm gateway-model-input" value="${m}" data-upstream="${m}" style="font-size:12px;"/></td>
+                    </tr>
+                `).join('');
+                selection.style.display = 'block';
+            }
+        } catch (e) {
+            status.style.color = 'var(--danger)';
+            status.innerHTML = '拉取失败: ' + e.message;
+            selection.style.display = 'none';
+        }
+    }
+
+    function updateModelCheck(cb) {
+        const row = cb.closest('tr');
+        const input = row.querySelector('.gateway-model-input');
+        if (cb.checked) {
+            input.disabled = false;
+            input.style.opacity = '1';
+        } else {
+            input.disabled = true;
+            input.style.opacity = '0.4';
+        }
+    }
+
+    // 提交渠道表单 (设置隐藏字段后正常提交)
+    function submitChannel(e) {
+        const checkedBoxes = document.querySelectorAll('.model-check:checked');
+        if (checkedBoxes.length > 0) {
+            const mappings = [];
+            const modelsList = [];
+            checkedBoxes.forEach(cb => {
+                const row = cb.closest('tr');
+                const input = row.querySelector('.gateway-model-input');
+                const upstreamModel = cb.value;
+                const gatewayModel = input.value.trim() || upstreamModel;
+                mappings.push({gatewayModel, upstreamModel, enabled: 1});
+                modelsList.push(upstreamModel);
+            });
+            document.getElementById('modelMappingsJson').value = JSON.stringify(mappings);
+            document.getElementById('modelsJson').value = JSON.stringify(modelsList);
+        } else {
+            document.getElementById('modelMappingsJson').value = '';
+            document.getElementById('modelsJson').value = '';
+        }
+        return true; // 正常提交表单
+    }
 </script>
+<style>
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+</style>
 </body>
 </html>

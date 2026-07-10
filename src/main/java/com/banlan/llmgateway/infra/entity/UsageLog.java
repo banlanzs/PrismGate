@@ -28,5 +28,7 @@ public class UsageLog {
     private java.math.BigDecimal cost;        // W7 留 null, W8 接 model_price 算
     private Integer latencyMs;
     private Integer status;                     // 1=成功 0=失败
+    private String userAgent;                   // 客户端 User-Agent
+    private String clientIp;                    // 客户端 IP (X-Forwarded-For 优先)
     private LocalDateTime createdAt;
 }

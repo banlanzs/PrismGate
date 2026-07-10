@@ -23,8 +23,10 @@ public class Channel {
     private Integer weight;
     private Integer priority;
     private Integer status;        // 1=启用 0=禁用 -1=熔断
-    private Integer failCount;
-    private LocalDateTime lastCheckTime;
+    private Integer failCount;     // 连续失败次数
+    private Integer openCount;     // 累计 OPEN 次数 (用于指数退避)
+    private String models;         // 上游模型列表 JSON，如 ["gpt-4o","gpt-4o-mini"]
+    private LocalDateTime lastCheckTime;  // 下次可探测时间 (指数退避后)
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

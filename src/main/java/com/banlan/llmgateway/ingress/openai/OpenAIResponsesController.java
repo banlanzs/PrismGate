@@ -47,7 +47,9 @@ public class OpenAIResponsesController {
                     "request has stream=true but Accept is not text/event-stream"));
         }
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
-        return chatService.chatNonStream(OpenAIResponsesCodec.PROTOCOL, rawBody, userId)
+        String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
+        String ip = extractClientIp(exchange);
+        return chatService.chatNonStream(OpenAIResponsesCodec.PROTOCOL, rawBody, userId, ua, ip)
                 .map(body -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
@@ -63,7 +65,9 @@ public class OpenAIResponsesController {
                     ServerSentEvent.<String>builder().data("[DONE]").build());
         }
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
-        return chatService.chatStream(OpenAIResponsesCodec.PROTOCOL, rawBody, userId);
+        String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
+        String ip = extractClientIp(exchange);
+        return chatService.chatStream(OpenAIResponsesCodec.PROTOCOL, rawBody, userId, ua, ip);
     }
 
     /** 判断请求体 stream 字段（默认 false）。 */
@@ -75,5 +79,16 @@ public class OpenAIResponsesController {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private String extractClientIp(ServerWebExchange exchange) {
+        String xff = exchange.getRequest().getHeaders().getFirst("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            return xff.split(",")[0].trim();
+        }
+        if (exchange.getRequest().getRemoteAddress() != null) {
+            return exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
+        }
+        return null;
     }
 }

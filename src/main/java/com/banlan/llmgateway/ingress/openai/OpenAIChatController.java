@@ -48,7 +48,9 @@ public class OpenAIChatController {
                     "request has stream=true but Accept is not text/event-stream"));
         }
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
-        return chatService.chatNonStream(OpenAIChatCodec.PROTOCOL, rawBody, userId)
+        String ua = extractUserAgent(exchange);
+        String ip = extractClientIp(exchange);
+        return chatService.chatNonStream(OpenAIChatCodec.PROTOCOL, rawBody, userId, ua, ip)
                 .map(body -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
@@ -64,7 +66,9 @@ public class OpenAIChatController {
                     ServerSentEvent.<String>builder().data("[DONE]").build());
         }
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
-        return chatService.chatStream(OpenAIChatCodec.PROTOCOL, rawBody, userId);
+        String ua = extractUserAgent(exchange);
+        String ip = extractClientIp(exchange);
+        return chatService.chatStream(OpenAIChatCodec.PROTOCOL, rawBody, userId, ua, ip);
     }
 
     /** 判断请求体 stream 字段（默认 false）。 */
@@ -76,5 +80,23 @@ public class OpenAIChatController {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** 提取 User-Agent. */
+    private String extractUserAgent(ServerWebExchange exchange) {
+        return exchange.getRequest().getHeaders().getFirst("User-Agent");
+    }
+
+    /** 提取客户端 IP: X-Forwarded-For 优先 (反向代理), 否则 RemoteAddress. */
+    private String extractClientIp(ServerWebExchange exchange) {
+        String xff = exchange.getRequest().getHeaders().getFirst("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            // X-Forwarded-For: client, proxy1, proxy2 → 取第一个
+            return xff.split(",")[0].trim();
+        }
+        if (exchange.getRequest().getRemoteAddress() != null) {
+            return exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
+        }
+        return null;
     }
 }

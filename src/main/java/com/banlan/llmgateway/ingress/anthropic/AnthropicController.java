@@ -32,9 +32,22 @@ public class AnthropicController {
     @PostMapping(value = "/v1/messages", produces = MediaType.APPLICATION_JSON_VALUE)
     public Mono<ResponseEntity<String>> messages(@RequestBody String rawBody, ServerWebExchange exchange) {
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
-        return chatService.chatNonStream(AnthropicCodec.PROTOCOL, rawBody, userId)
+        String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
+        String ip = extractClientIp(exchange);
+        return chatService.chatNonStream(AnthropicCodec.PROTOCOL, rawBody, userId, ua, ip)
                 .map(body -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
+    }
+
+    private String extractClientIp(ServerWebExchange exchange) {
+        String xff = exchange.getRequest().getHeaders().getFirst("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            return xff.split(",")[0].trim();
+        }
+        if (exchange.getRequest().getRemoteAddress() != null) {
+            return exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
+        }
+        return null;
     }
 }

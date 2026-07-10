@@ -1,7 +1,9 @@
 .claude/
+.codex/
 CLAUDE.md
 DESIGN.md
 RESUME.md
+Java-learning/
 
 # Maven / Java
 target/

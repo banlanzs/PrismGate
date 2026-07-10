@@ -28,7 +28,8 @@ public class UsageService {
      */
     public void record(Long userId, Long channelId, String ingress, String egress,
                        String gatewayModel, String upstreamModel,
-                       UnifiedUsage usage, long latencyMs, boolean success) {
+                       UnifiedUsage usage, long latencyMs, boolean success,
+                       String userAgent, String clientIp) {
         UsageLog logEntry = new UsageLog();
         logEntry.setUserId(userId);
         logEntry.setChannelId(channelId);
@@ -43,6 +44,8 @@ public class UsageService {
         }
         logEntry.setLatencyMs((int) Math.min(latencyMs, Integer.MAX_VALUE));
         logEntry.setStatus(success ? 1 : 0);
+        logEntry.setUserAgent(userAgent);
+        logEntry.setClientIp(clientIp);
         logEntry.setCreatedAt(java.time.LocalDateTime.now());
 
         Mono.fromRunnable(() -> {

@@ -57,7 +57,8 @@ public class ChatService {
      * 非流式: ingress == egress 透传 (W2), 否则走 IR 转换链路 (W3 起支持 O->A).
      * IR 链路: decode(rawBody) -> IR -> encode -> 上游 -> decodeUpstream -> IR 响应 -> encodeClient.
      */
-    public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId) {
+    public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
+                                      String userAgent, String clientIp) {
         long startNano = System.nanoTime();
         return rateLimiter.allow(userId)
                 .flatMap(allowed -> {
@@ -73,17 +74,17 @@ public class ChatService {
                                             .doOnSuccess(r -> {
                                                 usageService.record(userId, ctx.channel().getId(),
                                                         ingressProto, egress, ctx.gatewayModel(), ctx.upstreamModel(),
-                                                        null, latencyMs(startNano), true);
+                                                        null, latencyMs(startNano), true, userAgent, clientIp);
                                                 healthService.recordSuccess(ctx.channel().getId());
                                             })
                                             .doOnError(e -> {
                                                 usageService.record(userId, ctx.channel().getId(),
                                                         ingressProto, egress, ctx.gatewayModel(), ctx.upstreamModel(),
-                                                        null, latencyMs(startNano), false);
-                                                healthService.recordFailure(ctx.channel().getId());
+                                                        null, latencyMs(startNano), false, userAgent, clientIp);
+                                                healthService.recordFailure(ctx.channel().getId(), extractStatus(e));
                                             });
                                 }
-                                return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, userId, startNano);
+                                return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, userId, startNano, userAgent, clientIp);
                             });
                 });
     }
@@ -92,7 +93,8 @@ public class ChatService {
      * 流式: ingress == egress 透传 (W2), 否则走 IR 流式转换链路 (W6.5 起支持 O<->G stream).
      * IR 链路: decode -> IR -> encode -> 上游 stream -> decodeUpstreamStream -> IR chunks -> encodeClientStream.
      */
-    public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId) {
+    public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
+                                                     String userAgent, String clientIp) {
         long startNano = System.nanoTime();
         return rateLimiter.allow(userId)
                 .flatMapMany(allowed -> {
@@ -108,17 +110,17 @@ public class ChatService {
                                             .doOnComplete(() -> {
                                                 usageService.record(userId, ctx.channel().getId(),
                                                         ingressProto, egress, ctx.gatewayModel(), ctx.upstreamModel(),
-                                                        null, latencyMs(startNano), true);
+                                                        null, latencyMs(startNano), true, userAgent, clientIp);
                                                 healthService.recordSuccess(ctx.channel().getId());
                                             })
                                             .doOnError(e -> {
                                                 usageService.record(userId, ctx.channel().getId(),
                                                         ingressProto, egress, ctx.gatewayModel(), ctx.upstreamModel(),
-                                                        null, latencyMs(startNano), false);
-                                                healthService.recordFailure(ctx.channel().getId());
+                                                        null, latencyMs(startNano), false, userAgent, clientIp);
+                                                healthService.recordFailure(ctx.channel().getId(), extractStatus(e));
                                             });
                                 }
-                                return streamCrossProtocol(ingressProto, egress, ctx, userId, startNano);
+                                return streamCrossProtocol(ingressProto, egress, ctx, userId, startNano, userAgent, clientIp);
                             });
                 });
     }
@@ -155,7 +157,8 @@ public class ChatService {
 
     /** 跨协议流式 IR 链路 (W6.5). decode -> encode -> 上游流 -> decodeUpstreamStream -> encodeClientStream. */
     private Flux<ServerSentEvent<String>> streamCrossProtocol(String ingress, String egress, SelectedContext ctx,
-                                                              Long userId, long startNano) {
+                                                              Long userId, long startNano,
+                                                              String userAgent, String clientIp) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
         StreamCodec outStream = codecRegistry.stream(egress);
@@ -208,13 +211,13 @@ public class ChatService {
                 .as(inStream::encodeClientStream)
                 .doOnComplete(() -> {
                     usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), true);
+                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), true, userAgent, clientIp);
                     healthService.recordSuccess(ctx.channel().getId());
                 })
                 .doOnError(e -> {
                     usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false);
-                    healthService.recordFailure(ctx.channel().getId());
+                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false, userAgent, clientIp);
+                    healthService.recordFailure(ctx.channel().getId(), extractStatus(e));
                 });
     }
 
@@ -262,7 +265,8 @@ public class ChatService {
 
     /** 跨协议 IR 链路 (W3 O->A): decode -> IR -> encode -> 上游 -> decodeUpstream -> encodeClient. */
     private Mono<String> proxyNonStreamCrossProtocol(String ingress, String egress, SelectedContext ctx,
-                                                     Long userId, long startNano) {
+                                                     Long userId, long startNano,
+                                                     String userAgent, String clientIp) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
         ResponseCodec outResp = codecRegistry.resp(egress);
@@ -295,7 +299,7 @@ public class ChatService {
             // 缓存命中也记用量 (usage 来自缓存, 但 latency 极低)
             usageService.record(userId, ctx.channel().getId(), ingress, egress,
                     ctx.gatewayModel(), ctx.upstreamModel(),
-                    cached.getUsage(), latencyMs(startNano), true);
+                    cached.getUsage(), latencyMs(startNano), true, userAgent, clientIp);
             try {
                 return Mono.just(objectMapper.writeValueAsString(clientObj));
             } catch (Exception e) {
@@ -336,7 +340,7 @@ public class ChatService {
                     // W7: 异步记录用量 (转换链路有 usage, fire-and-forget 不阻塞)
                     usageService.record(userId, ctx.channel().getId(), ingress, egress,
                             ctx.gatewayModel(), ctx.upstreamModel(),
-                            irResp.getUsage(), latencyMs(startNano), true);
+                            irResp.getUsage(), latencyMs(startNano), true, userAgent, clientIp);
                     healthService.recordSuccess(ctx.channel().getId());
                     try {
                         return objectMapper.writeValueAsString(clientObj);
@@ -347,16 +351,16 @@ public class ChatService {
                 .onErrorResume(WebClientResponseException.class, e -> {
                     log.warn("upstream error: {} {}", e.getStatusCode().value(), e.getResponseBodyAsString());
                     usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false);
-                    healthService.recordFailure(ctx.channel().getId());
+                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false, userAgent, clientIp);
+                    healthService.recordFailure(ctx.channel().getId(), e.getStatusCode().value());
                     return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
                             "upstream returned " + e.getStatusCode().value()));
                 })
                 .onErrorResume(e -> !(e instanceof GatewayException), e -> {
                     log.error("upstream call failed", e);
                     usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false);
-                    healthService.recordFailure(ctx.channel().getId());
+                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false, userAgent, clientIp);
+                    healthService.recordFailure(ctx.channel().getId(), extractStatus(e));
                     return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
                 });
     }
@@ -440,6 +444,14 @@ public class ChatService {
         String gatewayModel = modelNode.asText();
         return channelService.selectByModel(gatewayModel)
                 .map(selected -> new SelectedContext(selected.channel(), selected.upstreamModel(), gatewayModel, rawBody));
+    }
+
+    /** 提取上游 HTTP 状态码 (用于熔断错误分类). */
+    private Integer extractStatus(Throwable e) {
+        if (e instanceof WebClientResponseException wce) {
+            return wce.getStatusCode().value();
+        }
+        return null; // 连接失败
     }
 
     private record SelectedContext(Channel channel, String upstreamModel, String gatewayModel, String rawBody) {}
