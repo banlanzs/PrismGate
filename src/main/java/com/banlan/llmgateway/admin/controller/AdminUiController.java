@@ -356,4 +356,24 @@ public class AdminUiController {
     public Mono<Map<String, Object>> debugLogData(@PathVariable Long logId) {
         return adminService.getDebugLog(logId);
     }
+
+    // ===== Settings =====
+
+    @GetMapping("/settings")
+    public String settings(Model model) {
+        model.addAttribute("active", "settings");
+        return "admin/settings";
+    }
+
+    @GetMapping(value = "/api/settings", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, String>> getSettings() {
+        return adminService.getSettings();
+    }
+
+    @PostMapping(value = "/api/settings", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, String>> updateSettings(@RequestBody Map<String, String> body) {
+        return adminService.updateSettings(body);
+    }
 }

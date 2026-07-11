@@ -7,6 +7,7 @@ import com.banlan.llmgateway.gateway.resilience.CacheKeyBuilder;
 import com.banlan.llmgateway.gateway.resilience.HealthService;
 import com.banlan.llmgateway.gateway.resilience.RateLimiter;
 import com.banlan.llmgateway.gateway.resilience.ResponseCache;
+import com.banlan.llmgateway.gateway.resilience.SettingService;
 import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -67,6 +68,8 @@ class ChatServiceStreamTest {
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(1L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
+        SettingService settingService = mock(SettingService.class);
+        when(settingService.getBool("debug_log_enabled", false)).thenReturn(false);
 
         ChatService chatService = new ChatService(
                 channelService,
@@ -77,7 +80,8 @@ class ChatServiceStreamTest {
                 mock(HealthService.class),
                 mock(ResponseCache.class),
                 mock(CacheKeyBuilder.class),
-                rateLimiter);
+                rateLimiter,
+                settingService);
 
         List<ServerSentEvent<String>> events = chatService.chatStream(
                         AnthropicCodec.PROTOCOL,

@@ -11,6 +11,7 @@ import com.banlan.llmgateway.infra.mapper.ChannelMapper;
 import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
+import com.banlan.llmgateway.gateway.resilience.SettingService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
@@ -44,6 +45,7 @@ public class AdminService {
     private final AppUserMapper appUserMapper;
     private final UsageLogMapper usageLogMapper;
     private final DebugLogMapper debugLogMapper;
+    private final SettingService settingService;
     private final WebClient webClient;
 
     // ===== Channel =====
@@ -371,5 +373,33 @@ public class AdminService {
     private static String bytesToString(byte[] bytes) {
         if (bytes == null) return null;
         return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // ===== Settings =====
+
+    /** 读全部设置 (前端设置页). */
+    public Mono<Map<String, String>> getSettings() {
+        return Mono.fromCallable(settingService::getAll)
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * 批量更新设置. 只接受白名单 key（防止任意写入）.
+     * 返回更新后的全部设置.
+     */
+    public Mono<Map<String, String>> updateSettings(Map<String, String> updates) {
+        return Mono.fromCallable(() -> {
+            // 白名单：只允许改这些 key
+            java.util.Set<String> allowed = java.util.Set.of(
+                    "debug_log_enabled",
+                    "debug_log_retention_minutes"
+            );
+            for (Map.Entry<String, String> e : updates.entrySet()) {
+                if (allowed.contains(e.getKey()) && e.getValue() != null) {
+                    settingService.set(e.getKey(), e.getValue());
+                }
+            }
+            return settingService.getAll();
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 }

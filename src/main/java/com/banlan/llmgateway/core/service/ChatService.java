@@ -15,6 +15,9 @@ import com.banlan.llmgateway.admin.dto.SelectedChannel;
 import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.infra.entity.DebugLog;
 import com.banlan.llmgateway.gateway.resilience.HealthService;
+import com.banlan.llmgateway.gateway.resilience.RateLimiter;
+import com.banlan.llmgateway.gateway.resilience.ResponseCache;
+import com.banlan.llmgateway.gateway.resilience.SettingService;
 import com.banlan.llmgateway.core.ir.UnifiedChatRequest;
 import com.banlan.llmgateway.core.ir.UnifiedUsage;
 import com.banlan.llmgateway.gateway.resilience.RateLimiter;
@@ -29,7 +32,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -61,10 +63,7 @@ public class ChatService {
     private final ResponseCache responseCache;
     private final CacheKeyBuilder cacheKeyBuilder;
     private final RateLimiter rateLimiter;
-
-    /** debug 采集开关, 默认 false. true 时捕获 req/resp body 写入 debug_log 供排障. */
-    @Value("${gateway.log.debug-enabled:false}")
-    private boolean debugEnabled;
+    private final SettingService settingService;
 
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {};
@@ -98,7 +97,7 @@ public class ChatService {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UnifiedUsage usage = parseUsageFromRaw(r, egress);
                                                             UsageLog update = ok(logId, latency, latency, usage);
-                                                            if (debugEnabled) {
+                                                            if (settingService.getBool("debug_log_enabled", false)) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                                                         reqBodyForDebug, 200, r));
                                                             }
@@ -109,7 +108,7 @@ public class ChatService {
                                                             int code = e.getStatusCode().value();
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UsageLog update = fail(logId, code, errSummary(e), latency);
-                                                            if (debugEnabled) {
+                                                            if (settingService.getBool("debug_log_enabled", false)) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                                                         reqBodyForDebug, code, e.getResponseBodyAsString()));
                                                             }
@@ -122,7 +121,7 @@ public class ChatService {
                                                             int code = extractStatus(e) != null ? extractStatus(e) : 0;
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UsageLog update = fail(logId, code, errSummary(e), latency);
-                                                            if (debugEnabled) {
+                                                            if (settingService.getBool("debug_log_enabled", false)) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                                                         reqBodyForDebug, 0, null));
                                                             }
@@ -404,7 +403,7 @@ public class ChatService {
                     // 更新同一条日志 — 转换链路有 usage
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     UsageLog update = ok(logId, latency, null, irResp.getUsage());
-                    if (debugEnabled) {
+                    if (settingService.getBool("debug_log_enabled", false)) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, 200, raw));
                     }
@@ -421,7 +420,7 @@ public class ChatService {
                     int code = e.getStatusCode().value();
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     UsageLog update = fail(logId, code, errSummary(e), latency);
-                    if (debugEnabled) {
+                    if (settingService.getBool("debug_log_enabled", false)) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, code, e.getResponseBodyAsString()));
                     }
@@ -435,7 +434,7 @@ public class ChatService {
                     int code = extractStatus(e) != null ? extractStatus(e) : 0;
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     UsageLog update = fail(logId, code, errSummary(e), latency);
-                    if (debugEnabled) {
+                    if (settingService.getBool("debug_log_enabled", false)) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, 0, null));
                     }

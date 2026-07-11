@@ -6,6 +6,7 @@ import com.banlan.llmgateway.infra.mapper.ChannelMapper;
 import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
+import com.banlan.llmgateway.gateway.resilience.SettingService;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -32,6 +33,7 @@ class AdminServiceTest {
                 mock(AppUserMapper.class),
                 usageLogMapper,
                 mock(DebugLogMapper.class),
+                mock(SettingService.class),
                 mock(WebClient.class));
 
         List<UsageLog> result = service.listUsage(null, null, 100).block();

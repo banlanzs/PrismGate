@@ -8,6 +8,7 @@ import com.banlan.llmgateway.infra.mapper.ChannelMapper;
 import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
+import com.banlan.llmgateway.gateway.resilience.SettingService;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
@@ -44,7 +45,8 @@ class AdminUiControllerTest {
 
         TestAdminService() {
             super(mock(ChannelMapper.class), mock(ModelMappingMapper.class),
-                    mock(AppUserMapper.class), mock(UsageLogMapper.class), mock(DebugLogMapper.class), mock(WebClient.class));
+                    mock(AppUserMapper.class), mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                    mock(SettingService.class), mock(WebClient.class));
         }
 
         @Override

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head th:replace="~{fragments/layout :: head('系统设置')}">
+</head>
+<body>
+<div class="app-shell">
+    <th:block th:replace="~{fragments/layout :: sidebar('settings')}"></th:block>
+    <div class="main-content">
+        <th:block th:replace="~{fragments/layout :: topbar('系统设置')}"></th:block>
+        <main class="page content-body">
+
+            <div class="page-header" style="margin-bottom:20px">
+                <div>
+                    <h2>系统设置</h2>
+                    <p>运行时可改，无需重启。设置立即生效。</p>
+                </div>
+            </div>
+
+            <div class="card" style="max-width:640px">
+                <div class="card-header">
+                    <h3>调试日志</h3>
+                    <span class="badge healthy" id="debugStatusBadge"><span class="dot"></span><span id="debugStatusText">加载中</span></span>
+                </div>
+                <div style="padding:20px">
+                    <div class="form-field" style="margin-bottom:20px">
+                        <label style="display:flex;align-items:center;gap:12px;cursor:pointer">
+                            <input type="checkbox" id="debugEnabled" style="width:18px;height:18px;accent-color:var(--accent)">
+                            <div>
+                                <div style="font-weight:500">启用调试日志采集</div>
+                                <div style="font-size:12px;color:var(--muted);margin-top:2px">
+                                    开启后每次请求会把上游原始请求/响应 body 写入 debug_log 表，
+                                    可在「请求日志」详情中查看。有磁盘开销，生产建议按需开启。
+                                </div>
+                            </div>
+                        </label>
+                    </div>
+
+                    <div class="form-field" style="margin-bottom:20px">
+                        <label style="font-size:13px;font-weight:500">保留时长（分钟）</label>
+                        <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+                            <input type="number" id="debugRetention" min="1" max="1440" value="30"
+                                   style="width:100px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                            <span style="font-size:12px;color:var(--muted)">分钟后自动清理（1-1440）</span>
+                        </div>
+                    </div>
+
+                    <div style="display:flex;align-items:center;gap:12px">
+                        <button class="btn btn-primary btn-sm" id="saveBtn">保存设置</button>
+                        <span id="saveMsg" style="font-size:12px;color:var(--muted)"></span>
+                    </div>
+                </div>
+            </div>
+
+        </main>
+    </div>
+</div>
+<script th:src="@{/js/app.js}"></script>
+<script>
+    const debugEnabled = document.getElementById('debugEnabled');
+    const debugRetention = document.getElementById('debugRetention');
+    const saveBtn = document.getElementById('saveBtn');
+    const saveMsg = document.getElementById('saveMsg');
+    const debugStatusText = document.getElementById('debugStatusText');
+    const debugStatusBadge = document.getElementById('debugStatusBadge');
+
+    function updateBadge(enabled) {
+        debugStatusText.textContent = enabled ? '已启用' : '已关闭';
+        debugStatusBadge.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
+    }
+
+    async function loadSettings() {
+        try {
+            const resp = await fetch('/admin/ui/api/settings', { cache: 'no-store' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            const enabled = data.debug_log_enabled === 'true' || data.debug_log_enabled === '1';
+            debugEnabled.checked = enabled;
+            debugRetention.value = parseInt(data.debug_log_retention_minutes || '30', 10);
+            updateBadge(enabled);
+        } catch(e) {
+            saveMsg.textContent = '加载失败: ' + e.message;
+            saveMsg.style.color = 'var(--danger)';
+        }
+    }
+
+    saveBtn.addEventListener('click', async () => {
+        saveBtn.disabled = true;
+        saveMsg.textContent = '保存中…';
+        saveMsg.style.color = 'var(--muted)';
+        try {
+            const body = {
+                debug_log_enabled: debugEnabled.checked ? 'true' : 'false',
+                debug_log_retention_minutes: String(Math.min(1440, Math.max(1, parseInt(debugRetention.value, 10) || 30)))
+            };
+            const resp = await fetch('/admin/ui/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            const enabled = data.debug_log_enabled === 'true' || data.debug_log_enabled === '1';
+            updateBadge(enabled);
+            debugRetention.value = parseInt(data.debug_log_retention_minutes || '30', 10);
+            saveMsg.textContent = '✓ 已保存，立即生效';
+            saveMsg.style.color = 'var(--success)';
+        } catch(e) {
+            saveMsg.textContent = '保存失败: ' + e.message;
+            saveMsg.style.color = 'var(--danger)';
+        } finally {
+            saveBtn.disabled = false;
+        }
+    });
+
+    loadSettings();
+</script>
+</body>
+</html>
