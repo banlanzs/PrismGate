@@ -8,6 +8,7 @@ import com.banlan.llmgateway.gateway.resilience.HealthService;
 import com.banlan.llmgateway.gateway.resilience.RateLimiter;
 import com.banlan.llmgateway.gateway.resilience.ResponseCache;
 import com.banlan.llmgateway.infra.entity.Channel;
+import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import reactor.netty.http.server.HttpServer;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -62,13 +64,16 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+        LogService logService = mock(LogService.class);
+        when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(1L));
+        when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
 
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
                 new ObjectMapper(),
                 mock(CodecRegistry.class),
-                mock(UsageService.class),
+                logService,
                 mock(HealthService.class),
                 mock(ResponseCache.class),
                 mock(CacheKeyBuilder.class),

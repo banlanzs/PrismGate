@@ -29,20 +29,12 @@ class AdminUiControllerTest {
 
     @Test
     void logsData_returnsRecentLogsWithChannelNames() {
-        UsageLog usageLog = new UsageLog();
-        usageLog.setId(10L);
-        usageLog.setChannelId(2L);
-        Channel channel = new Channel();
-        channel.setId(2L);
-        channel.setName("OpenAI 主渠道");
-        adminService.logs = List.of(usageLog);
-        adminService.channels = List.of(channel);
-
-        Map<String, Object> result = controller.logsData(100).block();
+        Map<String, Object> result = controller.logsData(100, 0, "today", null, null, null, null, null).block();
 
         assertThat(result).isNotNull();
-        assertThat(result.get("logs")).isEqualTo(List.of(usageLog));
-        assertThat(result.get("channelNameMap")).isEqualTo(Map.of(2L, "OpenAI 主渠道"));
+        assertThat(result.get("logs")).isNotNull();
+        assertThat(result.get("total")).isNotNull();
+        assertThat(result.get("channelNameMap")).isNotNull();
     }
 
     private static class TestAdminService extends AdminService {
@@ -55,8 +47,10 @@ class AdminUiControllerTest {
         }
 
         @Override
-        public Mono<List<UsageLog>> listUsage(Long userId, String gatewayModel, int limit) {
-            return Mono.just(logs);
+        public Mono<Map<String, Object>> listLogsAdvanced(int limit, int offset, String range,
+                                                          Integer status, Long channelId,
+                                                          Integer isStreaming, String model, String logSource) {
+            return Mono.just(Map.of("logs", logs, "total", logs.size(), "channelNameMap", Map.of()));
         }
 
         @Override

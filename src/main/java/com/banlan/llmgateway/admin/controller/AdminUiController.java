@@ -336,17 +336,14 @@ public class AdminUiController {
 
     @GetMapping(value = "/api/logs", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
-    public Mono<Map<String, Object>> logsData(@RequestParam(defaultValue = "100") int limit) {
-        return Mono.zip(
-                adminService.listUsage(null, null, limit),
-                adminService.listChannels()
-        ).map(tuple -> {
-            Map<Long, String> channelNameMap = tuple.getT2().stream()
-                    .collect(Collectors.toMap(Channel::getId, Channel::getName));
-            return Map.of(
-                    "logs", tuple.getT1(),
-                    "channelNameMap", channelNameMap
-            );
-        });
+    public Mono<Map<String, Object>> logsData(@RequestParam(defaultValue = "100") int limit,
+                                              @RequestParam(defaultValue = "0") int offset,
+                                              @RequestParam(defaultValue = "today") String range,
+                                              @RequestParam(required = false) Integer status,
+                                              @RequestParam(required = false) Long channelId,
+                                              @RequestParam(required = false) Integer isStreaming,
+                                              @RequestParam(required = false) String model,
+                                              @RequestParam(required = false) String logSource) {
+        return adminService.listLogsAdvanced(limit, offset, range, status, channelId, isStreaming, model, logSource);
     }
 }

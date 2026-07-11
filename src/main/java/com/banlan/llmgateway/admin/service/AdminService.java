@@ -18,10 +18,15 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * 管理后台服务: channel/user/usage CRUD.
@@ -230,6 +235,98 @@ public class AdminService {
     public Mono<List<UsageAggregate>> aggregateByModel() {
         return Mono.fromCallable(usageLogMapper::aggregateByModel)
                 .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * 高级日志查询 (V6 升级): 时间范围 + status + channel + is_streaming + model/log_source 过滤 + 分页 + 总数.
+     * 返回 {logs: [...], total: N, channelNameMap: {...}} 供前端 logs 页. 对应 ccLoad HandleErrors 的分页+过滤.
+     */
+    public Mono<Map<String, Object>> listLogsAdvanced(int limit, int offset, String range,
+                                                      Integer status, Long channelId,
+                                                      Integer isStreaming, String model, String logSource) {
+        return Mono.fromCallable(() -> {
+            // 解析时间范围 -> since (UTC)
+            LocalDateTime since = parseRangeSince(range);
+
+            LambdaQueryWrapper<UsageLog> w = new LambdaQueryWrapper<UsageLog>()
+                    .orderByDesc(UsageLog::getCreatedAt);
+
+            // 计数 + 分页查询（分开构建 wrapper，避免 clone 兼容问题）
+            LambdaQueryWrapper<UsageLog> countW = new LambdaQueryWrapper<>();
+            applyLogFilters(countW, since, status, channelId, isStreaming, model, logSource);
+            int total = Math.toIntExact(usageLogMapper.selectCount(countW));
+
+            applyLogFilters(w, since, status, channelId, isStreaming, model, logSource);
+            w.last("LIMIT " + Math.min(Math.max(limit, 1), 500) + " OFFSET " + Math.max(offset, 0));
+            List<UsageLog> logs = usageLogMapper.selectList(w);
+
+            // 时区校正 (UTC -> +8 用于前端展示, 与 W9.6 一致)
+            for (UsageLog log : logs) {
+                if (log.getCreatedAt() != null) {
+                    log.setCreatedAt(log.getCreatedAt()
+                            .atOffset(ZoneOffset.UTC)
+                            .withOffsetSameInstant(ZoneOffset.ofHours(8))
+                            .toLocalDateTime());
+                }
+            }
+
+            // 批量填充渠道名 (避免 N+1)
+            java.util.Set<Long> channelIds = logs.stream()
+                    .map(UsageLog::getChannelId)
+                    .filter(id -> id != null && id > 0)
+                    .collect(Collectors.toSet());
+            Map<Long, String> channelNameMap = new HashMap<>();
+            if (!channelIds.isEmpty()) {
+                List<Channel> channels = channelMapper.selectBatchIds(channelIds);
+                for (Channel ch : channels) {
+                    channelNameMap.put(ch.getId(), ch.getName());
+                }
+            }
+            return Map.of("logs", logs, "total", total, "channelNameMap", channelNameMap);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 应用日志查询过滤条件到 wrapper（count 与 list 共用，保证条件一致）. */
+    private void applyLogFilters(LambdaQueryWrapper<UsageLog> w, LocalDateTime since,
+                                 Integer status, Long channelId, Integer isStreaming,
+                                 String model, String logSource) {
+        if (since != null) {
+            w.ge(UsageLog::getCreatedAt, since);
+        }
+        if (status != null) {
+            w.eq(UsageLog::getStatus, status);
+        }
+        if (channelId != null) {
+            w.eq(UsageLog::getChannelId, channelId);
+        }
+        if (isStreaming != null) {
+            w.eq(UsageLog::getIsStreaming, isStreaming);
+        }
+        if (model != null && !model.isBlank()) {
+            w.like(UsageLog::getGatewayModel, model);
+        }
+        if (logSource != null && !logSource.isBlank()) {
+            w.eq(UsageLog::getLogSource, logSource);
+        }
+    }
+
+    /** 解析前端时间范围字符串为 UTC 起始时间. */
+    private LocalDateTime parseRangeSince(String range) {
+        LocalDate today = LocalDate.now(ZoneOffset.ofHours(8));
+        LocalDateTime since;
+        if ("yesterday".equalsIgnoreCase(range)) {
+            since = today.minusDays(1).atStartOfDay();
+        } else if ("this_week".equalsIgnoreCase(range)) {
+            since = today.minusDays(7).atStartOfDay();
+        } else if ("this_month".equalsIgnoreCase(range)) {
+            since = today.withDayOfMonth(1).atStartOfDay();
+        } else { // "today" / default
+            since = today.atStartOfDay();
+        }
+        // 转回 UTC 比对数据库 utc 存储
+        return since.atOffset(ZoneOffset.ofHours(8))
+                .withOffsetSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime();
     }
 
     public Mono<List<UsageAggregate>> aggregateByChannel() {

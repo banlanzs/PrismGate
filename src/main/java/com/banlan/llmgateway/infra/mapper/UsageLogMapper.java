@@ -3,11 +3,32 @@ package com.banlan.llmgateway.infra.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.banlan.llmgateway.admin.dto.UsageAggregate;
 import com.banlan.llmgateway.infra.entity.UsageLog;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
 public interface UsageLogMapper extends BaseMapper<UsageLog> {
+
+    /**
+     * 批量多条 INSERT（单语句多值），对标 ccLoad BatchAddLogs。
+     * 只用于 plain 日志（无 debug 数据）；含 debug 的逐条 insert 走 BaseMapper.insert 单独事务。
+     */
+    @Insert("<script>" +
+            "INSERT INTO usage_log (user_id, channel_id, status_code, ingress_protocol, egress_protocol, " +
+            "gateway_model, upstream_model, prompt_tokens, completion_tokens, total_tokens, cost, cost_multiplier, " +
+            "latency_ms, first_byte_ms, is_streaming, status, message, api_key_hash, log_source, " +
+            "user_agent, client_ip, created_at) VALUES " +
+            "<foreach collection='list' item='e' separator=','>" +
+            "(#{e.userId}, #{e.channelId}, #{e.statusCode}, #{e.ingressProtocol}, #{e.egressProtocol}, " +
+            "#{e.gatewayModel}, #{e.upstreamModel}, #{e.promptTokens}, #{e.completionTokens}, #{e.totalTokens}, " +
+            "#{e.cost}, #{e.costMultiplier}, #{e.latencyMs}, #{e.firstByteMs}, #{e.isStreaming}, " +
+            "#{e.status}, #{e.message}, #{e.apiKeyHash}, #{e.logSource}, " +
+            "#{e.userAgent}, #{e.clientIp}, #{e.createdAt})" +
+            "</foreach>" +
+            "</script>")
+    int insertBatch(@Param("list") List<UsageLog> logs);
 
     /** 按日期聚合每日请求量 (最近 14 天). */
     @Select("SELECT DATE(created_at) AS groupKey, " +

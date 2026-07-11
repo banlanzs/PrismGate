@@ -15,9 +15,11 @@ import com.banlan.llmgateway.admin.dto.SelectedChannel;
 import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.gateway.resilience.HealthService;
 import com.banlan.llmgateway.core.ir.UnifiedChatRequest;
+import com.banlan.llmgateway.core.ir.UnifiedUsage;
 import com.banlan.llmgateway.gateway.resilience.RateLimiter;
 import com.banlan.llmgateway.core.ir.UnifiedChatResponse;
 import com.banlan.llmgateway.core.ir.UnifiedStreamChunk;
+import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -32,8 +34,16 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
 @Service
@@ -44,7 +54,7 @@ public class ChatService {
     private final WebClient webClient;
     private final ObjectMapper objectMapper;
     private final CodecRegistry codecRegistry;
-    private final UsageService usageService;
+    private final LogService logService;
     private final HealthService healthService;
     private final ResponseCache responseCache;
     private final CacheKeyBuilder cacheKeyBuilder;
@@ -54,8 +64,8 @@ public class ChatService {
             new ParameterizedTypeReference<>() {};
 
     /**
-     * 非流式: ingress == egress 透传 (W2), 否则走 IR 转换链路 (W3 起支持 O->A).
-     * IR 链路: decode(rawBody) -> IR -> encode -> 上游 -> decodeUpstream -> IR 响应 -> encodeClient.
+     * 非流式: ingress == egress 透传 (W2), 否则走 IR 转换链路.
+     * 请求开始即插入一条 status=2(处理中) 日志，完成/失败时更新同一条（对标 ccLoad 实时日志模型）.
      */
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp) {
@@ -69,29 +79,34 @@ public class ChatService {
                     return parseModelAndSelect(rawBody)
                             .flatMap(ctx -> {
                                 String egress = ctx.channel().getProtocol();
-                                if (ingressProto.equals(egress)) {
-                                    return proxyNonStreamPassthrough(ctx)
-                                            .doOnSuccess(r -> {
-                                                usageService.record(userId, ctx.channel().getId(),
-                                                        ingressProto, egress, ctx.gatewayModel(), ctx.upstreamModel(),
-                                                        null, latencyMs(startNano), true, userAgent, clientIp);
-                                                healthService.recordSuccess(ctx.channel().getId());
-                                            })
-                                            .doOnError(e -> {
-                                                usageService.record(userId, ctx.channel().getId(),
-                                                        ingressProto, egress, ctx.gatewayModel(), ctx.upstreamModel(),
-                                                        null, latencyMs(startNano), false, userAgent, clientIp);
-                                                healthService.recordFailure(ctx.channel().getId(), extractStatus(e));
-                                            });
-                                }
-                                return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, userId, startNano, userAgent, clientIp);
+                                UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
+                                        null, false, ctx.channel().getApiKey(), userAgent, clientIp);
+                                return logService.logStart(seed)
+                                        .flatMap(logId -> {
+                                            if (ingressProto.equals(egress)) {
+                                                return proxyNonStreamPassthrough(ctx)
+                                                        .doOnSuccess(r -> {
+                                                            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                                                            logService.logComplete(ok(logId, latency, null)).subscribe();
+                                                            healthService.recordSuccess(ctx.channel().getId());
+                                                        })
+                                                        .doOnError(e -> {
+                                                            int code = extractStatus(e) != null ? extractStatus(e) : 0;
+                                                            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                                                            logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                                                            healthService.recordFailure(ctx.channel().getId(), code);
+                                                        });
+                                            }
+                                            return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, logId,
+                                                    startNano, userAgent, clientIp);
+                                        });
                             });
                 });
     }
 
     /**
-     * 流式: ingress == egress 透传 (W2), 否则走 IR 流式转换链路 (W6.5 起支持 O<->G stream).
-     * IR 链路: decode -> IR -> encode -> 上游 stream -> decodeUpstreamStream -> IR chunks -> encodeClientStream.
+     * 流式: ingress == egress 透传 (W2), 否则走 IR 流式转换链路.
+     * 请求开始即插入一条 status=2(处理中) 日志，完成/失败时更新同一条.
      */
     public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
                                                      String userAgent, String clientIp) {
@@ -105,22 +120,33 @@ public class ChatService {
                     return parseModelAndSelect(rawBody)
                             .flatMapMany(ctx -> {
                                 String egress = ctx.channel().getProtocol();
-                                if (ingressProto.equals(egress)) {
-                                    return streamPassthrough(ingressProto, ctx)
-                                            .doOnComplete(() -> {
-                                                usageService.record(userId, ctx.channel().getId(),
-                                                        ingressProto, egress, ctx.gatewayModel(), ctx.upstreamModel(),
-                                                        null, latencyMs(startNano), true, userAgent, clientIp);
-                                                healthService.recordSuccess(ctx.channel().getId());
-                                            })
-                                            .doOnError(e -> {
-                                                usageService.record(userId, ctx.channel().getId(),
-                                                        ingressProto, egress, ctx.gatewayModel(), ctx.upstreamModel(),
-                                                        null, latencyMs(startNano), false, userAgent, clientIp);
-                                                healthService.recordFailure(ctx.channel().getId(), extractStatus(e));
-                                            });
-                                }
-                                return streamCrossProtocol(ingressProto, egress, ctx, userId, startNano, userAgent, clientIp);
+                                UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
+                                        null, true, ctx.channel().getApiKey(), userAgent, clientIp);
+                                return logService.logStart(seed)
+                                        .flux()
+                                        .flatMap(logId -> {
+                                            if (ingressProto.equals(egress)) {
+                                                AtomicReference<Long> firstByteNano = new AtomicReference<>();
+                                                return streamPassthrough(ingressProto, ctx)
+                                                        .doOnNext(sse -> firstByteNano.compareAndSet(null, System.nanoTime()))
+                                                        .doOnComplete(() -> {
+                                                            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                                                            Integer fbm = firstByteNano.get() != null
+                                                                    ? (int) Math.min((firstByteNano.get() - startNano) / 1_000_000, Integer.MAX_VALUE)
+                                                                    : null;
+                                                            logService.logComplete(ok(logId, latency, fbm)).subscribe();
+                                                            healthService.recordSuccess(ctx.channel().getId());
+                                                        })
+                                                        .doOnError(e -> {
+                                                            int code = extractStatus(e) != null ? extractStatus(e) : 0;
+                                                            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                                                            logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                                                            healthService.recordFailure(ctx.channel().getId(), code);
+                                                        });
+                                            }
+                                            return streamCrossProtocol(ingressProto, egress, ctx, logId,
+                                                    startNano, userAgent, clientIp);
+                                        });
                             });
                 });
     }
@@ -160,7 +186,7 @@ public class ChatService {
 
     /** 跨协议流式 IR 链路 (W6.5). decode -> encode -> 上游流 -> decodeUpstreamStream -> encodeClientStream. */
     private Flux<ServerSentEvent<String>> streamCrossProtocol(String ingress, String egress, SelectedContext ctx,
-                                                              Long userId, long startNano,
+                                                              Long logId, long startNano,
                                                               String userAgent, String clientIp) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
@@ -210,17 +236,23 @@ public class ChatService {
                 });
 
         // 上游 SSE -> IR chunks -> 客户端 SSE
+        AtomicReference<Long> firstByteNano = new AtomicReference<>();
         return outStream.decodeUpstreamStream(upstreamSse)
+                .doOnNext(chunk -> firstByteNano.compareAndSet(null, System.nanoTime()))
                 .as(inStream::encodeClientStream)
                 .doOnComplete(() -> {
-                    usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), true, userAgent, clientIp);
+                    int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                    Integer fbm = firstByteNano.get() != null
+                            ? (int) Math.min((firstByteNano.get() - startNano) / 1_000_000, Integer.MAX_VALUE)
+                            : null;
+                    logService.logComplete(ok(logId, latency, fbm)).subscribe();
                     healthService.recordSuccess(ctx.channel().getId());
                 })
                 .doOnError(e -> {
-                    usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false, userAgent, clientIp);
-                    healthService.recordFailure(ctx.channel().getId(), extractStatus(e));
+                    int code = extractStatus(e) != null ? extractStatus(e) : 0;
+                    int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                    logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                    healthService.recordFailure(ctx.channel().getId(), code);
                 });
     }
 
@@ -268,7 +300,7 @@ public class ChatService {
 
     /** 跨协议 IR 链路 (W3 O->A): decode -> IR -> encode -> 上游 -> decodeUpstream -> encodeClient. */
     private Mono<String> proxyNonStreamCrossProtocol(String ingress, String egress, SelectedContext ctx,
-                                                     Long userId, long startNano,
+                                                     Long logId, long startNano,
                                                      String userAgent, String clientIp) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
@@ -299,10 +331,9 @@ public class ChatService {
             } catch (Exception e) {
                 return Mono.error(new GatewayException(500, "internal_error", "encode_client_failed", e.getMessage()));
             }
-            // 缓存命中也记用量 (usage 来自缓存, 但 latency 极低)
-            usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                    ctx.gatewayModel(), ctx.upstreamModel(),
-                    cached.getUsage(), latencyMs(startNano), true, userAgent, clientIp);
+            // 缓存命中 — 更新同一条日志（有 usage, latency 极低）
+            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+            logService.logComplete(ok(logId, latency, null, cached.getUsage())).subscribe();
             try {
                 return Mono.just(objectMapper.writeValueAsString(clientObj));
             } catch (Exception e) {
@@ -340,10 +371,9 @@ public class ChatService {
                     } catch (Exception e) {
                         throw new GatewayException(500, "internal_error", "encode_client_failed", e.getMessage());
                     }
-                    // W7: 异步记录用量 (转换链路有 usage, fire-and-forget 不阻塞)
-                    usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(),
-                            irResp.getUsage(), latencyMs(startNano), true, userAgent, clientIp);
+                    // 更新同一条日志 — 转换链路有 usage
+                    int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                    logService.logComplete(ok(logId, latency, null, irResp.getUsage())).subscribe();
                     healthService.recordSuccess(ctx.channel().getId());
                     try {
                         return objectMapper.writeValueAsString(clientObj);
@@ -353,17 +383,19 @@ public class ChatService {
                 })
                 .onErrorResume(WebClientResponseException.class, e -> {
                     log.warn("upstream error: {} {}", e.getStatusCode().value(), e.getResponseBodyAsString());
-                    usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false, userAgent, clientIp);
-                    healthService.recordFailure(ctx.channel().getId(), e.getStatusCode().value());
+                    int code = e.getStatusCode().value();
+                    int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                    logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                    healthService.recordFailure(ctx.channel().getId(), code);
                     return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
                             "upstream returned " + e.getStatusCode().value()));
                 })
                 .onErrorResume(e -> !(e instanceof GatewayException), e -> {
                     log.error("upstream call failed", e);
-                    usageService.record(userId, ctx.channel().getId(), ingress, egress,
-                            ctx.gatewayModel(), ctx.upstreamModel(), null, latencyMs(startNano), false, userAgent, clientIp);
-                    healthService.recordFailure(ctx.channel().getId(), extractStatus(e));
+                    int code = extractStatus(e) != null ? extractStatus(e) : 0;
+                    int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                    logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                    healthService.recordFailure(ctx.channel().getId(), code);
                     return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
                 });
     }
@@ -454,7 +486,81 @@ public class ChatService {
         if (e instanceof WebClientResponseException wce) {
             return wce.getStatusCode().value();
         }
+        if (e instanceof GatewayException ge) {
+            return ge.getHttpStatus();
+        }
         return null; // 连接失败
+    }
+
+    /** 构造一条 "处理中" 种子日志（请求开始时调用，仅含标识字段，不设 latency/tokens/status）. */
+    private UsageLog buildUsageLog(Long userId, SelectedContext ctx, String ingress, String egress,
+                                  UnifiedUsage usageIgnored, boolean isStreaming, String apiKey,
+                                  String userAgent, String clientIp) {
+        UsageLog log = new UsageLog();
+        log.setUserId(userId);
+        log.setChannelId(ctx.channel().getId());
+        log.setIngressProtocol(ingress);
+        log.setEgressProtocol(egress);
+        log.setGatewayModel(ctx.gatewayModel());
+        log.setUpstreamModel(ctx.upstreamModel());
+        log.setIsStreaming(isStreaming ? 1 : 0);
+        log.setApiKeyHash(sha256Hex(apiKey));
+        log.setLogSource("proxy");
+        log.setCostMultiplier(BigDecimal.ONE);
+        log.setUserAgent(userAgent);
+        log.setClientIp(clientIp);
+        return log;
+    }
+
+    /** 构造完成更新条目 — 成功 (status=1, statusCode=200). usage 可选（透传/流式无 usage）. */
+    private static UsageLog ok(Long id, int latencyMs, Integer firstByteMs) {
+        return ok(id, latencyMs, firstByteMs, null);
+    }
+
+    private static UsageLog ok(Long id, int latencyMs, Integer firstByteMs, UnifiedUsage usage) {
+        UsageLog log = new UsageLog();
+        log.setId(id);
+        log.setStatus(1);
+        log.setStatusCode(200);
+        log.setMessage("ok");
+        log.setLatencyMs(latencyMs);
+        log.setFirstByteMs(firstByteMs);
+        if (usage != null) {
+            log.setPromptTokens(usage.getPromptTokens());
+            log.setCompletionTokens(usage.getCompletionTokens());
+            log.setTotalTokens(usage.getTotalTokens());
+        }
+        return log;
+    }
+
+    /** 构造完成更新条目 — 失败 (status=0). */
+    private static UsageLog fail(Long id, int statusCode, String message, int latencyMs) {
+        UsageLog log = new UsageLog();
+        log.setId(id);
+        log.setStatus(0);
+        log.setStatusCode(statusCode);
+        log.setMessage(message);
+        log.setLatencyMs(latencyMs);
+        return log;
+    }
+
+    /** 错误摘要: 类名 + 消息前 200 字符，用于日志 message 字段排障. */
+    private static String errSummary(Throwable e) {
+        if (e == null) return "";
+        String s = e.getClass().getSimpleName() + ": " + Objects.toString(e.getMessage(), "");
+        return s.length() > 200 ? s.substring(0, 200) : s;
+    }
+
+    /** SHA-256 十六进制 (用于 api_key_hash，不泄露明文 key). */
+    private static String sha256Hex(String input) {
+        if (input == null || input.isEmpty()) return "";
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] hash = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private record SelectedContext(Channel channel, String upstreamModel, String gatewayModel, String rawBody) {}

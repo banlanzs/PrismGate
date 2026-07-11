@@ -56,6 +56,8 @@ springdoc:
 gateway:
   load-balance:
     strategy: round_robin
+  log:
+    retention-days: 30       # 日志保留天数，超过则由定时任务清理
 
 logging:
   level:

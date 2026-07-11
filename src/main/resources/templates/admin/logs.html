@@ -10,12 +10,14 @@
     .logs-summary-item { padding:12px 20px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-md); }
     .logs-summary-label { font-size:11px; color:var(--muted); text-transform:uppercase; }
     .logs-summary-value { font-family:var(--font-mono); font-size:20px; font-weight:600; margin-top:2px; }
-    .logs-table-wrap { overflow:auto; max-height:calc(100vh - 380px); min-height:300px; }
+    .logs-table-wrap { overflow:auto; max-height:calc(100vh - 420px); min-height:300px; }
     .log-model-main { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .log-model-upstream { color:var(--muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .log-new { animation:log-flash 1.4s ease-out; }
     @keyframes log-flash { from { background:color-mix(in oklab,var(--accent),transparent 82%); } to { background:transparent; } }
     .logs-empty { display:none; padding:60px 24px; text-align:center; color:var(--muted); }
+    .logs-pager { display:flex; align-items:center; gap:12px; justify-content:flex-end; margin-top:12px; font-size:13px; color:var(--muted); }
+    .msg-cell { max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--muted); }
 </style>
 
 <div class="app-shell">
@@ -50,6 +52,10 @@
                     <div class="logs-summary-value" id="visibleCount">0</div>
                 </div>
                 <div class="logs-summary-item">
+                    <div class="logs-summary-label">总数</div>
+                    <div class="logs-summary-value" id="totalCount">0</div>
+                </div>
+                <div class="logs-summary-item">
                     <div class="logs-summary-label">成功</div>
                     <div class="logs-summary-value" id="successCount" style="color:var(--success)">0</div>
                 </div>
@@ -65,14 +71,31 @@
 
             <!-- Filters -->
             <div class="page-toolbar">
-                <div class="filter-group">
-                    <input type="text" id="searchInput" placeholder="搜索模型、渠道、用户…"
-                           style="width:220px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 12px;background:var(--input-bg);font-size:13px">
+                <div class="filter-group" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+                    <select id="rangeFilter" style="padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px">
+                        <option value="today" selected>今天</option>
+                        <option value="yesterday">昨天</option>
+                        <option value="this_week">本周</option>
+                        <option value="this_month">本月</option>
+                    </select>
                     <select id="statusFilter" style="padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px">
                         <option value="all">全部状态</option>
-                        <option value="success">成功</option>
-                        <option value="failed">失败</option>
+                        <option value="1">成功</option>
+                        <option value="0">失败</option>
+                        <option value="2">处理中</option>
                     </select>
+                    <select id="streamFilter" style="padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px">
+                        <option value="all">全部模式</option>
+                        <option value="1">流式</option>
+                        <option value="0">非流式</option>
+                    </select>
+                    <select id="channelFilter" style="padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;max-width:160px">
+                        <option value="">全部渠道</option>
+                    </select>
+                    <input type="text" id="modelFilter" placeholder="模型关键词…"
+                           style="width:140px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 12px;background:var(--input-bg);font-size:13px">
+                    <input type="text" id="searchInput" placeholder="搜索用户/IP/UA…"
+                           style="width:160px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 12px;background:var(--input-bg);font-size:13px">
                     <select id="limitSelect" style="padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px">
                         <option value="50">50 条</option>
                         <option value="100" selected>100 条</option>
@@ -87,20 +110,23 @@
             <div class="card">
                 <div class="no-pad">
                     <div class="logs-table-wrap">
-                        <table class="data-table" style="min-width:1100px" id="logs-tbl">
+                        <table class="data-table" style="min-width:1300px" id="logs-tbl">
                             <thead>
                                 <tr>
                                     <th>时间</th>
                                     <th>状态</th>
+                                    <th>Code</th>
                                     <th>用户</th>
                                     <th>渠道</th>
                                     <th>模型</th>
                                     <th>协议</th>
                                     <th>耗时</th>
+                                    <th>首字节</th>
+                                    <th>流式</th>
                                     <th>输入</th>
                                     <th>输出</th>
+                                    <th>消息</th>
                                     <th>IP</th>
-                                    <th>UA</th>
                                     <th>成本</th>
                                 </tr>
                             </thead>
@@ -112,6 +138,13 @@
                         </div>
                     </div>
                 </div>
+            </div>
+
+            <!-- Pager -->
+            <div class="logs-pager">
+                <button class="btn btn-ghost btn-sm" id="prevPage" disabled>上一页</button>
+                <span id="pageInfo">第 0-0 / 共 0 条</span>
+                <button class="btn btn-ghost btn-sm" id="nextPage" disabled>下一页</button>
             </div>
 
         </main>
@@ -140,14 +173,22 @@
     let initialized = false;
     let paused = false;
     let loading = false;
+    let offset = 0;
+    let total = 0;
 
     const tableBody = document.getElementById('logsBody');
     const emptyState = document.getElementById('logsEmpty');
     const searchInput = document.getElementById('searchInput');
     const statusFilter = document.getElementById('statusFilter');
+    const streamFilter = document.getElementById('streamFilter');
+    const rangeFilter = document.getElementById('rangeFilter');
+    const channelFilter = document.getElementById('channelFilter');
+    const modelFilter = document.getElementById('modelFilter');
     const limitSelect = document.getElementById('limitSelect');
     const pauseBtn = document.getElementById('pauseBtn');
     const refreshBtn = document.getElementById('refreshBtn');
+    const prevPage = document.getElementById('prevPage');
+    const nextPage = document.getElementById('nextPage');
 
     function escapeHtml(v) {
         return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
@@ -163,31 +204,54 @@
         return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : '-';
     }
 
-    function filteredLogs() {
+    function clientFilter(logs) {
+        // 客户端二次过滤（搜索框），服务端已过滤 status/channel/stream/model/range
         const q = searchInput.value.trim().toLowerCase();
-        const st = statusFilter.value;
-        return allLogs.filter(log => {
-            if (st === 'success' && log.status !== 1) return false;
-            if (st === 'failed' && log.status === 1) return false;
-            if (!q) return true;
+        if (!q) return logs;
+        return logs.filter(log => {
             const ch = channelNameMap[String(log.channelId)] || '';
-            return [log.userId, log.gatewayModel, log.upstreamModel, ch, log.ingressProtocol, log.egressProtocol, log.clientIp, log.userAgent]
+            return [log.userId, log.gatewayModel, log.upstreamModel, ch, log.ingressProtocol, log.egressProtocol, log.clientIp, log.userAgent, log.message]
                 .some(v => String(v ?? '').toLowerCase().includes(q));
         });
     }
 
     function latencyColor(l) { return l < 200 ? 'var(--success)' : l < 500 ? 'var(--accent)' : 'var(--warn)'; }
 
+    function statusBadge(status) {
+        if (status === 1) return { cls: 'healthy', text: '成功' };
+        if (status === 2) return { cls: 'half-open', text: '处理中' };
+        return { cls: 'circuit-open', text: '失败' };
+    }
+
+    function codeBadge(code) {
+        if (code == null) return '-';
+        const c = Number(code);
+        const color = c >= 200 && c < 300 ? 'var(--success)' : c >= 400 && c < 500 ? 'var(--warn)' : 'var(--danger)';
+        return `<span style="font-family:var(--font-mono);font-size:12px;color:${color}">${c}</span>`;
+    }
+
+    function updatePager() {
+        const limit = Number(limitSelect.value);
+        const from = total === 0 ? 0 : offset + 1;
+        const to = Math.min(offset + limit, total);
+        document.getElementById('pageInfo').textContent = `第 ${from}-${to} / 共 ${total} 条`;
+        prevPage.disabled = offset <= 0;
+        nextPage.disabled = offset + limit >= total;
+    }
+
     function renderLogs(newIds) {
-        const logs = filteredLogs();
+        const logs = clientFilter(allLogs);
         const success = logs.filter(l => l.status === 1).length;
+        const failed = logs.filter(l => l.status === 0).length;
         const lats = logs.map(l => Number(l.latencyMs)).filter(Number.isFinite);
         const avg = lats.length ? Math.round(lats.reduce((s,v) => s+v, 0) / lats.length) : null;
 
         document.getElementById('visibleCount').textContent = logs.length.toLocaleString('zh-CN');
+        document.getElementById('totalCount').textContent = total.toLocaleString('zh-CN');
         document.getElementById('successCount').textContent = success.toLocaleString('zh-CN');
-        document.getElementById('failedCount').textContent = (logs.length - success).toLocaleString('zh-CN');
+        document.getElementById('failedCount').textContent = failed.toLocaleString('zh-CN');
         document.getElementById('averageLatency').textContent = avg == null ? '-' : avg + 'ms';
+        updatePager();
 
         emptyState.style.display = logs.length ? 'none' : 'block';
         tableBody.innerHTML = logs.map(log => {
@@ -195,12 +259,15 @@
             const modelChanged = log.upstreamModel && log.gatewayModel !== log.upstreamModel;
             const cost = log.cost == null ? '-' : Number(log.cost).toFixed(6);
             const isNew = newIds && newIds.has(String(log.id));
+            const msg = log.message || '';
+            const st = statusBadge(log.status);
             return `<tr class="${isNew ? 'log-new' : ''}" style="cursor:pointer" onclick="openDetail(${JSON.stringify(log).replace(/"/g,'&quot;')})">
                 <td style="font-family:var(--font-mono);font-size:12px;white-space:nowrap">${fmtTime(log.createdAt)}</td>
-                <td><span class="badge ${log.status === 1 ? 'healthy' : 'circuit-open'}"><span class="dot"></span>${log.status === 1 ? '成功' : '失败'}</span></td>
+                <td><span class="badge ${st.cls}"><span class="dot"></span>${st.text}</span></td>
+                <td>${codeBadge(log.statusCode)}</td>
                 <td style="font-family:var(--font-mono);font-size:12px">${escapeHtml(log.userId ?? '-')}</td>
                 <td style="font-size:12px">${escapeHtml(ch)}</td>
-                <td style="max-width:180px">
+                <td style="max-width:160px">
                     <div class="log-model-main" title="${escapeHtml(log.gatewayModel)}">${escapeHtml(log.gatewayModel || '-')}</div>
                     ${modelChanged ? `<div class="log-model-upstream" title="${escapeHtml(log.upstreamModel)}">→ ${escapeHtml(log.upstreamModel)}</div>` : ''}
                 </td>
@@ -210,10 +277,12 @@
                     <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.egressProtocol || '-')}</span>
                 </td>
                 <td style="font-family:var(--font-mono);font-size:12px;color:${latencyColor(log.latencyMs)}">${log.latencyMs != null ? log.latencyMs + 'ms' : '-'}</td>
+                <td style="font-family:var(--font-mono);font-size:12px">${log.firstByteMs != null ? log.firstByteMs + 'ms' : '-'}</td>
+                <td style="font-size:11px">${log.isStreaming === 1 ? '<span class="badge healthy" style="font-size:10px;padding:1px 5px">stream</span>' : '<span style="color:var(--muted)">-</span>'}</td>
                 <td style="font-family:var(--font-mono);font-size:12px">${log.promptTokens ?? '-'}</td>
                 <td style="font-family:var(--font-mono);font-size:12px">${log.completionTokens ?? '-'}</td>
+                <td class="msg-cell" title="${escapeHtml(msg)}">${escapeHtml(msg || '-')}</td>
                 <td style="font-size:11px;color:var(--muted)">${escapeHtml(log.clientIp || '-')}</td>
-                <td style="font-size:11px;color:var(--muted);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(log.userAgent || '')}">${escapeHtml(log.userAgent || '-')}</td>
                 <td style="font-family:var(--font-mono);font-size:12px">${cost}</td>
             </tr>`;
         }).join('');
@@ -221,27 +290,60 @@
 
     function openDetail(log) {
         const body = document.getElementById('logDetailBody');
-        const reqBody = { model: log.gatewayModel, messages: [{ role: "user", content: "(request body preview)" }], stream: true };
-        const resBody = { id: "chatcmpl-" + Math.random().toString(36).slice(2,9), model: log.gatewayModel,
-            usage: { prompt_tokens: log.promptTokens || 0, completion_tokens: log.completionTokens || 0 } };
+        const ch = channelNameMap[String(log.channelId)] || `#${log.channelId ?? '-'}`;
+        const st = statusBadge(log.status);
+        const statusText = st.text;
+        const statusColor = log.status === 1 ? 'var(--success)' : log.status === 2 ? 'var(--warn)' : 'var(--danger)';
         body.innerHTML = `
             <div class="status-bar" style="margin-bottom:16px">
-                <div class="status-item"><strong style="color:${log.status===1?'var(--success)':'var(--danger)'}">${log.status===1?'成功':'失败'}</strong></div>
+                <div class="status-item"><strong style="color:${statusColor}">${statusText}</strong>${log.statusCode != null ? ' · ' + log.statusCode : ''}</div>
                 <div class="status-item"><strong>${log.latencyMs ?? '-'}ms</strong> 耗时</div>
+                <div class="status-item"><strong>${log.firstByteMs != null ? log.firstByteMs + 'ms' : '-'}</strong> 首字节</div>
                 <div class="status-item"><strong>${(log.promptTokens||0)+(log.completionTokens||0)}</strong> Tokens</div>
             </div>
-            <div class="form-field" style="margin-bottom:16px">
-                <label style="font-size:12px">Trace ID</label>
-                <div class="token-val"><span>${escapeHtml(log.id)}</span>
-                    <button class="copy-btn" data-toggle="copy" data-copy="${escapeHtml(log.id)}">⧉</button>
-                </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;font-size:13px">
+                <div><span style="color:var(--muted)">Trace ID</span><div class="token-val" style="margin-top:4px"><span>${escapeHtml(log.id)}</span>
+                    <button class="copy-btn" data-toggle="copy" data-copy="${escapeHtml(log.id)}">⧉</button></div></div>
+                <div><span style="color:var(--muted)">来源</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.logSource || 'proxy')}</div></div>
+                <div><span style="color:var(--muted)">用户</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.userId ?? '-')}</div></div>
+                <div><span style="color:var(--muted)">渠道</span><div style="margin-top:4px">${escapeHtml(ch)}</div></div>
+                <div><span style="color:var(--muted)">网关模型</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.gatewayModel || '-')}</div></div>
+                <div><span style="color:var(--muted)">上游模型</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.upstreamModel || '-')}</div></div>
+                <div><span style="color:var(--muted)">协议</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.ingressProtocol || '-')} → ${escapeHtml(log.egressProtocol || '-')}</div></div>
+                <div><span style="color:var(--muted)">流式</span><div style="margin-top:4px">${log.isStreaming === 1 ? '是' : '否'}</div></div>
+                <div><span style="color:var(--muted)">输入 / 输出</span><div style="margin-top:4px;font-family:var(--font-mono)">${log.promptTokens ?? '-'} / ${log.completionTokens ?? '-'}</div></div>
+                <div><span style="color:var(--muted)">成本倍率</span><div style="margin-top:4px;font-family:var(--font-mono)">${log.costMultiplier ?? 1}</div></div>
+                <div><span style="color:var(--muted)">客户端 IP</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.clientIp || '-')}</div></div>
+                <div><span style="color:var(--muted)">API Key Hash</span><div style="margin-top:4px;font-family:var(--font-mono);font-size:11px;word-break:break-all">${escapeHtml(log.apiKeyHash || '-')}</div></div>
             </div>
-            <div style="font-size:12px;color:var(--muted);margin:12px 0 6px">↑ 请求体（预览）</div>
-            <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto">${JSON.stringify(reqBody, null, 2)}</pre>
-            <div style="font-size:12px;color:var(--muted);margin:14px 0 6px">↓ 响应体（预览）</div>
-            <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto">${JSON.stringify(resBody, null, 2)}</pre>`;
+            <div style="font-size:12px;color:var(--muted);margin:4px 0 6px">消息</div>
+            <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(log.message || '-')}</pre>
+            <div style="font-size:12px;color:var(--muted);margin:14px 0 6px">User-Agent</div>
+            <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(log.userAgent || '-')}</pre>`;
         document.getElementById('copyTraceBtn').setAttribute('data-copy', log.id || '');
         GW.openOverlay('#log-drawer');
+    }
+
+    function buildQuery() {
+        const params = new URLSearchParams();
+        params.set('limit', limitSelect.value);
+        params.set('offset', String(offset));
+        params.set('range', rangeFilter.value);
+        if (statusFilter.value !== 'all') params.set('status', statusFilter.value);
+        if (streamFilter.value !== 'all') params.set('isStreaming', streamFilter.value);
+        if (channelFilter.value) params.set('channelId', channelFilter.value);
+        if (modelFilter.value.trim()) params.set('model', modelFilter.value.trim());
+        return params.toString();
+    }
+
+    function fillChannelOptions(map) {
+        const current = channelFilter.value;
+        const opts = ['<option value="">全部渠道</option>'];
+        Object.entries(map || {}).forEach(([id, name]) => {
+            opts.push(`<option value="${escapeHtml(id)}">${escapeHtml(name)}</option>`);
+        });
+        channelFilter.innerHTML = opts.join('');
+        if (current && map[current]) channelFilter.value = current;
     }
 
     async function loadLogs(force) {
@@ -249,15 +351,17 @@
         loading = true;
         refreshBtn.disabled = true;
         try {
-            const resp = await fetch('/admin/ui/api/logs?limit=' + limitSelect.value, { cache: 'no-store' });
+            const resp = await fetch('/admin/ui/api/logs?' + buildQuery(), { cache: 'no-store' });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const data = await resp.json();
             const nextLogs = Array.isArray(data.logs) ? data.logs : [];
+            total = Number(data.total) || 0;
             const newIds = initialized
                 ? new Set(nextLogs.filter(l => !knownIds.has(String(l.id))).map(l => String(l.id)))
                 : new Set();
             allLogs = nextLogs;
             channelNameMap = data.channelNameMap || {};
+            fillChannelOptions(channelNameMap);
             knownIds = new Set(nextLogs.map(l => String(l.id)));
             initialized = true;
             renderLogs(newIds);
@@ -270,6 +374,11 @@
         }
     }
 
+    function resetAndLoad() {
+        offset = 0;
+        loadLogs(true);
+    }
+
     pauseBtn.addEventListener('click', () => {
         paused = !paused;
         document.getElementById('liveDot').classList.toggle('paused', paused);
@@ -280,8 +389,21 @@
     });
     refreshBtn.addEventListener('click', () => loadLogs(true));
     searchInput.addEventListener('input', () => renderLogs(new Set()));
-    statusFilter.addEventListener('change', () => renderLogs(new Set()));
-    limitSelect.addEventListener('change', () => loadLogs(true));
+    statusFilter.addEventListener('change', resetAndLoad);
+    streamFilter.addEventListener('change', resetAndLoad);
+    rangeFilter.addEventListener('change', resetAndLoad);
+    channelFilter.addEventListener('change', resetAndLoad);
+    modelFilter.addEventListener('change', resetAndLoad);
+    modelFilter.addEventListener('keydown', e => { if (e.key === 'Enter') resetAndLoad(); });
+    limitSelect.addEventListener('change', resetAndLoad);
+    prevPage.addEventListener('click', () => {
+        offset = Math.max(0, offset - Number(limitSelect.value));
+        loadLogs(true);
+    });
+    nextPage.addEventListener('click', () => {
+        offset = offset + Number(limitSelect.value);
+        loadLogs(true);
+    });
 
     loadLogs(true);
     setInterval(() => loadLogs(false), 3000);

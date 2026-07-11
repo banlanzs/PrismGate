@@ -1,6 +1,5 @@
 package com.banlan.llmgateway.admin.controller;
 
-import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.admin.service.AdminService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -10,12 +9,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
-import java.util.List;
+import java.util.Map;
 
 /**
- * 用量查询: 按 userId/gatewayModel 过滤. 默认最近 100 条.
+ * 用量查询: 高级过滤 (V6 升级). 支持时间范围 / status / channel / is_streaming / model / 分页.
  */
-@Tag(name = "Admin - Usage", description = "用量查询 (按 userId/gatewayModel 过滤)")
+@Tag(name = "Admin - Usage", description = "用量查询 (高级过滤 + 分页)")
 @RestController
 @RequestMapping("/admin/usage")
 @RequiredArgsConstructor
@@ -24,9 +23,14 @@ public class UsageController {
     private final AdminService adminService;
 
     @GetMapping
-    public Mono<List<UsageLog>> list(@RequestParam(required = false) Long userId,
-                                     @RequestParam(required = false) String gatewayModel,
-                                     @RequestParam(defaultValue = "100") int limit) {
-        return adminService.listUsage(userId, gatewayModel, limit);
+    public Mono<Map<String, Object>> list(@RequestParam(defaultValue = "100") int limit,
+                                          @RequestParam(defaultValue = "0") int offset,
+                                          @RequestParam(defaultValue = "today") String range,
+                                          @RequestParam(required = false) Integer status,
+                                          @RequestParam(required = false) Long channelId,
+                                          @RequestParam(required = false) Integer isStreaming,
+                                          @RequestParam(required = false) String model,
+                                          @RequestParam(required = false) String logSource) {
+        return adminService.listLogsAdvanced(limit, offset, range, status, channelId, isStreaming, model, logSource);
     }
 }

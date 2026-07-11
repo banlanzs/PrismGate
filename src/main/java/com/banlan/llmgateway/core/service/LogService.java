@@ -1,0 +1,79 @@
+package com.banlan.llmgateway.core.service;
+
+import com.banlan.llmgateway.infra.entity.DebugLog;
+import com.banlan.llmgateway.infra.entity.UsageLog;
+import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
+import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
+/**
+ * 请求日志写入 — 对标 reference/ccLoad 的"请求开始即显示"模型.
+ *
+ * 设计（简化版，去掉批量队列以换取实时性 — 本项目单实例低吞吐，实时优先）:
+ *   - logStart: 请求开始时插入一条 status="处理中" 的记录，返回自增 id.
+ *   - logComplete: 请求完成/失败时按 id 更新同一条（latency / tokens / status / code / message）.
+ *   - 关联的 debug_log（若有）在同一事务内沿主记录写入.
+ *   - DB 调用走 boundedElastic，不阻塞 WebFlux 事件循环.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class LogService {
+
+    private final UsageLogMapper usageLogMapper;
+    private final DebugLogMapper debugLogMapper;
+
+    /**
+     * 请求开始时插入一条"处理中"日志，返回自增 id（用于后续 updateComplete）.
+     * status=2 表示处理中，由前端渲染为黄色"处理中".
+     */
+    public Mono<Long> logStart(UsageLog entry) {
+        return Mono.fromCallable(() -> {
+                    if (entry.getCreatedAt() == null) {
+                        entry.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+                    }
+                    if (entry.getStatus() == null) {
+                        entry.setStatus(2); // 处理中
+                    }
+                    usageLogMapper.insert(entry);
+                    return entry.getId();
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * 请求完成/失败时更新同一条日志.
+     * entry 携带 id，其余字段按需设置（MyBatis-Plus updateById 跳过 null 字段）.
+     */
+    public Mono<Void> logComplete(UsageLog entry) {
+        if (entry.getId() == null) {
+            return Mono.empty();
+        }
+        return Mono.fromCallable(() -> entry)
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(this::doComplete)
+                .then();
+    }
+
+    /** 完成写入：先写 usage_log（UPDATE），再在事务内写 debug_log（若有）. */
+    private Mono<Void> doComplete(UsageLog entry) {
+        return Mono.fromCallable(() -> {
+            usageLogMapper.updateById(entry);
+            if (entry.getDebugLog() != null) {
+                DebugLog d = entry.getDebugLog();
+                if (d.getCreatedAt() == null) {
+                    d.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+                }
+                debugLogMapper.insert(d);
+            }
+            return true;
+        }).then();
+    }
+}
