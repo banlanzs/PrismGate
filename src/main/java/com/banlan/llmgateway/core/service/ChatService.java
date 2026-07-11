@@ -87,7 +87,9 @@ public class ChatService {
                                                 return proxyNonStreamPassthrough(ctx)
                                                         .doOnSuccess(r -> {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                                                            logService.logComplete(ok(logId, latency, null)).subscribe();
+                                                            UnifiedUsage usage = parseUsageFromRaw(r, egress);
+                                                            // 非流式: firstByteMs 用总耗时（没有独立首字节概念）
+                                                            logService.logComplete(ok(logId, latency, latency, usage)).subscribe();
                                                             healthService.recordSuccess(ctx.channel().getId());
                                                         })
                                                         .doOnError(e -> {
@@ -127,14 +129,19 @@ public class ChatService {
                                         .flatMap(logId -> {
                                             if (ingressProto.equals(egress)) {
                                                 AtomicReference<Long> firstByteNano = new AtomicReference<>();
+                                                AtomicReference<UnifiedUsage> usageRef = new AtomicReference<>();
                                                 return streamPassthrough(ingressProto, ctx)
-                                                        .doOnNext(sse -> firstByteNano.compareAndSet(null, System.nanoTime()))
+                                                        .doOnNext(sse -> {
+                                                            firstByteNano.compareAndSet(null, System.nanoTime());
+                                                            UnifiedUsage u = parseUsageFromStreamSse(sse, egress);
+                                                            if (u != null) usageRef.set(u);
+                                                        })
                                                         .doOnComplete(() -> {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             Integer fbm = firstByteNano.get() != null
                                                                     ? (int) Math.min((firstByteNano.get() - startNano) / 1_000_000, Integer.MAX_VALUE)
                                                                     : null;
-                                                            logService.logComplete(ok(logId, latency, fbm)).subscribe();
+                                                            logService.logComplete(ok(logId, latency, fbm, usageRef.get())).subscribe();
                                                             healthService.recordSuccess(ctx.channel().getId());
                                                         })
                                                         .doOnError(e -> {
@@ -561,6 +568,74 @@ public class ChatService {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /**
+     * 从上游原始响应字符串解析 usage（透传路径用 — 不做完整 decode，只摘 usage 节点）.
+     * raw 可能是完整 JSON body（非流式），也可能是 SSE 的 data 字段（流式）.
+     * 失败/无 usage 节点返回 null。
+     */
+    private UnifiedUsage parseUsageFromRaw(String raw, String egressProto) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            JsonNode root = objectMapper.readTree(raw);
+            return extractUsage(root, egressProto);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 从流式透传的单个 SSE 事件解析 usage（OpenAI Chat 在末尾 chunk 带 usage，Anthropic 在 message_delta 带 usage）.
+     * 匹配到 usage 节点返回 UnifiedUsage，否则 null（中间 delta chunk 无 usage）.
+     */
+    private UnifiedUsage parseUsageFromStreamSse(ServerSentEvent<String> sse, String egressProto) {
+        if (sse == null || sse.data() == null || "[DONE]".equals(sse.data())) return null;
+        try {
+            JsonNode root = objectMapper.readTree(sse.data());
+            return extractUsage(root, egressProto);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 按出口协议从 JsonNode 摘 usage，字段名对齐各 Codec 的 decodeUpstream 实现.
+     *   - OpenAI Chat: usage.{prompt_tokens,completion_tokens,total_tokens}
+     *   - OpenAI Responses: usage.{input_tokens,output_tokens,total_tokens}
+     *   - Anthropic: usage.{input_tokens,output_tokens} (total 自己算)
+     *   - Gemini: usageMetadata.{promptTokenCount,candidatesTokenCount,totalTokenCount}
+     */
+    private UnifiedUsage extractUsage(JsonNode root, String egressProto) {
+        if (root == null) return null;
+        if (OpenAIResponsesCodec.PROTOCOL.equals(egressProto)) {
+            JsonNode u = root.path("usage");
+            if (u.isMissingNode() || u.isNull()) {
+                // Responses 流式 response.completed 事件里 usage 嵌在 response.usage
+                u = root.path("response").path("usage");
+            }
+            return buildUsage(u, "input_tokens", "output_tokens", "total_tokens", null);
+        }
+        if (AnthropicCodec.PROTOCOL.equals(egressProto)) {
+            return buildUsage(root.path("usage"), "input_tokens", "output_tokens", null, null);
+        }
+        if (GeminiCodec.PROTOCOL.equals(egressProto)) {
+            return buildUsage(root.path("usageMetadata"), "promptTokenCount", "candidatesTokenCount", "totalTokenCount", null);
+        }
+        // OpenAI Chat 默认
+        return buildUsage(root.path("usage"), "prompt_tokens", "completion_tokens", "total_tokens", null);
+    }
+
+    /** 从 usage 节点按字段名提取；totalField 为 null 时 total = prompt + completion（Anthropic）. */
+    private UnifiedUsage buildUsage(JsonNode u, String promptField, String completionField, String totalField, Object ignore) {
+        if (u == null || u.isMissingNode() || u.isNull()) return null;
+        int p = u.path(promptField).asInt(0);
+        int c = u.path(completionField).asInt(0);
+        int t = totalField != null ? u.path(totalField).asInt(0) : p + c;
+        if (p == 0 && c == 0 && t == 0) return null;
+        return UnifiedUsage.builder()
+                .promptTokens(p).completionTokens(c).totalTokens(t)
+                .build();
     }
 
     private record SelectedContext(Channel channel, String upstreamModel, String gatewayModel, String rawBody) {}
