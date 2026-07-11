@@ -47,7 +47,8 @@ public class GeminiController {
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
         String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
         String ip = extractClientIp(exchange);
-        return chatService.chatNonStream(GeminiCodec.PROTOCOL, bodyWithModel, userId, ua, ip)
+        return chatService.chatNonStream(GeminiCodec.PROTOCOL, bodyWithModel, userId, ua, ip,
+                        exchange.getRequest().getHeaders())
                 .map(body -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
@@ -62,7 +63,8 @@ public class GeminiController {
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
         String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
         String ip = extractClientIp(exchange);
-        return chatService.chatStream(GeminiCodec.PROTOCOL, bodyWithModel, userId, ua, ip);
+        return chatService.chatStream(GeminiCodec.PROTOCOL, bodyWithModel, userId, ua, ip,
+                exchange.getRequest().getHeaders());
     }
 
     /** 把 path model 注入 rawBody 的 model 字段 (若已存在则覆盖). 解析失败抛 400. */

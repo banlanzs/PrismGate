@@ -151,19 +151,19 @@
     </div>
 </div>
 
-<!-- Log detail drawer -->
-<div class="drawer-overlay" id="log-drawer"></div>
-<aside class="drawer" id="log-drawer-panel">
-    <div class="drawer-header">
-        <h3>请求详情</h3>
+<!-- Log detail modal -->
+<div class="modal-overlay" id="log-detail-overlay"></div>
+<section class="modal log-detail-modal" id="log-detail-modal" role="dialog" aria-modal="true" aria-labelledby="log-detail-title">
+    <div class="modal-header">
+        <h3 id="log-detail-title">请求详情</h3>
         <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
     </div>
-    <div class="drawer-body" id="logDetailBody"></div>
-    <div class="drawer-footer">
+    <div class="modal-body" id="logDetailBody"></div>
+    <div class="modal-footer">
         <button class="btn btn-ghost btn-sm" id="copyTraceBtn">复制 Trace ID</button>
         <button class="btn btn-primary btn-sm" data-toggle="close">关闭</button>
     </div>
-</aside>
+</section>
 
 <script th:src="@{/js/app.js}"></script>
 <script>
@@ -329,19 +329,22 @@
             <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(log.message || '-')}</pre>
             <div style="font-size:12px;color:var(--muted);margin:14px 0 6px">User-Agent</div>
             <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(log.userAgent || '-')}</pre>
-            <div style="margin-top:16px">
-                <button class="btn btn-ghost btn-sm" id="loadDebugBtn" onclick="loadDebugLog(${log.id})">📋 查看上游请求/响应</button>
-                <div id="debugLogContainer"></div>
+            <div id="debugLogContainer" class="debug-log-container">
+                <div class="debug-log-loading">正在加载上游请求/响应…</div>
             </div>`;
         document.getElementById('copyTraceBtn').setAttribute('data-copy', log.id || '');
-        GW.openOverlay('#log-drawer');
+        GW.openOverlay('#log-detail-overlay');
+        loadDebugLog(log.id);
     }
 
     async function loadDebugLog(logId) {
         const btn = document.getElementById('loadDebugBtn');
         const container = document.getElementById('debugLogContainer');
-        btn.disabled = true;
-        btn.textContent = '加载中…';
+        if (!container) return;
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '加载中…';
+        }
         try {
             const resp = await fetch('/admin/ui/api/debug-log/' + logId, { cache: 'no-store' });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -356,25 +359,48 @@
                     '<div style="color:var(--muted);font-size:12px;margin-top:8px">' +
                     '⚠ 调试日志不可用' + (meta ? '（' + escapeHtml(meta) + '）' : '') +
                     '<br/><span style="color:var(--warn)">' + escapeHtml(hint) + '</span></div>';
-                btn.style.display = 'none';
+                if (btn) btn.style.display = 'none';
                 return;
             }
             const fmtJson = (s) => {
                 if (!s) return '-';
                 try { return JSON.stringify(JSON.parse(s), null, 2); } catch(e) { return s; }
             };
+            const fmtHeaders = (s) => {
+                if (!s) return '-';
+                try {
+                    const headers = JSON.parse(s);
+                    return Object.entries(headers).map(([name, value]) => `${name}: ${value}`).join('\n');
+                } catch(e) {
+                    return s;
+                }
+            };
             container.innerHTML = `
-                <div style="margin-top:12px">
-                    <div style="font-size:12px;color:var(--muted);margin:8px 0 4px">↑ 上游请求 · <span style="font-family:var(--font-mono)">${escapeHtml(d.reqMethod || 'POST')} ${escapeHtml(d.reqUrl || '')}</span></div>
-                    <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:11px;overflow-x:auto;white-space:pre-wrap;max-height:300px;overflow-y:auto">${escapeHtml(fmtJson(d.reqBody))}</pre>
-                    <div style="font-size:12px;color:var(--muted);margin:12px 0 4px">↓ 上游响应 · <span style="font-family:var(--font-mono)">HTTP ${d.respStatus || '-'}</span></div>
-                    <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:11px;overflow-x:auto;white-space:pre-wrap;max-height:400px;overflow-y:auto">${escapeHtml(fmtJson(d.respBody))}</pre>
+                <div class="debug-exchange-grid">
+                    <section class="debug-exchange-panel">
+                        <div class="debug-exchange-title">↑ 上游请求</div>
+                        <pre class="debug-start-line">${escapeHtml(d.reqMethod || 'POST')} ${escapeHtml(d.reqUrl || '')}</pre>
+                        <div class="debug-section-label">请求头</div>
+                        <pre class="debug-headers">${escapeHtml(fmtHeaders(d.reqHeaders))}</pre>
+                        <div class="debug-section-label">请求体</div>
+                        <pre class="debug-body">${escapeHtml(fmtJson(d.reqBody))}</pre>
+                    </section>
+                    <section class="debug-exchange-panel">
+                        <div class="debug-exchange-title">↓ 上游响应</div>
+                        <pre class="debug-start-line">HTTP ${escapeHtml(d.respStatus || '-')}</pre>
+                        <div class="debug-section-label">响应头</div>
+                        <pre class="debug-headers">${escapeHtml(fmtHeaders(d.respHeaders))}</pre>
+                        <div class="debug-section-label">响应体</div>
+                        <pre class="debug-body">${escapeHtml(fmtJson(d.respBody))}</pre>
+                    </section>
                 </div>`;
-            btn.style.display = 'none';
+            if (btn) btn.style.display = 'none';
         } catch(e) {
             container.innerHTML = '<div style="color:var(--danger);font-size:12px;margin-top:8px">加载失败: ' + escapeHtml(e.message) + '</div>';
-            btn.disabled = false;
-            btn.textContent = '📋 重试加载';
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '📋 重试加载';
+            }
         }
     }
 

@@ -26,7 +26,7 @@ class AnthropicControllerTest {
         ChatService chatService = mock(ChatService.class);
         String rawBody = "{\"model\":\"claude-test\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\""
                 + "x".repeat(300 * 1024) + "\"}]}";
-        when(chatService.chatStream(eq(AnthropicCodec.PROTOCOL), anyString(), any(), any(), any()))
+        when(chatService.chatStream(eq(AnthropicCodec.PROTOCOL), anyString(), any(), any(), any(), any()))
                 .thenReturn(Flux.just(ServerSentEvent.<String>builder()
                         .event("message_stop").data("{\"type\":\"message_stop\"}").build()));
 
@@ -45,11 +45,11 @@ class AnthropicControllerTest {
     void streamRequest_usesStreamingResponseWithoutEventStreamAcceptHeader() {
         ChatService chatService = mock(ChatService.class);
         String rawBody = "{\"model\":\"claude-test\",\"stream\":true}";
-        when(chatService.chatStream(eq(AnthropicCodec.PROTOCOL), eq(rawBody), any(), any(), any()))
+        when(chatService.chatStream(eq(AnthropicCodec.PROTOCOL), eq(rawBody), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                         ServerSentEvent.<String>builder().event("message_start").data("{\"type\":\"message_start\"}").build(),
                         ServerSentEvent.<String>builder().event("message_stop").data("{\"type\":\"message_stop\"}").build()));
-        when(chatService.chatNonStream(eq(AnthropicCodec.PROTOCOL), eq(rawBody), any(), any(), any()))
+        when(chatService.chatNonStream(eq(AnthropicCodec.PROTOCOL), eq(rawBody), any(), any(), any(), any()))
                 .thenReturn(Mono.just("{\"type\":\"message\"}"));
 
         WebTestClient.bindToController(new AnthropicController(chatService, new ObjectMapper()))
@@ -66,7 +66,7 @@ class AnthropicControllerTest {
                 .value(body -> org.assertj.core.api.Assertions.assertThat(body)
                         .contains("event:message_start", "event:message_stop"));
 
-        verify(chatService).chatStream(eq(AnthropicCodec.PROTOCOL), eq(rawBody), any(), any(), any());
-        verify(chatService, never()).chatNonStream(eq(AnthropicCodec.PROTOCOL), eq(rawBody), any(), any(), any());
+        verify(chatService).chatStream(eq(AnthropicCodec.PROTOCOL), eq(rawBody), any(), any(), any(), any());
+        verify(chatService, never()).chatNonStream(eq(AnthropicCodec.PROTOCOL), eq(rawBody), any(), any(), any(), any());
     }
 }

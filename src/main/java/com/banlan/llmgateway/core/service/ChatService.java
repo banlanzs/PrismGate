@@ -30,9 +30,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
@@ -46,6 +48,7 @@ import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -74,6 +77,11 @@ public class ChatService {
      */
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp) {
+        return chatNonStream(ingressProto, rawBody, userId, userAgent, clientIp, HttpHeaders.EMPTY);
+    }
+
+    public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
+                                      String userAgent, String clientIp, HttpHeaders clientHeaders) {
         long startNano = System.nanoTime();
         return rateLimiter.allow(userId)
                 .flatMap(allowed -> {
@@ -81,7 +89,7 @@ public class ChatService {
                         return Mono.error(new GatewayException(429, "invalid_request_error",
                                 "rate_limit_exceeded", "rate limit exceeded, retry later"));
                     }
-                    return parseModelAndSelect(rawBody)
+                    return parseModelAndSelect(rawBody, clientHeaders)
                             .flatMap(ctx -> {
                                 String egress = ctx.channel().getProtocol();
                                 UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
@@ -90,17 +98,18 @@ public class ChatService {
                                         .flatMap(logId -> {
                                             if (ingressProto.equals(egress)) {
                                                 boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
+                                                DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
                                                 String reqBodyForDebug = replaceModel(rawBody, ctx.upstreamModel());
                                                 String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
                                                         + egressPath(egress, ctx.upstreamModel());
-                                                return proxyNonStreamPassthrough(ctx)
+                                                return proxyNonStreamPassthrough(ctx, debugHeaders)
                                                         .doOnSuccess(r -> {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UnifiedUsage usage = parseUsageFromRaw(r, egress);
                                                             UsageLog update = ok(logId, latency, latency, usage);
                                                             if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                                                        reqBodyForDebug, 200, r));
+                                                                        reqBodyForDebug, debugHeaders.statusOr(200), r, debugHeaders));
                                                             }
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordSuccess(ctx.channel().getId());
@@ -111,7 +120,8 @@ public class ChatService {
                                                             UsageLog update = fail(logId, code, errSummary(e), latency);
                                                             if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                                                        reqBodyForDebug, code, e.getResponseBodyAsString()));
+                                                                        reqBodyForDebug, debugHeaders.statusOr(code),
+                                                                        e.getResponseBodyAsString(), debugHeaders));
                                                             }
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordFailure(ctx.channel().getId(), code);
@@ -124,7 +134,7 @@ public class ChatService {
                                                             UsageLog update = fail(logId, code, errSummary(e), latency);
                                                             if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                                                        reqBodyForDebug, 0, null));
+                                                                        reqBodyForDebug, debugHeaders.statusOr(0), null, debugHeaders));
                                                             }
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordFailure(ctx.channel().getId(), code);
@@ -144,6 +154,11 @@ public class ChatService {
      */
     public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
                                                      String userAgent, String clientIp) {
+        return chatStream(ingressProto, rawBody, userId, userAgent, clientIp, HttpHeaders.EMPTY);
+    }
+
+    public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
+                                                     String userAgent, String clientIp, HttpHeaders clientHeaders) {
         long startNano = System.nanoTime();
         return rateLimiter.allow(userId)
                 .flatMapMany(allowed -> {
@@ -151,7 +166,7 @@ public class ChatService {
                         return Flux.error(new GatewayException(429, "invalid_request_error",
                                 "rate_limit_exceeded", "rate limit exceeded, retry later"));
                     }
-                    return parseModelAndSelect(rawBody)
+                    return parseModelAndSelect(rawBody, clientHeaders)
                             .flatMapMany(ctx -> {
                                 String egress = ctx.channel().getProtocol();
                                 UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
@@ -167,7 +182,8 @@ public class ChatService {
                                                 String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
                                                         + streamPath(egress, ctx.upstreamModel());
                                                 StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
-                                                return streamPassthrough(ingressProto, ctx)
+                                                DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
+                                                return streamPassthrough(ingressProto, ctx, debugHeaders)
                                                         .doOnNext(sse -> {
                                                             firstByteNano.compareAndSet(null, System.nanoTime());
                                                             UnifiedUsage u = parseUsageFromStreamSse(sse, egress);
@@ -182,7 +198,8 @@ public class ChatService {
                                                             UsageLog update = ok(logId, latency, fbm, usageRef.get());
                                                             if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                                                        upstreamBody, 200, debugResponse.toString()));
+                                                                        upstreamBody, debugHeaders.statusOr(200),
+                                                                        debugResponse.toString(), debugHeaders));
                                                             }
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordSuccess(ctx.channel().getId());
@@ -194,7 +211,8 @@ public class ChatService {
                                                             UsageLog update = fail(logId, code, errSummary(e), latency);
                                                             if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                                                        upstreamBody, code, debugResponse.toString()));
+                                                                        upstreamBody, debugHeaders.statusOr(code),
+                                                                        debugResponse.toString(), debugHeaders));
                                                             }
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordFailure(ctx.channel().getId(), code);
@@ -208,7 +226,8 @@ public class ChatService {
     }
 
     /** 同协议流式透传 (W2). */
-    private Flux<ServerSentEvent<String>> streamPassthrough(String proto, SelectedContext ctx) {
+    private Flux<ServerSentEvent<String>> streamPassthrough(String proto, SelectedContext ctx,
+                                                            DebugHeaders debugHeaders) {
         log.debug("stream passthrough -> {} proto={} upstreamModel={} (gateway={})",
                 ctx.channel().getBaseUrl(), proto, ctx.upstreamModel(), ctx.gatewayModel());
         AtomicBoolean emitted = new AtomicBoolean(false);
@@ -216,12 +235,19 @@ public class ChatService {
         // W10.2: 流式透传用 streamPath (Gemini :streamGenerateContent?alt=sse), 非流式 egressPath 会拿到非 SSE 响应导致 bodyToFlux 0 元素
         String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + streamPath(proto, ctx.upstreamModel());
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
+        spec = applyForwardHeaders(spec, ctx.clientHeaders());
         spec = applyAuth(spec, proto, ctx.channel().getApiKey());
         Flux<ServerSentEvent<String>> stream = spec
                 .header("Accept", MediaType.TEXT_EVENT_STREAM_VALUE)
                 .bodyValue(upstreamBody)
-                .retrieve()
-                .bodyToFlux(SSE_TYPE)
+                .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
+                .exchangeToFlux(response -> {
+                    captureResponseHeaders(debugHeaders, response);
+                    if (response.statusCode().isError()) {
+                        return response.createException().flatMapMany(Flux::error);
+                    }
+                    return response.bodyToFlux(SSE_TYPE);
+                })
                 .filter(sse -> !"[DONE]".equals(sse.data()))
                 .doOnNext(e -> emitted.set(true))
                 .onBackpressureBuffer()
@@ -274,14 +300,22 @@ public class ChatService {
 
         boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
         StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
+        DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
         AtomicBoolean emitted = new AtomicBoolean(false);
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
+        spec = applyForwardHeaders(spec, ctx.clientHeaders());
         spec = applyAuth(spec, egress, ctx.channel().getApiKey());
         Flux<ServerSentEvent<String>> upstreamSse = spec
                 .header("Accept", MediaType.TEXT_EVENT_STREAM_VALUE)
                 .bodyValue(upstreamBody)
-                .retrieve()
-                .bodyToFlux(SSE_TYPE)
+                .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
+                .exchangeToFlux(response -> {
+                    captureResponseHeaders(debugHeaders, response);
+                    if (response.statusCode().isError()) {
+                        return response.createException().flatMapMany(Flux::error);
+                    }
+                    return response.bodyToFlux(SSE_TYPE);
+                })
                 .doOnNext(e -> {
                     emitted.set(true);
                     appendDebugSse(debugResponse, e);
@@ -310,7 +344,8 @@ public class ChatService {
                     UsageLog update = ok(logId, latency, fbm);
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
-                                upstreamBody, 200, debugResponse.toString()));
+                                upstreamBody, debugHeaders.statusOr(200),
+                                debugResponse.toString(), debugHeaders));
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordSuccess(ctx.channel().getId());
@@ -321,7 +356,8 @@ public class ChatService {
                     UsageLog update = fail(logId, code, errSummary(e), latency);
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
-                                upstreamBody, code, debugResponse.toString()));
+                                upstreamBody, debugHeaders.statusOr(code),
+                                debugResponse.toString(), debugHeaders));
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordFailure(ctx.channel().getId(), code);
@@ -350,15 +386,24 @@ public class ChatService {
     }
 
     /** 同协议透传: 仅替换 model, 原样转发上游响应. 错误直接抛给调用方处理（支持 debug 采集 response body）. */
-    private Mono<String> proxyNonStreamPassthrough(SelectedContext ctx) {
+    private Mono<String> proxyNonStreamPassthrough(SelectedContext ctx, DebugHeaders debugHeaders) {
         String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
         String proto = ctx.channel().getProtocol();
         String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + egressPath(proto, ctx.upstreamModel());
         log.debug("passthrough -> {} upstreamModel={} (gateway={}, channelId={})",
                 url, ctx.upstreamModel(), ctx.gatewayModel(), ctx.channel().getId());
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
+        spec = applyForwardHeaders(spec, ctx.clientHeaders());
         spec = applyAuth(spec, proto, ctx.channel().getApiKey());
-        return spec.bodyValue(upstreamBody).retrieve().bodyToMono(String.class);
+        return spec.bodyValue(upstreamBody)
+                .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
+                .exchangeToMono(response -> {
+                    captureResponseHeaders(debugHeaders, response);
+                    if (response.statusCode().isError()) {
+                        return response.createException().flatMap(Mono::error);
+                    }
+                    return response.bodyToMono(String.class);
+                });
     }
 
     /** 跨协议 IR 链路 (W3 O->A): decode -> IR -> encode -> 上游 -> decodeUpstream -> encodeClient. */
@@ -415,9 +460,19 @@ public class ChatService {
                 url, ingress, egress, ctx.upstreamModel(), ctx.gatewayModel());
 
         boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
+        DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
+        spec = applyForwardHeaders(spec, ctx.clientHeaders());
         spec = applyAuth(spec, egress, ctx.channel().getApiKey());
-        return spec.bodyValue(upstreamBody).retrieve().bodyToMono(String.class)
+        return spec.bodyValue(upstreamBody)
+                .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
+                .exchangeToMono(response -> {
+                    captureResponseHeaders(debugHeaders, response);
+                    if (response.statusCode().isError()) {
+                        return response.createException().flatMap(Mono::error);
+                    }
+                    return response.bodyToMono(String.class);
+                })
                 .map(raw -> {
                     UnifiedChatResponse irResp;
                     try {
@@ -440,7 +495,7 @@ public class ChatService {
                     UsageLog update = ok(logId, latency, null, irResp.getUsage());
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
-                                upstreamBody, 200, raw));
+                                upstreamBody, debugHeaders.statusOr(200), raw, debugHeaders));
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordSuccess(ctx.channel().getId());
@@ -457,7 +512,8 @@ public class ChatService {
                     UsageLog update = fail(logId, code, errSummary(e), latency);
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
-                                upstreamBody, code, e.getResponseBodyAsString()));
+                                upstreamBody, debugHeaders.statusOr(code),
+                                e.getResponseBodyAsString(), debugHeaders));
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordFailure(ctx.channel().getId(), code);
@@ -471,7 +527,7 @@ public class ChatService {
                     UsageLog update = fail(logId, code, errSummary(e), latency);
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
-                                upstreamBody, 0, null));
+                                upstreamBody, debugHeaders.statusOr(0), null, debugHeaders));
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordFailure(ctx.channel().getId(), code);
@@ -500,6 +556,19 @@ public class ChatService {
             return spec.header("x-goog-api-key", apiKey);
         }
         return spec.header("Authorization", "Bearer " + apiKey);
+    }
+
+    /** 转发 SDK 排障元数据；鉴权、Host、Content-Length 等协议头仍由网关重新生成。 */
+    private WebClient.RequestBodySpec applyForwardHeaders(WebClient.RequestBodySpec spec, HttpHeaders incoming) {
+        if (incoming == null || incoming.isEmpty()) return spec;
+        spec.headers(outgoing -> incoming.forEach((name, values) -> {
+            String lower = name.toLowerCase();
+            if (lower.equals("accept-language") || lower.equals("user-agent")
+                    || lower.equals("sec-fetch-mode") || lower.startsWith("x-stainless-")) {
+                outgoing.put(name, values);
+            }
+        }));
+        return spec;
     }
 
     /** 透传用: 替换 rawBody 的 model 为 upstreamModel, 其余原样. */
@@ -544,7 +613,7 @@ public class ChatService {
      * 公共前置: 解析 model -> 选渠道. 解析/路由失败抛 GatewayException.
      * 返回 SelectedContext (含 rawBody, 透传/IR 各自构造 upstreamBody).
      */
-    private Mono<SelectedContext> parseModelAndSelect(String rawBody) {
+    private Mono<SelectedContext> parseModelAndSelect(String rawBody, HttpHeaders clientHeaders) {
         JsonNode root;
         try {
             root = objectMapper.readTree(rawBody);
@@ -557,7 +626,8 @@ public class ChatService {
         }
         String gatewayModel = modelNode.asText();
         return channelService.selectByModel(gatewayModel)
-                .map(selected -> new SelectedContext(selected.channel(), selected.upstreamModel(), gatewayModel, rawBody));
+                .map(selected -> new SelectedContext(selected.channel(), selected.upstreamModel(), gatewayModel,
+                        rawBody, clientHeaders != null ? clientHeaders : HttpHeaders.EMPTY));
     }
 
     /** 提取上游 HTTP 状态码 (用于熔断错误分类). */
@@ -573,15 +643,68 @@ public class ChatService {
 
     /** 构造 debug 日志（截断保护：超过 512KB 的 body 截断后只记前 512KB）. */
     private DebugLog buildDebugLog(Long usageLogId, String method, String url,
-                                   String reqBody, int respStatus, String respBody) {
+                                   String reqBody, int respStatus, String respBody,
+                                   DebugHeaders headers) {
         DebugLog d = new DebugLog();
         d.setUsageLogId(usageLogId);
         d.setReqMethod(method);
         d.setReqUrl(url);
+        d.setReqHeaders(headers != null ? headers.reqHeaders : null);
         d.setReqBody(truncateBody(reqBody));
         d.setRespStatus(respStatus);
+        d.setRespHeaders(headers != null ? headers.respHeaders : null);
         d.setRespBody(truncateBody(respBody));
         return d;
+    }
+
+    /** 捕获实际 WebClient 请求头，并补充便于排障的 Content-Length；敏感值写库前脱敏。 */
+    private void captureRequestHeaders(DebugHeaders target, HttpHeaders headers, String body) {
+        if (target == null) return;
+        HttpHeaders copy = new HttpHeaders();
+        copy.putAll(headers);
+        if (copy.getContentLength() < 0 && body != null) {
+            copy.setContentLength(body.getBytes(StandardCharsets.UTF_8).length);
+        }
+        target.reqHeaders = headersToJson(copy);
+    }
+
+    /** 捕获上游状态码与响应头。 */
+    private void captureResponseHeaders(DebugHeaders target, ClientResponse response) {
+        if (target == null) return;
+        target.respStatus = response.statusCode().value();
+        target.respHeaders = headersToJson(response.headers().asHttpHeaders());
+    }
+
+    private String headersToJson(HttpHeaders headers) {
+        Map<String, String> values = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        headers.forEach((name, items) -> values.put(name,
+                maskHeader(name, String.join(", ", items))));
+        try {
+            return objectMapper.writeValueAsString(values);
+        } catch (Exception e) {
+            return values.toString();
+        }
+    }
+
+    private static String maskHeader(String name, String value) {
+        if (name == null || value == null) return value;
+        String lower = name.toLowerCase();
+        if (!lower.equals("authorization") && !lower.equals("x-api-key")
+                && !lower.equals("x-goog-api-key") && !lower.equals("api-key")) {
+            return value;
+        }
+        if (lower.equals("authorization") && value.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return "Bearer " + maskSecret(value.substring(7));
+        }
+        return maskSecret(value);
+    }
+
+    private static String maskSecret(String value) {
+        if (value == null || value.isBlank()) return "******";
+        String trimmed = value.trim();
+        if (trimmed.length() <= 8) return "******";
+        int prefix = Math.min(5, trimmed.length() - 4);
+        return trimmed.substring(0, prefix) + "******" + trimmed.substring(trimmed.length() - 4);
     }
 
     /** 将 WebClient 解码后的 SSE 重新拼成可读原文，供流式 debug 日志展示。 */
@@ -601,6 +724,16 @@ public class ChatService {
             return;
         }
         target.append("[stream error] ").append(errSummary(error));
+    }
+
+    private static final class DebugHeaders {
+        private volatile String reqHeaders;
+        private volatile String respHeaders;
+        private volatile Integer respStatus;
+
+        private int statusOr(int fallback) {
+            return respStatus != null ? respStatus : fallback;
+        }
     }
 
     /** 截断 body 超过 512KB 的部分，防止大响应撑爆 DB. */
@@ -752,5 +885,6 @@ public class ChatService {
                 .build();
     }
 
-    private record SelectedContext(Channel channel, String upstreamModel, String gatewayModel, String rawBody) {}
+    private record SelectedContext(Channel channel, String upstreamModel, String gatewayModel, String rawBody,
+                                   HttpHeaders clientHeaders) {}
 }

@@ -49,7 +49,8 @@ public class OpenAIResponsesController {
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
         String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
         String ip = extractClientIp(exchange);
-        return chatService.chatNonStream(OpenAIResponsesCodec.PROTOCOL, rawBody, userId, ua, ip)
+        return chatService.chatNonStream(OpenAIResponsesCodec.PROTOCOL, rawBody, userId, ua, ip,
+                        exchange.getRequest().getHeaders())
                 .map(body -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
@@ -67,7 +68,8 @@ public class OpenAIResponsesController {
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
         String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
         String ip = extractClientIp(exchange);
-        return chatService.chatStream(OpenAIResponsesCodec.PROTOCOL, rawBody, userId, ua, ip);
+        return chatService.chatStream(OpenAIResponsesCodec.PROTOCOL, rawBody, userId, ua, ip,
+                exchange.getRequest().getHeaders());
     }
 
     /** 判断请求体 stream 字段（默认 false）。 */

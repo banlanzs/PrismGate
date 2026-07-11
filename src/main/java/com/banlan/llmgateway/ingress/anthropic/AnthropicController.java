@@ -42,12 +42,13 @@ public class AnthropicController {
         String ip = extractClientIp(exchange);
         if (isStream(rawBody)) {
             Flux<ServerSentEvent<String>> body = chatService.chatStream(
-                    AnthropicCodec.PROTOCOL, rawBody, userId, ua, ip);
+                    AnthropicCodec.PROTOCOL, rawBody, userId, ua, ip, exchange.getRequest().getHeaders());
             return Mono.just(ResponseEntity.ok()
                     .contentType(MediaType.TEXT_EVENT_STREAM)
                     .body(body));
         }
-        return chatService.chatNonStream(AnthropicCodec.PROTOCOL, rawBody, userId, ua, ip)
+        return chatService.chatNonStream(AnthropicCodec.PROTOCOL, rawBody, userId, ua, ip,
+                        exchange.getRequest().getHeaders())
                 .map(body -> (ResponseEntity<?>) ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));

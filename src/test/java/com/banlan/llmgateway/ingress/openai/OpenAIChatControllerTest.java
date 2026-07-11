@@ -22,7 +22,7 @@ class OpenAIChatControllerTest {
     void streamRequest_usesStreamingResponseWithoutEventStreamAcceptHeader() {
         ChatService chatService = mock(ChatService.class);
         String rawBody = "{\"model\":\"mimo-v2.5-pro\",\"stream\":true}";
-        when(chatService.chatStream(eq(OpenAIChatCodec.PROTOCOL), eq(rawBody), any(), any(), any()))
+        when(chatService.chatStream(eq(OpenAIChatCodec.PROTOCOL), eq(rawBody), any(), any(), any(), any()))
                 .thenReturn(Flux.just(
                         ServerSentEvent.<String>builder().data("{\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}").build(),
                         ServerSentEvent.<String>builder().data("[DONE]").build()));
@@ -40,7 +40,7 @@ class OpenAIChatControllerTest {
                 .expectBody(String.class)
                 .value(body -> org.assertj.core.api.Assertions.assertThat(body).contains("OK", "[DONE]"));
 
-        verify(chatService).chatStream(eq(OpenAIChatCodec.PROTOCOL), eq(rawBody), any(), any(), any());
-        verify(chatService, never()).chatNonStream(eq(OpenAIChatCodec.PROTOCOL), eq(rawBody), any(), any(), any());
+        verify(chatService).chatStream(eq(OpenAIChatCodec.PROTOCOL), eq(rawBody), any(), any(), any(), any());
+        verify(chatService, never()).chatNonStream(eq(OpenAIChatCodec.PROTOCOL), eq(rawBody), any(), any(), any(), any());
     }
 }

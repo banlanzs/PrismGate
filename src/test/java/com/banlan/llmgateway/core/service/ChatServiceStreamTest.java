@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -109,6 +110,7 @@ class ChatServiceStreamTest {
                 .route(routes -> routes.post("/v1/messages", (request, response) -> response
                         .status(200)
                         .header("Content-Type", MediaType.TEXT_EVENT_STREAM_VALUE)
+                        .header("X-Debug-Trace", "trace-123")
                         .sendString(Mono.just(responseBody))))
                 .bindNow();
 
@@ -140,10 +142,15 @@ class ChatServiceStreamTest {
                 rateLimiter,
                 settingService);
 
+        HttpHeaders clientHeaders = new HttpHeaders();
+        clientHeaders.set("User-Agent", "claude-code/2.1.196 (cli)");
+        clientHeaders.set("X-Stainless-Runtime", "node");
+        clientHeaders.set("X-Stainless-Runtime-Version", "v24.17.0");
+
         chatService.chatStream(
                         AnthropicCodec.PROTOCOL,
                         "{\"model\":\"gateway-model\",\"stream\":true}",
-                        1L, "claude-cli", "127.0.0.1")
+                        1L, "claude-cli", "127.0.0.1", clientHeaders)
                 .collectList()
                 .block();
 
@@ -156,5 +163,16 @@ class ChatServiceStreamTest {
         assertThat(new String(completed.getDebugLog().getRespBody()))
                 .contains("message_start")
                 .contains("message_stop");
+        assertThat(completed.getDebugLog().getReqHeaders())
+                .containsIgnoringCase("content-type")
+                .containsIgnoringCase("x-api-key")
+                .contains("claude-code/2.1.196 (cli)")
+                .containsIgnoringCase("x-stainless-runtime")
+                .contains("v24.17.0")
+                .doesNotContain("upstream-key");
+        assertThat(completed.getDebugLog().getRespHeaders())
+                .containsIgnoringCase("content-type")
+                .containsIgnoringCase("x-debug-trace")
+                .contains("trace-123");
     }
 }

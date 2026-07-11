@@ -237,7 +237,7 @@
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      document.querySelectorAll('.drawer.open, .modal.open').forEach(closeOverlay);
+      document.querySelectorAll('.drawer.open, .modal.open, .modal-overlay.open').forEach(closeOverlay);
     }
   });
   // click on overlay backdrop closes
