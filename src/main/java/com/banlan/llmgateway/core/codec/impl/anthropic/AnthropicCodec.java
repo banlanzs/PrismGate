@@ -2,23 +2,30 @@ package com.banlan.llmgateway.core.codec.impl.anthropic;
 
 import com.banlan.llmgateway.core.codec.RequestCodec;
 import com.banlan.llmgateway.core.codec.ResponseCodec;
+import com.banlan.llmgateway.core.codec.StreamCodec;
 import com.banlan.llmgateway.core.ir.UnifiedChatRequest;
 import com.banlan.llmgateway.core.ir.UnifiedChatResponse;
 import com.banlan.llmgateway.core.ir.UnifiedContent;
 import com.banlan.llmgateway.core.ir.UnifiedGenerationConfig;
 import com.banlan.llmgateway.core.ir.UnifiedMessage;
+import com.banlan.llmgateway.core.ir.UnifiedStreamChunk;
 import com.banlan.llmgateway.core.ir.UnifiedTool;
 import com.banlan.llmgateway.core.ir.UnifiedUsage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Anthropic Messages 编解码.
@@ -35,7 +42,7 @@ import java.util.Map;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class AnthropicCodec implements RequestCodec, ResponseCodec {
+public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec {
 
     public static final String PROTOCOL = "ANTHROPIC";
     private static final String ANTHROPIC_VERSION = "2023-06-01";
@@ -256,6 +263,190 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec {
         return body;
     }
 
+    // ===== StreamCodec =====
+
+    @Override
+    public Flux<UnifiedStreamChunk> decodeUpstreamStream(Flux<ServerSentEvent<String>> upstream) {
+        Map<Integer, ToolStreamState> tools = new HashMap<>();
+        AtomicReference<Integer> inputTokens = new AtomicReference<>(0);
+        return upstream.mapNotNull(sse -> {
+            String data = sse.data();
+            if (data == null || data.isBlank()) {
+                return null;
+            }
+            JsonNode root = readTree(data);
+            String type = root.path("type").asText(sse.event());
+            switch (type) {
+                case "message_start":
+                    inputTokens.set(root.path("message").path("usage").path("input_tokens").asInt(0));
+                    return null;
+                case "content_block_start":
+                    JsonNode block = root.path("content_block");
+                    if ("tool_use".equals(block.path("type").asText())) {
+                        tools.put(root.path("index").asInt(), new ToolStreamState(
+                                block.path("id").asText(null), block.path("name").asText(null), new StringBuilder()));
+                    }
+                    return null;
+                case "content_block_delta":
+                    JsonNode delta = root.path("delta");
+                    if ("text_delta".equals(delta.path("type").asText())) {
+                        String text = delta.path("text").asText("");
+                        return text.isEmpty() ? null : UnifiedStreamChunk.builder().deltaText(text).build();
+                    }
+                    if ("input_json_delta".equals(delta.path("type").asText())) {
+                        ToolStreamState state = tools.get(root.path("index").asInt());
+                        if (state != null) {
+                            state.input().append(delta.path("partial_json").asText(""));
+                        }
+                    }
+                    return null;
+                case "content_block_stop":
+                    ToolStreamState state = tools.remove(root.path("index").asInt());
+                    if (state == null) {
+                        return null;
+                    }
+                    return UnifiedStreamChunk.builder()
+                            .toolUseDelta(UnifiedContent.builder().type("tool_use")
+                                    .toolCallId(state.id()).toolName(state.name())
+                                    .toolInput(parseStreamToolInput(state.input().toString())).build())
+                            .build();
+                case "message_delta":
+                    int outputTokens = root.path("usage").path("output_tokens").asInt(0);
+                    return UnifiedStreamChunk.builder()
+                            .finishReason(mapStopReason(root.path("delta").path("stop_reason").asText(null)))
+                            .usage(UnifiedUsage.builder()
+                                    .promptTokens(inputTokens.get())
+                                    .completionTokens(outputTokens)
+                                    .totalTokens(inputTokens.get() + outputTokens)
+                                    .build())
+                            .build();
+                default:
+                    return null;
+            }
+        });
+    }
+
+    @Override
+    public Flux<ServerSentEvent<String>> encodeClientStream(Flux<UnifiedStreamChunk> chunks) {
+        String messageId = "msg_" + Long.toHexString(System.nanoTime());
+        AtomicInteger nextIndex = new AtomicInteger(0);
+        AtomicReference<Integer> openTextIndex = new AtomicReference<>();
+        AtomicReference<String> finishReason = new AtomicReference<>("stop");
+        AtomicReference<UnifiedUsage> usage = new AtomicReference<>();
+
+        Flux<ServerSentEvent<String>> prefix = Flux.just(sse("message_start", messageStart(messageId)));
+        Flux<ServerSentEvent<String>> body = chunks.concatMap(chunk -> {
+            List<ServerSentEvent<String>> events = new ArrayList<>();
+            if (chunk.getDeltaText() != null && !chunk.getDeltaText().isEmpty()) {
+                Integer index = openTextIndex.get();
+                if (index == null) {
+                    index = nextIndex.getAndIncrement();
+                    openTextIndex.set(index);
+                    events.add(sse("content_block_start", textBlockStart(index)));
+                }
+                events.add(sse("content_block_delta", textBlockDelta(index, chunk.getDeltaText())));
+            }
+            if (chunk.getToolUseDelta() != null) {
+                closeTextBlock(events, openTextIndex);
+                int index = nextIndex.getAndIncrement();
+                UnifiedContent tool = chunk.getToolUseDelta();
+                events.add(sse("content_block_start", toolBlockStart(index, tool)));
+                events.add(sse("content_block_delta", toolBlockDelta(index, tool.getToolInput())));
+                events.add(sse("content_block_stop", contentBlockStop(index)));
+            }
+            if (chunk.getFinishReason() != null) {
+                finishReason.set(chunk.getFinishReason());
+            }
+            if (chunk.getUsage() != null) {
+                usage.set(chunk.getUsage());
+            }
+            return Flux.fromIterable(events);
+        });
+        Flux<ServerSentEvent<String>> suffix = Flux.defer(() -> {
+            List<ServerSentEvent<String>> events = new ArrayList<>();
+            closeTextBlock(events, openTextIndex);
+            events.add(sse("message_delta", messageDelta(finishReason.get(), usage.get())));
+            events.add(sse("message_stop", Map.of("type", "message_stop")));
+            return Flux.fromIterable(events);
+        });
+        return prefix.concatWith(body).concatWith(suffix);
+    }
+
+    private void closeTextBlock(List<ServerSentEvent<String>> events, AtomicReference<Integer> openTextIndex) {
+        Integer index = openTextIndex.getAndSet(null);
+        if (index != null) {
+            events.add(sse("content_block_stop", contentBlockStop(index)));
+        }
+    }
+
+    private ServerSentEvent<String> sse(String event, Map<String, Object> body) {
+        return ServerSentEvent.<String>builder().event(event).data(writeJson(body)).build();
+    }
+
+    private Map<String, Object> messageStart(String messageId) {
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("id", messageId);
+        message.put("type", "message");
+        message.put("role", "assistant");
+        message.put("model", "claude");
+        message.put("content", List.of());
+        message.put("stop_reason", null);
+        message.put("stop_sequence", null);
+        message.put("usage", Map.of("input_tokens", 0, "output_tokens", 0));
+        return Map.of("type", "message_start", "message", message);
+    }
+
+    private Map<String, Object> textBlockStart(int index) {
+        return Map.of("type", "content_block_start", "index", index,
+                "content_block", Map.of("type", "text", "text", ""));
+    }
+
+    private Map<String, Object> textBlockDelta(int index, String text) {
+        return Map.of("type", "content_block_delta", "index", index,
+                "delta", Map.of("type", "text_delta", "text", text));
+    }
+
+    private Map<String, Object> toolBlockStart(int index, UnifiedContent tool) {
+        Map<String, Object> block = new LinkedHashMap<>();
+        block.put("type", "tool_use");
+        block.put("id", tool.getToolCallId());
+        block.put("name", tool.getToolName());
+        block.put("input", Map.of());
+        return Map.of("type", "content_block_start", "index", index, "content_block", block);
+    }
+
+    private Map<String, Object> toolBlockDelta(int index, Object input) {
+        return Map.of("type", "content_block_delta", "index", index,
+                "delta", Map.of("type", "input_json_delta", "partial_json", writeJsonValue(input)));
+    }
+
+    private Map<String, Object> contentBlockStop(int index) {
+        return Map.of("type", "content_block_stop", "index", index);
+    }
+
+    private Map<String, Object> messageDelta(String finishReason, UnifiedUsage usage) {
+        Map<String, Object> delta = new LinkedHashMap<>();
+        delta.put("stop_reason", mapFinishReasonToAnthropic(finishReason));
+        delta.put("stop_sequence", null);
+        int outputTokens = usage == null || usage.getCompletionTokens() == null ? 0 : usage.getCompletionTokens();
+        return Map.of("type", "message_delta", "delta", delta,
+                "usage", Map.of("output_tokens", outputTokens));
+    }
+
+    private Object parseStreamToolInput(String input) {
+        String json = input == null || input.isBlank() ? "{}" : input;
+        return nodeToObject(readTree(json));
+    }
+
+    private String writeJsonValue(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value == null ? Map.of() : value);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private record ToolStreamState(String id, String name, StringBuilder input) {}
     /** Anthropic max_tokens 必填: IR 有值用之, 否则默认 1024. */
     private int maxTokens(UnifiedChatRequest req) {
         if (req.getConfig() != null && req.getConfig().getMaxTokens() != null) {

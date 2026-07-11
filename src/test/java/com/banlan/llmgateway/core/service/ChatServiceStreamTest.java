@@ -1,0 +1,88 @@
+package com.banlan.llmgateway.core.service;
+
+import com.banlan.llmgateway.admin.dto.SelectedChannel;
+import com.banlan.llmgateway.core.codec.CodecRegistry;
+import com.banlan.llmgateway.core.codec.impl.anthropic.AnthropicCodec;
+import com.banlan.llmgateway.gateway.resilience.CacheKeyBuilder;
+import com.banlan.llmgateway.gateway.resilience.HealthService;
+import com.banlan.llmgateway.gateway.resilience.RateLimiter;
+import com.banlan.llmgateway.gateway.resilience.ResponseCache;
+import com.banlan.llmgateway.infra.entity.Channel;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.netty.DisposableServer;
+import reactor.netty.http.server.HttpServer;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class ChatServiceStreamTest {
+
+    private DisposableServer upstream;
+
+    @AfterEach
+    void stopUpstream() {
+        if (upstream != null) {
+            upstream.disposeNow();
+        }
+    }
+
+    @Test
+    void anthropicPassthrough_streamsMoreThan256KiBWithoutOpenAiDoneMarker() {
+        String text = "x".repeat(1024);
+        Flux<String> chunks = Flux.range(0, 300)
+                .map(i -> "event: content_block_delta\n"
+                        + "data: {\"type\":\"content_block_delta\",\"index\":0,"
+                        + "\"delta\":{\"type\":\"text_delta\",\"text\":\"" + text + "\"}}\n\n")
+                .concatWithValues("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
+        upstream = HttpServer.create()
+                .port(0)
+                .route(routes -> routes.post("/v1/messages", (request, response) -> response
+                        .status(200)
+                        .header("Content-Type", MediaType.TEXT_EVENT_STREAM_VALUE)
+                        .sendString(chunks)))
+                .bindNow();
+
+        Channel channel = new Channel();
+        channel.setId(1L);
+        channel.setProtocol(AnthropicCodec.PROTOCOL);
+        channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
+        channel.setApiKey("upstream-key");
+        ChannelService channelService = mock(ChannelService.class);
+        when(channelService.selectByModel("gateway-model"))
+                .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
+        RateLimiter rateLimiter = mock(RateLimiter.class);
+        when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+
+        ChatService chatService = new ChatService(
+                channelService,
+                WebClient.builder().build(),
+                new ObjectMapper(),
+                mock(CodecRegistry.class),
+                mock(UsageService.class),
+                mock(HealthService.class),
+                mock(ResponseCache.class),
+                mock(CacheKeyBuilder.class),
+                rateLimiter);
+
+        List<ServerSentEvent<String>> events = chatService.chatStream(
+                        AnthropicCodec.PROTOCOL,
+                        "{\"model\":\"gateway-model\",\"stream\":true}",
+                        1L, "claude-cli", "127.0.0.1")
+                .collectList()
+                .block();
+
+        assertThat(events).hasSize(301);
+        assertThat(events).noneMatch(event -> "[DONE]".equals(event.data()));
+        assertThat(events.get(events.size() - 1).event()).isEqualTo("message_stop");
+    }
+}

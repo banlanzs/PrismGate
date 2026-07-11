@@ -1,0 +1,273 @@
+/* ═══════════════════════════════════════════════════════════════
+ * app.js — LLM Gateway Admin Console shared runtime
+ * Theme · charts (pure SVG) · interactions · drawer/modal
+ * Shell (sidebar + topbar) is now server-rendered by Thymeleaf.
+ * ═══════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  /* ─── Token resolver (read computed CSS vars; theme-safe) ─── */
+  function tok(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  /* ─── Theme ─────────────────────────────────────────────────── */
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') || 'dark';
+  }
+  function updateThemeIcon() {
+    const el = document.getElementById('theme-icon');
+    if (el) el.textContent = currentTheme() === 'dark' ? '◑' : '◐';
+  }
+  function toggleTheme() {
+    const next = currentTheme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('gw-theme', next);
+    updateThemeIcon();
+    document.dispatchEvent(new CustomEvent('themechange', { detail: next }));
+  }
+
+  /* ─── Mobile sidebar ────────────────────────────────────────── */
+  function toggleSidebar() {
+    document.querySelector('.sidebar')?.classList.toggle('mobile-open');
+  }
+
+  /* ─── Toast ─────────────────────────────────────────────────── */
+  function toast(msg) {
+    let c = document.querySelector('.toast-container');
+    if (!c) { c = document.createElement('div'); c.className = 'toast-container'; document.body.appendChild(c); }
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = msg;
+    c.appendChild(t);
+    setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, 2200);
+  }
+
+  /* ─── Copy ──────────────────────────────────────────────────── */
+  function copyText(text, btn) {
+    navigator.clipboard?.writeText(text).then(() => {
+      if (btn) { btn.classList.add('copied'); setTimeout(() => btn.classList.remove('copied'), 1400); }
+      toast('已复制到剪贴板');
+    }).catch(() => toast('复制失败'));
+  }
+
+  /* ─── Drawer / Modal ────────────────────────────────────────── */
+  function openOverlay(selector) {
+    const el = document.querySelector(selector);
+    if (!el) return;
+    el.classList.add('open');
+    document.body.style.overflow = 'hidden';
+  }
+  function closeOverlay(el) {
+    el.classList.remove('open');
+    // If closing an overlay, also close the sibling drawer/modal
+    if (el.classList.contains('drawer-overlay') || el.classList.contains('modal-overlay')) {
+      const sibling = el.nextElementSibling;
+      if (sibling && (sibling.classList.contains('drawer') || sibling.classList.contains('modal'))) {
+        sibling.classList.remove('open');
+      }
+    }
+    // If closing a drawer/modal, also close the sibling overlay
+    if (el.classList.contains('drawer') || el.classList.contains('modal')) {
+      const sibling = el.previousElementSibling;
+      if (sibling && (sibling.classList.contains('drawer-overlay') || sibling.classList.contains('modal-overlay'))) {
+        sibling.classList.remove('open');
+      }
+    }
+    document.body.style.overflow = '';
+  }
+
+  /* ─── Tabs ──────────────────────────────────────────────────── */
+  function initTabs(root) {
+    root.querySelectorAll('[data-tab-group]').forEach(group => {
+      const groupName = group.dataset.tabGroup;
+      const tabs = group.querySelectorAll('.tab');
+      tabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+          tabs.forEach(t => t.classList.remove('active'));
+          tab.classList.add('active');
+          document.querySelectorAll(`[data-tab-panel="${groupName}"]`).forEach(p => p.hidden = true);
+          const target = document.querySelector(`[data-tab-panel="${groupName}"][data-tab-id="${tab.dataset.tab}"]`);
+          if (target) target.hidden = false;
+        });
+      });
+    });
+  }
+
+  /* ─── Table search ──────────────────────────────────────────── */
+  function initTableSearch(input, tbody) {
+    input.addEventListener('input', () => {
+      const q = input.value.toLowerCase().trim();
+      tbody.querySelectorAll('tr').forEach(tr => {
+        tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+  }
+
+  /* ─── Number formatting ─────────────────────────────────────── */
+  function fmt(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return String(n);
+  }
+  function fmtMoney(n) {
+    return '$' + (n >= 1e3 ? (n / 1e3).toFixed(2) + 'K' : n.toFixed(2));
+  }
+
+  /* ═══ Chart renderers (pure SVG, viewBox 800×H, non-scaling strokes) ═══ */
+
+  function renderLineChart(el, opts) {
+    const { series, height = 240, yMax, xLabels, area = true, gridLines = 4, fmtY = fmt } = opts;
+    const W = 800, H = height;
+    const padL = 44, padR = 16, padT = 16, padB = 28;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    // points may be numbers or {y} objects
+    const val = p => (typeof p === 'number' ? p : p.y);
+    const allVals = series.flatMap(s => s.points.map(val));
+    const max = yMax ?? Math.max(...allVals) * 1.15;
+    const n = series[0].points.length;
+    const xAt = i => padL + (n > 1 ? (i / (n - 1)) * plotW : 0);
+    const yAt = v => padT + plotH - (max ? (v / max) * plotH : 0);
+    const border = tok('--border'), muted = tok('--muted');
+
+    let grid = '';
+    for (let i = 0; i <= gridLines; i++) {
+      const v = (max / gridLines) * i;
+      const y = yAt(v);
+      grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${border}" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+      grid += `<text x="${padL - 8}" y="${y + 3}" text-anchor="end" font-size="11" fill="${muted}">${fmtY(v)}</text>`;
+    }
+    let xlbls = '';
+    const step = Math.max(1, Math.ceil(n / 8));
+    xLabels.forEach((lb, i) => {
+      if (i % step !== 0 && i !== n - 1) return;
+      xlbls += `<text x="${xAt(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${muted}">${lb}</text>`;
+    });
+    let paths = '';
+    series.forEach(s => {
+      if (area) {
+        const ad = `M ${xAt(0)} ${yAt(0)} ` + s.points.map((p, i) => `L ${xAt(i)} ${yAt(val(p))}`).join(' ') + ` L ${xAt(n - 1)} ${yAt(0)} Z`;
+        paths += `<path d="${ad}" fill="${s.color}" opacity="0.10"/>`;
+      }
+      const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i)} ${yAt(val(p))}`).join(' ');
+      paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>`;
+    });
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="折线图">${grid}${xlbls}${paths}</svg>`;
+  }
+
+  function renderBarChart(el, opts) {
+    const { bars, height = 220, fmtY = fmt } = opts;
+    const W = 800, H = height;
+    const padL = 44, padR = 16, padT = 16, padB = 40;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const max = Math.max(...bars.map(b => b.value)) * 1.15;
+    const n = bars.length;
+    const bw = Math.min(36, (plotW / n) * 0.6);
+    const gap = (plotW / n);
+    const border = tok('--border'), muted = tok('--muted');
+    let grid = '';
+    for (let i = 0; i <= 4; i++) {
+      const v = (max / 4) * i, y = padT + plotH - (v / max) * plotH;
+      grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${border}" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+      grid += `<text x="${padL - 8}" y="${y + 3}" text-anchor="end" font-size="11" fill="${muted}">${fmtY(v)}</text>`;
+    }
+    let barsHTML = '';
+    bars.forEach((b, i) => {
+      const x = padL + i * gap + (gap - bw) / 2;
+      const h = (b.value / max) * plotH;
+      const y = padT + plotH - h;
+      barsHTML += `<rect x="${x}" y="${y}" width="${bw}" height="${h}" rx="2" fill="${b.color || tok('--accent')}"/>`;
+      barsHTML += `<text x="${x + bw / 2}" y="${H - 20}" text-anchor="middle" font-size="11" fill="${muted}">${b.label}</text>`;
+    });
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="柱状图">${grid}${barsHTML}</svg>`;
+  }
+
+  function renderDonut(el, opts) {
+    const { segments, size = 180, thickness = 16, centerValue, centerLabel } = opts;
+    const r = (size - thickness) / 2;
+    const cx = size / 2, cy = size / 2;
+    const circ = 2 * Math.PI * r;
+    const total = segments.reduce((s, x) => s + x.value, 0) || 1;
+    let offset = 0;
+    let segs = '';
+    segments.forEach(s => {
+      const len = (s.value / total) * circ;
+      segs += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color}" stroke-width="${thickness}"
+        stroke-dasharray="${len} ${circ - len}" stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})" stroke-linecap="butt"/>`;
+      offset += len;
+    });
+    const fg = tok('--fg'), muted = tok('--muted');
+    el.innerHTML = `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="环形图">
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${tok('--border')}" stroke-width="${thickness}"/>
+      ${segs}
+      <text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="22" font-weight="700" fill="${fg}" font-family="${tok('--font-mono')}">${centerValue}</text>
+      <text x="${cx}" y="${cy + 18}" text-anchor="middle" font-size="12" fill="${muted}">${centerLabel}</text>
+    </svg>`;
+  }
+
+  function renderSparkline(el, points, opts = {}) {
+    const { color, width = 90, height = 28 } = opts;
+    const max = Math.max(...points), min = Math.min(...points);
+    const range = max - min || 1;
+    const n = points.length;
+    const xAt = i => (i / (n - 1)) * (width - 2) + 1;
+    const yAt = v => height - 2 - ((v - min) / range) * (height - 4);
+    const d = points.map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`).join(' ');
+    el.classList.add('sparkline');
+    el.innerHTML = `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
+      <path d="${d}" fill="none" stroke="${color || tok('--accent')}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`;
+  }
+
+  /* ─── Global event wiring ────────────────────────────────────── */
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-toggle]');
+    if (!t) return;
+    const kind = t.dataset.toggle;
+    if (kind === 'theme') return toggleTheme();
+    if (kind === 'sidebar') return toggleSidebar();
+    if (kind === 'drawer' || kind === 'modal') return openOverlay(t.dataset.target);
+    if (kind === 'close') {
+      const ov = t.closest('.drawer, .modal, .drawer-overlay, .modal-overlay');
+      if (ov) closeOverlay(ov);
+    }
+    if (kind === 'copy') return copyText(t.dataset.copy || t.previousElementSibling?.textContent || '', t);
+    if (kind === 'action') return toast(t.dataset.action ? `已执行：${t.dataset.action}` : '操作完成');
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.drawer.open, .modal.open').forEach(closeOverlay);
+    }
+  });
+  // click on overlay backdrop closes
+  document.addEventListener('mousedown', (e) => {
+    if (e.target.classList.contains('drawer-overlay') || e.target.classList.contains('modal-overlay')) {
+      closeOverlay(e.target);
+    }
+  });
+
+  /* ─── Boot ──────────────────────────────────────────────────── */
+  function boot() {
+    initTabs(document);
+    // wire table search inputs declared with data-search-table
+    document.querySelectorAll('[data-search-table]').forEach(input => {
+      const tbody = document.querySelector(input.dataset.searchTable + ' tbody');
+      if (tbody) initTableSearch(input, tbody);
+    });
+    // signal page scripts that shell + DOM are ready
+    document.dispatchEvent(new CustomEvent('app:ready'));
+  }
+
+  // Expose renderers + helpers globally for page scripts
+  window.GW = {
+    tok, fmt, fmtMoney, toast, copyText, openOverlay, closeOverlay,
+    renderLineChart, renderBarChart, renderDonut, renderSparkline,
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

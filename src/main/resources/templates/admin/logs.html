@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<head th:replace="~{fragments/layout :: head('请求日志')}">
+</head>
+<body>
+<style>
+    .live-dot { width:8px; height:8px; border-radius:50%; background:var(--success); box-shadow:0 0 0 4px color-mix(in oklab,var(--success),transparent 86%); }
+    .live-dot.paused { background:var(--muted); box-shadow:none; }
+    .logs-summary { display:flex; flex-wrap:wrap; gap:16px; margin-bottom:18px; }
+    .logs-summary-item { padding:12px 20px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-md); }
+    .logs-summary-label { font-size:11px; color:var(--muted); text-transform:uppercase; }
+    .logs-summary-value { font-family:var(--font-mono); font-size:20px; font-weight:600; margin-top:2px; }
+    .logs-table-wrap { overflow:auto; max-height:calc(100vh - 380px); min-height:300px; }
+    .log-model-main { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .log-model-upstream { color:var(--muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .log-new { animation:log-flash 1.4s ease-out; }
+    @keyframes log-flash { from { background:color-mix(in oklab,var(--accent),transparent 82%); } to { background:transparent; } }
+    .logs-empty { display:none; padding:60px 24px; text-align:center; color:var(--muted); }
+</style>
+
+<div class="app-shell">
+    <th:block th:replace="~{fragments/layout :: sidebar('logs')}"></th:block>
+    <div class="main-content">
+        <th:block th:replace="~{fragments/layout :: topbar('请求日志')}"></th:block>
+        <main class="page content-body" style="min-width:0">
+
+            <div class="page-header" style="margin-bottom:12px">
+                <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:start;gap:12px">
+                    <div>
+                        <h2>请求日志</h2>
+                        <p>每 3 秒自动刷新，点击行查看详情</p>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:12px">
+                        <span style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)">
+                            <span class="live-dot" id="liveDot"></span>
+                            <span id="liveText">实时更新</span>
+                        </span>
+                        <button class="btn btn-ghost btn-sm" id="pauseBtn">
+                            <span id="pauseIcon">⏸</span> <span id="pauseLabel">暂停</span>
+                        </button>
+                        <button class="btn btn-ghost btn-sm" id="refreshBtn">刷新</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Summary -->
+            <div class="logs-summary">
+                <div class="logs-summary-item">
+                    <div class="logs-summary-label">当前显示</div>
+                    <div class="logs-summary-value" id="visibleCount">0</div>
+                </div>
+                <div class="logs-summary-item">
+                    <div class="logs-summary-label">成功</div>
+                    <div class="logs-summary-value" id="successCount" style="color:var(--success)">0</div>
+                </div>
+                <div class="logs-summary-item">
+                    <div class="logs-summary-label">失败</div>
+                    <div class="logs-summary-value" id="failedCount" style="color:var(--danger)">0</div>
+                </div>
+                <div class="logs-summary-item">
+                    <div class="logs-summary-label">平均耗时</div>
+                    <div class="logs-summary-value" id="averageLatency">-</div>
+                </div>
+            </div>
+
+            <!-- Filters -->
+            <div class="page-toolbar">
+                <div class="filter-group">
+                    <input type="text" id="searchInput" placeholder="搜索模型、渠道、用户…"
+                           style="width:220px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 12px;background:var(--input-bg);font-size:13px">
+                    <select id="statusFilter" style="padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px">
+                        <option value="all">全部状态</option>
+                        <option value="success">成功</option>
+                        <option value="failed">失败</option>
+                    </select>
+                    <select id="limitSelect" style="padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px">
+                        <option value="50">50 条</option>
+                        <option value="100" selected>100 条</option>
+                        <option value="200">200 条</option>
+                        <option value="500">500 条</option>
+                    </select>
+                </div>
+                <span id="lastUpdated" style="font-size:12px;color:var(--muted);margin-left:auto">等待首次同步</span>
+            </div>
+
+            <!-- Log table -->
+            <div class="card">
+                <div class="no-pad">
+                    <div class="logs-table-wrap">
+                        <table class="data-table" style="min-width:1100px" id="logs-tbl">
+                            <thead>
+                                <tr>
+                                    <th>时间</th>
+                                    <th>状态</th>
+                                    <th>用户</th>
+                                    <th>渠道</th>
+                                    <th>模型</th>
+                                    <th>协议</th>
+                                    <th>耗时</th>
+                                    <th>输入</th>
+                                    <th>输出</th>
+                                    <th>IP</th>
+                                    <th>UA</th>
+                                    <th>成本</th>
+                                </tr>
+                            </thead>
+                            <tbody id="logsBody"></tbody>
+                        </table>
+                        <div class="logs-empty" id="logsEmpty">
+                            <div style="font-size:28px;margin-bottom:8px">📋</div>
+                            没有符合当前条件的请求日志
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </main>
+    </div>
+</div>
+
+<!-- Log detail drawer -->
+<div class="drawer-overlay" id="log-drawer"></div>
+<aside class="drawer" id="log-drawer-panel">
+    <div class="drawer-header">
+        <h3>请求详情</h3>
+        <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
+    </div>
+    <div class="drawer-body" id="logDetailBody"></div>
+    <div class="drawer-footer">
+        <button class="btn btn-ghost btn-sm" id="copyTraceBtn">复制 Trace ID</button>
+        <button class="btn btn-primary btn-sm" data-toggle="close">关闭</button>
+    </div>
+</aside>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    let allLogs = [];
+    let channelNameMap = {};
+    let knownIds = new Set();
+    let initialized = false;
+    let paused = false;
+    let loading = false;
+
+    const tableBody = document.getElementById('logsBody');
+    const emptyState = document.getElementById('logsEmpty');
+    const searchInput = document.getElementById('searchInput');
+    const statusFilter = document.getElementById('statusFilter');
+    const limitSelect = document.getElementById('limitSelect');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const refreshBtn = document.getElementById('refreshBtn');
+
+    function escapeHtml(v) {
+        return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+    }
+
+    function fmtTime(ts) {
+        if (!ts) return '-';
+        if (Array.isArray(ts)) {
+            const p = n => String(n || 0).padStart(2, '0');
+            return `${ts[0]}-${p(ts[1])}-${p(ts[2])} ${p(ts[3])}:${p(ts[4])}:${p(ts[5])}`;
+        }
+        const m = String(ts).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
+        return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : '-';
+    }
+
+    function filteredLogs() {
+        const q = searchInput.value.trim().toLowerCase();
+        const st = statusFilter.value;
+        return allLogs.filter(log => {
+            if (st === 'success' && log.status !== 1) return false;
+            if (st === 'failed' && log.status === 1) return false;
+            if (!q) return true;
+            const ch = channelNameMap[String(log.channelId)] || '';
+            return [log.userId, log.gatewayModel, log.upstreamModel, ch, log.ingressProtocol, log.egressProtocol, log.clientIp, log.userAgent]
+                .some(v => String(v ?? '').toLowerCase().includes(q));
+        });
+    }
+
+    function latencyColor(l) { return l < 200 ? 'var(--success)' : l < 500 ? 'var(--accent)' : 'var(--warn)'; }
+
+    function renderLogs(newIds) {
+        const logs = filteredLogs();
+        const success = logs.filter(l => l.status === 1).length;
+        const lats = logs.map(l => Number(l.latencyMs)).filter(Number.isFinite);
+        const avg = lats.length ? Math.round(lats.reduce((s,v) => s+v, 0) / lats.length) : null;
+
+        document.getElementById('visibleCount').textContent = logs.length.toLocaleString('zh-CN');
+        document.getElementById('successCount').textContent = success.toLocaleString('zh-CN');
+        document.getElementById('failedCount').textContent = (logs.length - success).toLocaleString('zh-CN');
+        document.getElementById('averageLatency').textContent = avg == null ? '-' : avg + 'ms';
+
+        emptyState.style.display = logs.length ? 'none' : 'block';
+        tableBody.innerHTML = logs.map(log => {
+            const ch = channelNameMap[String(log.channelId)] || `#${log.channelId ?? '-'}`;
+            const modelChanged = log.upstreamModel && log.gatewayModel !== log.upstreamModel;
+            const cost = log.cost == null ? '-' : Number(log.cost).toFixed(6);
+            const isNew = newIds && newIds.has(String(log.id));
+            return `<tr class="${isNew ? 'log-new' : ''}" style="cursor:pointer" onclick="openDetail(${JSON.stringify(log).replace(/"/g,'&quot;')})">
+                <td style="font-family:var(--font-mono);font-size:12px;white-space:nowrap">${fmtTime(log.createdAt)}</td>
+                <td><span class="badge ${log.status === 1 ? 'healthy' : 'circuit-open'}"><span class="dot"></span>${log.status === 1 ? '成功' : '失败'}</span></td>
+                <td style="font-family:var(--font-mono);font-size:12px">${escapeHtml(log.userId ?? '-')}</td>
+                <td style="font-size:12px">${escapeHtml(ch)}</td>
+                <td style="max-width:180px">
+                    <div class="log-model-main" title="${escapeHtml(log.gatewayModel)}">${escapeHtml(log.gatewayModel || '-')}</div>
+                    ${modelChanged ? `<div class="log-model-upstream" title="${escapeHtml(log.upstreamModel)}">→ ${escapeHtml(log.upstreamModel)}</div>` : ''}
+                </td>
+                <td style="font-size:12px">
+                    <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.ingressProtocol || '-')}</span>
+                    <span style="color:var(--muted);font-size:10px">→</span>
+                    <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.egressProtocol || '-')}</span>
+                </td>
+                <td style="font-family:var(--font-mono);font-size:12px;color:${latencyColor(log.latencyMs)}">${log.latencyMs != null ? log.latencyMs + 'ms' : '-'}</td>
+                <td style="font-family:var(--font-mono);font-size:12px">${log.promptTokens ?? '-'}</td>
+                <td style="font-family:var(--font-mono);font-size:12px">${log.completionTokens ?? '-'}</td>
+                <td style="font-size:11px;color:var(--muted)">${escapeHtml(log.clientIp || '-')}</td>
+                <td style="font-size:11px;color:var(--muted);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(log.userAgent || '')}">${escapeHtml(log.userAgent || '-')}</td>
+                <td style="font-family:var(--font-mono);font-size:12px">${cost}</td>
+            </tr>`;
+        }).join('');
+    }
+
+    function openDetail(log) {
+        const body = document.getElementById('logDetailBody');
+        const reqBody = { model: log.gatewayModel, messages: [{ role: "user", content: "(request body preview)" }], stream: true };
+        const resBody = { id: "chatcmpl-" + Math.random().toString(36).slice(2,9), model: log.gatewayModel,
+            usage: { prompt_tokens: log.promptTokens || 0, completion_tokens: log.completionTokens || 0 } };
+        body.innerHTML = `
+            <div class="status-bar" style="margin-bottom:16px">
+                <div class="status-item"><strong style="color:${log.status===1?'var(--success)':'var(--danger)'}">${log.status===1?'成功':'失败'}</strong></div>
+                <div class="status-item"><strong>${log.latencyMs ?? '-'}ms</strong> 耗时</div>
+                <div class="status-item"><strong>${(log.promptTokens||0)+(log.completionTokens||0)}</strong> Tokens</div>
+            </div>
+            <div class="form-field" style="margin-bottom:16px">
+                <label style="font-size:12px">Trace ID</label>
+                <div class="token-val"><span>${escapeHtml(log.id)}</span>
+                    <button class="copy-btn" data-toggle="copy" data-copy="${escapeHtml(log.id)}">⧉</button>
+                </div>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin:12px 0 6px">↑ 请求体（预览）</div>
+            <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto">${JSON.stringify(reqBody, null, 2)}</pre>
+            <div style="font-size:12px;color:var(--muted);margin:14px 0 6px">↓ 响应体（预览）</div>
+            <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto">${JSON.stringify(resBody, null, 2)}</pre>`;
+        document.getElementById('copyTraceBtn').setAttribute('data-copy', log.id || '');
+        GW.openOverlay('#log-drawer');
+    }
+
+    async function loadLogs(force) {
+        if ((paused && !force) || loading) return;
+        loading = true;
+        refreshBtn.disabled = true;
+        try {
+            const resp = await fetch('/admin/ui/api/logs?limit=' + limitSelect.value, { cache: 'no-store' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            const nextLogs = Array.isArray(data.logs) ? data.logs : [];
+            const newIds = initialized
+                ? new Set(nextLogs.filter(l => !knownIds.has(String(l.id))).map(l => String(l.id)))
+                : new Set();
+            allLogs = nextLogs;
+            channelNameMap = data.channelNameMap || {};
+            knownIds = new Set(nextLogs.map(l => String(l.id)));
+            initialized = true;
+            renderLogs(newIds);
+            document.getElementById('lastUpdated').textContent = '最后同步 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        } catch(e) {
+            document.getElementById('lastUpdated').textContent = '同步失败';
+        } finally {
+            loading = false;
+            refreshBtn.disabled = false;
+        }
+    }
+
+    pauseBtn.addEventListener('click', () => {
+        paused = !paused;
+        document.getElementById('liveDot').classList.toggle('paused', paused);
+        document.getElementById('liveText').textContent = paused ? '已暂停' : '实时更新';
+        document.getElementById('pauseIcon').textContent = paused ? '▶' : '⏸';
+        document.getElementById('pauseLabel').textContent = paused ? '继续' : '暂停';
+        if (!paused) loadLogs(true);
+    });
+    refreshBtn.addEventListener('click', () => loadLogs(true));
+    searchInput.addEventListener('input', () => renderLogs(new Set()));
+    statusFilter.addEventListener('change', () => renderLogs(new Set()));
+    limitSelect.addEventListener('change', () => loadLogs(true));
+
+    loadLogs(true);
+    setInterval(() => loadLogs(false), 3000);
+</script>
+</body>
+</html>

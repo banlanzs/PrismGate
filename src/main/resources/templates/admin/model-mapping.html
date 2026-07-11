@@ -1,267 +1,195 @@
-<!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN" data-bs-theme="light">
+<!doctype html>
+<html lang="zh-CN">
 <head th:replace="~{fragments/layout :: head('模型映射')}">
 </head>
 <body>
+<div class="app-shell">
+    <th:block th:replace="~{fragments/layout :: sidebar('model-mapping')}"></th:block>
+    <div class="main-content">
+        <th:block th:replace="~{fragments/layout :: topbar('模型映射')}"></th:block>
+        <main class="page content-body">
 
-<!-- Top Navbar -->
-<nav class="navbar navbar-expand-lg sticky-top">
-    <div class="container-fluid px-4">
-        <a class="navbar-brand d-flex align-items-center gap-2" href="/admin/ui/landing">
-            <i class="bi bi-hdd-network"></i> LLM Gateway
-        </a>
-        <div class="d-flex align-items-center gap-3">
-            <a href="/swagger-ui.html" class="nav-link d-none d-lg-block" target="_blank">API</a>
-            <button class="theme-toggle" id="themeToggle" title="切换暗色模式">
-                <i class="bi bi-moon"></i>
-            </button>
-            <div class="dropdown">
-                <button class="btn btn-outline-secondary dropdown-toggle d-flex align-items-center gap-2" data-bs-toggle="dropdown" style="font-size:13px;">
-                    <i class="bi bi-person-circle"></i> admin
-                </button>
-                <ul class="dropdown-menu dropdown-menu-end">
-                    <li><a class="dropdown-item" href="#">个人设置</a></li>
-                    <li><hr class="dropdown-divider"/></li>
-                    <li><a class="dropdown-item text-danger" href="#">退出登录</a></li>
-                </ul>
+            <div class="page-header">
+                <h2>模型映射</h2>
+                <p>配置对外模型名到上游渠道和真实模型名的映射关系。客户端请求中的 model 字段会通过此表路由到正确的上游。</p>
             </div>
-        </div>
-    </div>
-</nav>
 
-<div class="d-flex">
-    <!-- Sidebar -->
-    <aside class="sidebar d-none d-md-block" style="width:240px;">
-        <nav class="nav flex-column pt-3">
-            <a class="nav-link" href="/admin/ui/usage"><i class="bi bi-bar-chart-line"></i>用量统计</a>
-            <a class="nav-link" href="/admin/ui/channels"><i class="bi bi-diagram-3"></i>渠道管理</a>
-            <a class="nav-link" href="/admin/ui/users"><i class="bi bi-people"></i>用户管理</a>
-            <a class="nav-link active" href="/admin/ui/model-mapping"><i class="bi bi-arrow-left-right"></i>模型映射</a>
-            <hr class="mx-3 my-2" style="border-color:var(--border);"/>
-            <a class="nav-link" href="/admin/ui"><i class="bi bi-grid"></i>项目导航</a>
-        </nav>
-    </aside>
-
-    <main class="flex-grow-1 p-4" style="min-height:calc(100vh - 56px);">
-        <div class="page-header d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
-            <div>
-                <h1>模型映射</h1>
-                <p>配置对外模型名到上游渠道和真实模型名的映射关系</p>
+            <div class="status-bar">
+                <div class="status-item"><strong th:text="${#lists.size(mappings)}">0</strong> 映射总数</div>
+                <div class="status-item"><strong style="color:var(--success)" th:text="${mappings.?[enabled == 1].size()}">0</strong> 已启用</div>
+                <div class="status-item"><strong style="color:var(--accent)" th:text="${uniqueModelCount}">0</strong> 对外模型</div>
+                <div class="status-item"><strong th:text="${#lists.size(channels)}">0</strong> 渠道</div>
             </div>
-            <button class="btn btn-primary d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#mappingModal" onclick="resetForm()">
-                <i class="bi bi-plus-lg"></i>新增映射
-            </button>
-        </div>
 
-        <!-- Stats Row -->
-        <div class="row g-3 mb-4">
-            <div class="col-sm-6 col-lg-3">
-                <div class="card p-3">
-                    <div style="font-size:12px;color:var(--muted);">总映射数</div>
-                    <div class="fw-semibold fs-4 mt-1" th:text="${#lists.size(mappings)}">0</div>
+            <!-- Help tip -->
+            <div class="card" style="margin-bottom:16px;padding:14px 20px;background:var(--accent-bg);border-color:color-mix(in oklab,var(--accent),transparent 70%)">
+                <div style="font-size:13px;color:var(--fg)">
+                    <strong>工作原理：</strong>客户端请求中的 <code style="background:var(--surface);padding:1px 5px;border-radius:3px">model</code> 字段
+                    作为<em>对外模型名</em>，网关通过映射表找到对应渠道，转发到<em>上游真实模型名</em>。
+                    同一对外模型可映射到多个渠道，网关自动负载均衡。
                 </div>
             </div>
-            <div class="col-sm-6 col-lg-3">
-                <div class="card p-3">
-                    <div style="font-size:12px;color:var(--muted);">已启用</div>
-                    <div class="fw-semibold fs-4 mt-1" style="color:var(--success);" th:text="${mappings.?[enabled == 1].size()}">0</div>
-                </div>
-            </div>
-            <div class="col-sm-6 col-lg-3">
-                <div class="card p-3">
-                    <div style="font-size:12px;color:var(--muted);">对外模型数</div>
-                    <div class="fw-semibold fs-4 mt-1" style="color:var(--accent);" th:text="${uniqueModelCount}">0</div>
-                </div>
-            </div>
-        </div>
 
-        <!-- Help Tip -->
-        <div class="card p-3 mb-4" style="background:color-mix(in oklab, var(--accent), transparent 94%);border-color:color-mix(in oklab, var(--accent), transparent 80%);">
-            <div class="d-flex align-items-start gap-2">
-                <i class="bi bi-info-circle" style="color:var(--accent);margin-top:2px;"></i>
-                <div style="font-size:13px;color:var(--fg-2);">
-                    <strong>工作原理：</strong>客户端请求中的 <code>model</code> 字段（如 <code>gpt-4o-mini</code>）作为 <em>对外模型名</em>，
-                    网关通过映射表找到对应的渠道，将请求转发到该渠道的 <em>上游真实模型名</em>（如 <code>mimo-v2.5</code>）。
-                    同一个对外模型可以映射到多个渠道，网关会自动负载均衡。
-                </div>
-            </div>
-        </div>
-
-        <!-- Mappings Table -->
-        <div class="card">
-            <div class="table-responsive">
-                <table class="table mb-0">
-                    <thead>
-                        <tr>
-                            <th>对外模型名</th>
-                            <th>渠道</th>
-                            <th>上游模型名</th>
-                            <th>状态</th>
-                            <th style="width:100px;">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr th:each="m : ${mappings}">
-                            <td>
-                                <code class="protocol-badge" th:text="${m.gatewayModel}">gpt-4o-mini</code>
-                            </td>
-                            <td>
-                                <span th:text="${channelNameMap.get(m.channelId)} ?: '(未知渠道)'">渠道名</span>
-                            </td>
-                            <td>
-                                <code style="font-size:13px;color:var(--fg);" th:text="${m.upstreamModel}">mimo-v2.5</code>
-                            </td>
-                            <td>
-                                <span class="badge-status" th:classappend="${m.enabled == 1} ? 'badge-online' : 'badge-disabled'">
-                                    <span th:if="${m.enabled == 1}">启用</span>
-                                    <span th:if="${m.enabled != 1}">禁用</span>
-                                </span>
-                            </td>
-                            <td>
-                                <div class="d-flex gap-1">
-                                    <button class="btn btn-sm btn-outline-secondary" title="编辑"
-                                            th:onclick="'editMapping(' + ${m.id} + ')'"><i class="bi bi-pencil"></i></button>
-                                    <form th:action="@{/admin/ui/model-mapping/{id}/delete(id=${m.id})}" method="get" class="d-inline"
-                                          onsubmit="return confirm('确定删除此映射？')">
-                                        <button class="btn btn-sm btn-outline-secondary text-danger" title="删除"><i class="bi bi-trash"></i></button>
-                                    </form>
-                                </div>
-                            </td>
-                        </tr>
-                        <tr th:if="${#lists.isEmpty(mappings)}">
-                            <td colspan="5" class="text-center py-4" style="color:var(--muted);">
-                                <i class="bi bi-inbox" style="font-size:24px;display:block;margin-bottom:8px;"></i>
-                                暂无模型映射，请点击"新增映射"添加
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </main>
-</div>
-
-<!-- Add/Edit Mapping Modal -->
-<div class="modal fade" id="mappingModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <form id="mappingForm" method="post" action="/admin/ui/model-mapping">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="modalTitle">新增模型映射</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <input type="hidden" id="mappingId" name="id"/>
-                    <div class="mb-3">
-                        <label class="form-label">对外模型名 <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" name="gatewayModel" id="gatewayModelInput"
-                               placeholder="例如：gpt-4o-mini" required/>
-                        <div class="form-text">客户端请求中使用的模型名称，如 gpt-4o-mini、claude-3-5-sonnet</div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">渠道 <span class="text-danger">*</span></label>
-                        <select class="form-select" name="channelId" id="channelIdSelect" required onchange="onChannelChange()">
-                            <option value="">请选择渠道</option>
-                            <option th:each="ch : ${channels}" th:value="${ch.id}"
-                                    th:text="${ch.name + ' (' + ch.protocol + ')'}">渠道名</option>
-                        </select>
-                        <div class="form-text">选择渠道后自动加载该渠道已保存的上游模型列表</div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">上游模型名 <span class="text-danger">*</span></label>
-                        <div id="upstreamModelGroup">
-                            <input type="text" class="form-control" name="upstreamModel" id="upstreamModelInput"
-                                   placeholder="请先选择渠道" required list="upstreamModelList"/>
-                            <datalist id="upstreamModelList"></datalist>
-                        </div>
-                        <div id="channelModelsStatus" class="form-text" style="display:none;"></div>
-                        <div class="form-text" id="upstreamModelHelp">选择渠道后自动显示该渠道的可用模型列表</div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">状态</label>
-                        <select class="form-select" name="enabled" id="enabledSelect">
-                            <option value="1">启用</option>
-                            <option value="0">禁用</option>
-                        </select>
+            <div class="card">
+                <div class="card-header">
+                    <h3>映射列表</h3>
+                    <div class="filter-group">
+                        <input type="text" placeholder="搜索模型名…" data-search-table="#mapping-tbl"
+                               style="width:200px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 12px;background:var(--input-bg);font-size:13px">
+                        <button class="btn btn-primary" data-toggle="modal" data-target="#create-mapping-modal">+ 新增映射</button>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary">保存映射</button>
+                <div class="no-pad">
+                    <div class="table-wrap">
+                        <table class="data-table" id="mapping-tbl">
+                            <thead>
+                                <tr>
+                                    <th>对外模型名</th>
+                                    <th>渠道</th>
+                                    <th>上游模型名</th>
+                                    <th>状态</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr th:each="m : ${mappings}">
+                                    <td>
+                                        <span style="font-family:var(--font-mono);font-size:13px;background:var(--accent-bg);color:var(--accent);padding:2px 8px;border-radius:4px"
+                                              th:text="${m.gatewayModel}">model</span>
+                                    </td>
+                                    <td th:text="${channelNameMap.get(m.channelId) ?: '(未知渠道)'}">channel</td>
+                                    <td>
+                                        <span style="font-family:var(--font-mono);font-size:13px" th:text="${m.upstreamModel}">upstream</span>
+                                    </td>
+                                    <td>
+                                        <span class="badge healthy" th:if="${m.enabled == 1}"><span class="dot"></span>启用</span>
+                                        <span class="badge disabled" th:if="${m.enabled != 1}"><span class="dot"></span>禁用</span>
+                                    </td>
+                                    <td>
+                                        <div style="display:flex;gap:4px">
+                                            <button class="btn btn-ghost btn-sm" th:onclick="'editMapping(' + ${m.id} + ')'">编辑</button>
+                                            <form th:action="@{/admin/ui/model-mapping/{id}/delete(id=${m.id})}" method="get" style="display:inline"
+                                                  onsubmit="return confirm('确定删除此映射？')">
+                                                <button class="btn btn-ghost btn-sm" style="color:var(--danger)" type="submit">删除</button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr th:if="${#lists.isEmpty(mappings)}">
+                                    <td colspan="5" style="text-align:center;color:var(--muted);padding:32px">暂无模型映射</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-            </form>
-        </div>
+            </div>
+
+        </main>
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<!-- Create modal -->
+<div class="modal-overlay" id="create-mapping-modal">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>新增模型映射</h3>
+            <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
+        </div>
+        <form method="post" action="/admin/ui/model-mapping">
+            <div class="modal-body">
+                <div class="form-field">
+                    <label>对外模型名 <span style="color:var(--danger)">*</span></label>
+                    <input type="text" name="gatewayModel" placeholder="例如：gpt-4o-mini" required>
+                    <div class="help">客户端请求中使用的模型名称</div>
+                </div>
+                <div class="form-field">
+                    <label>渠道 <span style="color:var(--danger)">*</span></label>
+                    <select name="channelId" required onchange="onChannelChange(this, 'create')">
+                        <option value="">请选择渠道</option>
+                        <option th:each="ch : ${channels}" th:value="${ch.id}" th:text="${ch.name + ' (' + ch.protocol + ')'}">channel</option>
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label>上游模型名 <span style="color:var(--danger)">*</span></label>
+                    <input type="text" name="upstreamModel" id="createUpstreamInput" placeholder="请先选择渠道" required list="createUpstreamList">
+                    <datalist id="createUpstreamList"></datalist>
+                    <div class="help" id="createModelsStatus" style="display:none"></div>
+                </div>
+                <div class="form-field">
+                    <label>状态</label>
+                    <select name="enabled">
+                        <option value="1">启用</option>
+                        <option value="0">禁用</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-ghost" data-toggle="close">取消</button>
+                <button type="submit" class="btn btn-primary">保存映射</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Edit drawer -->
+<div class="drawer-overlay" id="edit-mapping-drawer"></div>
+<aside class="drawer" id="edit-mapping-panel">
+    <div class="drawer-header">
+        <h3>编辑映射</h3>
+        <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
+    </div>
+    <form id="editMappingForm" method="post" action="/admin/ui/model-mapping">
+        <div class="drawer-body">
+            <div class="form-field">
+                <label>对外模型名</label>
+                <input type="text" name="gatewayModel" id="editGatewayModel" required>
+            </div>
+            <div class="form-field">
+                <label>渠道</label>
+                <select name="channelId" id="editChannelId" required onchange="onChannelChange(this, 'edit')">
+                    <option value="">请选择渠道</option>
+                    <option th:each="ch : ${channels}" th:value="${ch.id}" th:text="${ch.name + ' (' + ch.protocol + ')'}">channel</option>
+                </select>
+            </div>
+            <div class="form-field">
+                <label>上游模型名</label>
+                <input type="text" name="upstreamModel" id="editUpstreamInput" required list="editUpstreamList">
+                <datalist id="editUpstreamList"></datalist>
+                <div class="help" id="editModelsStatus" style="display:none"></div>
+            </div>
+            <div class="form-field">
+                <label>状态</label>
+                <select name="enabled" id="editEnabled">
+                    <option value="1">启用</option>
+                    <option value="0">禁用</option>
+                </select>
+            </div>
+        </div>
+        <div class="drawer-footer">
+            <button type="button" class="btn btn-ghost" data-toggle="close">取消</button>
+            <button type="submit" class="btn btn-primary">保存</button>
+        </div>
+    </form>
+</aside>
+
+<script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
     const mappings = /*[[${mappings}]]*/ [];
     const channels = /*[[${channels}]]*/ [];
-    const html = document.documentElement;
-    const toggle = document.getElementById('themeToggle');
-    const saved = localStorage.getItem('llm-gw-theme');
-    if (saved) html.setAttribute('data-bs-theme', saved);
-    updateIcon();
-    toggle.addEventListener('click', () => {
-        const current = html.getAttribute('data-bs-theme');
-        const next = current === 'dark' ? 'light' : 'dark';
-        html.setAttribute('data-bs-theme', next);
-        localStorage.setItem('llm-gw-theme', next);
-        updateIcon();
-    });
-    function updateIcon() {
-        const isDark = html.getAttribute('data-bs-theme') === 'dark';
-        toggle.innerHTML = isDark ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
-    }
 
-    function resetForm() {
-        document.getElementById('modalTitle').textContent = '新增模型映射';
-        document.getElementById('mappingForm').reset();
-        document.getElementById('mappingForm').action = '/admin/ui/model-mapping';
-        document.getElementById('mappingId').value = '';
-        document.getElementById('upstreamModelList').innerHTML = '';
-        document.getElementById('channelModelsStatus').style.display = 'none';
-    }
-
-    function editMapping(id) {
-        const m = mappings.find(x => x.id === id);
-        if (!m) return;
-        document.getElementById('modalTitle').textContent = '编辑模型映射';
-        document.getElementById('mappingId').value = m.id;
-        document.getElementById('mappingForm').action = '/admin/ui/model-mapping/' + id;
-        const form = document.getElementById('mappingForm');
-        form.gatewayModel.value = m.gatewayModel || '';
-        form.channelId.value = m.channelId || '';
-        form.upstreamModel.value = m.upstreamModel || '';
-        form.enabled.value = m.enabled ?? 1;
-        // 触发渠道变更，加载已保存的模型列表
-        onChannelChange();
-        // 重新填入 upstreamModel（onChannelChange 会清空）
-        form.upstreamModel.value = m.upstreamModel || '';
-        document.getElementById('channelModelsStatus').style.display = 'none';
-        new bootstrap.Modal(document.getElementById('mappingModal')).show();
-    }
-
-    // 选择渠道后自动填充已保存的上游模型列表
-    function onChannelChange() {
-        const channelId = document.getElementById('channelIdSelect').value;
-        const datalist = document.getElementById('upstreamModelList');
-        const status = document.getElementById('channelModelsStatus');
-        const input = document.getElementById('upstreamModelInput');
-
+    function onChannelChange(selectEl, prefix) {
+        const channelId = selectEl.value;
+        const datalist = document.getElementById(prefix + 'UpstreamList');
+        const input = document.getElementById(prefix + 'UpstreamInput');
+        const status = document.getElementById(prefix + 'ModelsStatus');
         datalist.innerHTML = '';
-        input.value = '';
-
         if (!channelId) {
-            status.style.display = 'none';
-            input.placeholder = '请先选择渠道';
+            if (input) input.placeholder = '请先选择渠道';
+            if (status) status.style.display = 'none';
             return;
         }
-
         const ch = channels.find(c => c.id == channelId);
         if (!ch) return;
-
         if (ch.models) {
             try {
                 const models = JSON.parse(ch.models);
@@ -271,26 +199,37 @@
                         opt.value = m;
                         datalist.appendChild(opt);
                     });
-                    status.style.display = 'block';
-                    status.style.color = 'var(--success)';
-                    status.textContent = '已加载 ' + models.length + ' 个模型，请从下拉框选择或手动输入';
-                    input.placeholder = '输入或选择模型名';
+                    if (status) {
+                        status.style.display = 'block';
+                        status.style.color = 'var(--success)';
+                        status.textContent = '已加载 ' + models.length + ' 个模型';
+                    }
+                    if (input) input.placeholder = '输入或选择模型名';
                     return;
                 }
-            } catch (e) {}
+            } catch(e) {}
         }
-
-        status.style.display = 'block';
-        status.style.color = 'var(--warn)';
-        status.textContent = '该渠道暂无保存的模型，请先在渠道管理中拉取并保存';
-        input.placeholder = '手动输入上游模型名';
+        if (status) {
+            status.style.display = 'block';
+            status.style.color = 'var(--warn)';
+            status.textContent = '该渠道暂无保存的模型';
+        }
+        if (input) input.placeholder = '手动输入上游模型名';
     }
 
-    // 保留兼容：编辑时如果渠道已选，自动触发加载
-    document.getElementById('channelIdSelect').addEventListener('change', onChannelChange);
+    function editMapping(id) {
+        const m = mappings.find(x => x.id === id);
+        if (!m) return;
+        const form = document.getElementById('editMappingForm');
+        form.action = '/admin/ui/model-mapping/' + id;
+        form.gatewayModel.value = m.gatewayModel || '';
+        form.channelId.value = m.channelId || '';
+        form.upstreamModel.value = m.upstreamModel || '';
+        form.enabled.value = m.enabled ?? 1;
+        onChannelChange(form.channelId, 'edit');
+        form.upstreamModel.value = m.upstreamModel || '';
+        GW.openOverlay('#edit-mapping-drawer');
+    }
 </script>
-
-<style>
-</style>
 </body>
 </html>

@@ -18,6 +18,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -213,7 +214,16 @@ public class AdminService {
                 wrapper.eq(UsageLog::getGatewayModel, gatewayModel);
             }
             wrapper.last("LIMIT " + Math.min(Math.max(limit, 1), 500));
-            return usageLogMapper.selectList(wrapper);
+            List<UsageLog> logs = usageLogMapper.selectList(wrapper);
+            for (UsageLog usageLog : logs) {
+                if (usageLog.getCreatedAt() != null) {
+                    usageLog.setCreatedAt(usageLog.getCreatedAt()
+                            .atOffset(ZoneOffset.UTC)
+                            .withOffsetSameInstant(ZoneOffset.ofHours(8))
+                            .toLocalDateTime());
+                }
+            }
+            return logs;
         }).subscribeOn(Schedulers.boundedElastic());
     }
 

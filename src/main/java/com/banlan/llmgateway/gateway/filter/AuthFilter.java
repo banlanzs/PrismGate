@@ -38,7 +38,8 @@ public class AuthFilter implements WebFilter {
 
     // Knife4j / springdoc / 管理后台 UI 白名单
     private static final Set<String> WHITELIST_PREFIX = Set.of(
-            "/swagger-ui", "/v3/api-docs", "/doc.html", "/webjars/", "/favicon.ico", "/admin/ui"
+            "/swagger-ui", "/v3/api-docs", "/doc.html", "/webjars/", "/favicon.ico",
+            "/admin/ui", "/css/", "/js/"
     );
 
     @Override

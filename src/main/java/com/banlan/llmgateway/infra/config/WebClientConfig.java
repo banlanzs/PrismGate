@@ -40,6 +40,8 @@ public class WebClientConfig {
         }
         return WebClient.builder()
                 .clientConnector(new ReactorClientHttpConnector(httpClient))
+                .codecs(configurer -> configurer.defaultCodecs()
+                        .maxInMemorySize(WebFluxConfig.MAX_IN_MEMORY_SIZE))
                 .build();
     }
 }

@@ -1,419 +1,375 @@
-<!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN" data-bs-theme="light">
+<!doctype html>
+<html lang="zh-CN">
 <head th:replace="~{fragments/layout :: head('渠道管理')}">
 </head>
 <body>
+<div class="app-shell">
+    <th:block th:replace="~{fragments/layout :: sidebar('channels')}"></th:block>
+    <div class="main-content">
+        <th:block th:replace="~{fragments/layout :: topbar('渠道管理')}"></th:block>
+        <main class="page content-body">
 
-<!-- Top Navbar -->
-<nav class="navbar navbar-expand-lg sticky-top">
-    <div class="container-fluid px-4">
-        <a class="navbar-brand d-flex align-items-center gap-2" href="/admin/ui/landing">
-            <i class="bi bi-hdd-network"></i> LLM Gateway
-        </a>
-        <div class="d-flex align-items-center gap-3">
-            <a href="/swagger-ui.html" class="nav-link d-none d-lg-block" target="_blank">API</a>
-            <button class="theme-toggle" id="themeToggle" title="切换暗色模式">
-                <i class="bi bi-moon"></i>
-            </button>
-            <div class="dropdown">
-                <button class="btn btn-outline-secondary dropdown-toggle d-flex align-items-center gap-2" data-bs-toggle="dropdown" style="font-size:13px;">
-                    <i class="bi bi-person-circle"></i> admin
-                </button>
-                <ul class="dropdown-menu dropdown-menu-end">
-                    <li><a class="dropdown-item" href="#">个人设置</a></li>
-                    <li><hr class="dropdown-divider"/></li>
-                    <li><a class="dropdown-item text-danger" href="#">退出登录</a></li>
-                </ul>
+            <div class="page-header">
+                <h2>渠道管理</h2>
+                <p>配置上游 AI 服务接入点，管理协议类型和 API 密钥。</p>
             </div>
-        </div>
-    </div>
-</nav>
 
-<div class="d-flex">
-    <!-- Sidebar -->
-    <aside class="sidebar d-none d-md-block" style="width:240px;">
-        <nav class="nav flex-column pt-3">
-            <a class="nav-link" href="/admin/ui/usage"><i class="bi bi-bar-chart-line"></i>用量统计</a>
-            <a class="nav-link active" href="/admin/ui/channels"><i class="bi bi-diagram-3"></i>渠道管理</a>
-            <a class="nav-link" href="/admin/ui/users"><i class="bi bi-people"></i>用户管理</a>
-            <a class="nav-link" href="/admin/ui/model-mapping"><i class="bi bi-arrow-left-right"></i>模型映射</a>
-            <hr class="mx-3 my-2" style="border-color:var(--border);"/>
-            <a class="nav-link" href="/admin/ui"><i class="bi bi-grid"></i>项目导航</a>
-        </nav>
-    </aside>
-
-    <main class="flex-grow-1 p-4" style="min-height:calc(100vh - 56px);">
-        <div class="page-header d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
-            <div>
-                <h1>渠道管理</h1>
-                <p>配置上游 AI 服务接入点，管理协议类型和 API 密钥</p>
+            <div class="status-bar">
+                <div class="status-item"><strong th:text="${#lists.size(channels)}">0</strong> 总渠道</div>
+                <div class="status-item"><strong style="color:var(--success)" th:text="${channels.?[status == 1].size()}">0</strong> 在线</div>
+                <div class="status-item"><strong style="color:var(--danger)" th:text="${channels.?[status == -1].size()}">0</strong> 熔断</div>
+                <div class="status-item"><strong style="color:var(--accent)" th:text="${channels.?[status == 2].size()}">0</strong> 试探</div>
+                <div class="status-item"><strong style="color:var(--muted)" th:text="${channels.?[status == 0].size()}">0</strong> 禁用</div>
             </div>
-            <button class="btn btn-primary d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#channelModal" onclick="resetForm()">
-                <i class="bi bi-plus-lg"></i>新增渠道
-            </button>
-        </div>
 
-        <!-- Stats Row -->
-        <div class="row g-3 mb-4">
-            <div class="col-sm-6 col-lg-3">
-                <div class="card p-3">
-                    <div style="font-size:12px;color:var(--muted);">总渠道数</div>
-                    <div class="fw-semibold fs-4 mt-1" th:text="${#lists.size(channels)}">0</div>
-                </div>
-            </div>
-            <div class="col-sm-6 col-lg-3">
-                <div class="card p-3">
-                    <div style="font-size:12px;color:var(--muted);">在线渠道</div>
-                    <div class="fw-semibold fs-4 mt-1" style="color:var(--success);" th:text="${channels.?[status == 1].size()}">0</div>
-                </div>
-            </div>
-            <div class="col-sm-6 col-lg-3">
-                <div class="card p-3">
-                    <div style="font-size:12px;color:var(--muted);">熔断中</div>
-                    <div class="fw-semibold fs-4 mt-1" style="color:var(--warn);" th:text="${channels.?[status == -1].size()}">0</div>
-                </div>
-            </div>
-            <div class="col-sm-6 col-lg-3">
-                <div class="card p-3">
-                    <div style="font-size:12px;color:var(--muted);">试探中</div>
-                    <div class="fw-semibold fs-4 mt-1" style="color:var(--accent);" th:text="${channels.?[status == 2].size()}">0</div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Channels Table -->
-        <div class="card">
-            <div class="table-responsive">
-                <table class="table mb-0">
-                    <thead>
-                        <tr>
-                            <th>渠道名称</th>
-                            <th>协议</th>
-                            <th>Base URL</th>
-                            <th>模型</th>
-                            <th>状态</th>
-                            <th>失败次数</th>
-                            <th style="width:100px;">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr th:each="ch : ${channels}">
-                            <td>
-                                <div class="fw-medium" th:text="${ch.name}">渠道名</div>
-                                <div style="font-size:12px;color:var(--muted);" th:text="${ch.providerType}">类型</div>
-                            </td>
-                            <td><span class="protocol-badge" th:text="${ch.protocol}">OPENAI</span></td>
-                            <td><code style="font-size:12px;color:var(--muted);" th:text="${ch.baseUrl}">https://...</code></td>
-                            <td>
-                                <div th:if="${channelModelsMap.get(ch.id) != null and !channelModelsMap.get(ch.id).isEmpty()}" class="d-flex flex-wrap gap-1" style="max-width:280px;">
-                                    <span th:each="m, iter : ${channelModelsMap.get(ch.id)}"
-                                          th:if="${iter.index < 3}"
-                                          class="badge" style="font-size:11px;font-weight:normal;background:color-mix(in oklab,var(--accent),transparent 88%);color:var(--accent);" th:text="${m}">model</span>
-                                    <span th:if="${channelModelsMap.get(ch.id).size() > 3}"
-                                          class="badge" style="font-size:11px;font-weight:normal;background:var(--surface);color:var(--muted);"
-                                          th:text="'+' + (${channelModelsMap.get(ch.id).size() - 3})">+N</span>
-                                </div>
-                                <span th:if="${channelModelsMap.get(ch.id) == null or channelModelsMap.get(ch.id).isEmpty()}" style="font-size:12px;color:var(--muted);">-</span>
-                            </td>
-                            <td>
-                                <span class="badge-status" th:classappend="${ch.status == 1} ? 'badge-online' : (${ch.status == -1} ? 'badge-circuit' : (${ch.status == 2} ? 'badge-circuit' : 'badge-disabled'))">
-                                    <span th:if="${ch.status == 1}">在线</span>
-                                    <span th:if="${ch.status == -1}">熔断</span>
-                                    <span th:if="${ch.status == 2}">试探</span>
-                                    <span th:if="${ch.status == 0}">禁用</span>
-                                </span>
-                            </td>
-                            <td style="font-family:var(--font-mono);font-size:13px;" th:text="${ch.failCount}">0</td>
-                            <td>
-                                <div class="d-flex gap-1">
-                                    <button class="btn btn-sm btn-outline-secondary" title="编辑" th:onclick="'editChannel(' + ${ch.id} + ')'"><i class="bi bi-pencil"></i></button>
-                                    <form th:action="@{/admin/ui/channels/{id}/delete(id=${ch.id})}" method="get" class="d-inline" onsubmit="return confirm('确定删除此渠道？')">
-                                        <button class="btn btn-sm btn-outline-secondary text-danger" title="删除"><i class="bi bi-trash"></i></button>
-                                    </form>
-                                </div>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- Protocol Legend -->
-        <div class="mt-3 d-flex flex-wrap gap-3" style="font-size:12px;color:var(--muted);">
-            <span><i class="bi bi-circle-fill" style="color:var(--success);font-size:8px;vertical-align:middle;"></i> 在线 — 正常处理请求</span>
-            <span><i class="bi bi-circle-fill" style="color:var(--warn);font-size:8px;vertical-align:middle;"></i> 熔断 — 连续失败触发保护</span>
-            <span><i class="bi bi-circle-fill" style="color:var(--muted);font-size:8px;vertical-align:middle;"></i> 已禁用 — 手动停止</span>
-        </div>
-    </main>
-</div>
-
-<!-- Add/Edit Channel Modal -->
-<div class="modal fade" id="channelModal" tabindex="-1">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <form id="channelForm" method="post" action="/admin/ui/channels" onsubmit="return submitChannel(event)">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="modalTitle">新增渠道</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <input type="hidden" id="channelId" name="id"/>
-                    <input type="hidden" name="modelMappingsJson" id="modelMappingsJson"/>
-                    <input type="hidden" name="modelsJson" id="modelsJson"/>
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <label class="form-label">渠道名称 <span class="text-danger">*</span></label>
-                            <input type="text" class="form-control" name="name" id="channelName" placeholder="例如：OpenAI 主力" required/>
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label">提供商类型</label>
-                            <select class="form-select" name="providerType">
-                                <option value="OPENAI">OpenAI</option>
-                                <option value="ANTHROPIC">Anthropic</option>
-                                <option value="GEMINI">Google Gemini</option>
-                            </select>
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label">协议类型 <span class="text-danger">*</span></label>
-                            <select class="form-select" name="protocol" id="protocolSelect" required>
-                                <option value="OPENAI_CHAT">OpenAI Chat</option>
-                                <option value="OPENAI_RESPONSES">OpenAI Responses</option>
-                                <option value="ANTHROPIC">Anthropic Messages</option>
-                                <option value="GEMINI">Google Gemini</option>
-                            </select>
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label">权重</label>
-                            <input type="number" class="form-control" name="weight" value="1" min="1"/>
-                        </div>
-                        <div class="col-12">
-                            <label class="form-label">Base URL <span class="text-danger">*</span></label>
-                            <input type="url" class="form-control" name="baseUrl" id="baseUrlInput" placeholder="https://api.openai.com/v1" required/>
-                        </div>
-                        <div class="col-12">
-                            <label class="form-label">API Key <span class="text-danger">*</span></label>
-                            <div class="input-group">
-                                <input type="password" class="form-control" name="apiKey" id="apiKeyInput" placeholder="sk-..." required/>
-                                <button class="btn btn-outline-secondary" type="button" onclick="toggleApiKey()">
-                                    <i class="bi bi-eye" id="apiKeyIcon"></i>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label">状态</label>
-                            <select class="form-select" name="status">
-                                <option value="1">启用</option>
-                                <option value="0">禁用</option>
-                            </select>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label">优先级</label>
-                            <input type="number" class="form-control" name="priority" value="0"/>
-                        </div>
-                    </div>
-
-                    <!-- 模型配置区域 -->
-                    <hr class="my-4" style="border-color:var(--border);"/>
-                    <div class="d-flex justify-content-between align-items-center mb-3">
-                        <h6 style="font-weight:600;font-size:14px;margin:0;">
-                            <i class="bi bi-cpu me-1" style="color:var(--accent);"></i>模型配置
-                        </h6>
-                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="fetchModels()">
-                            <i class="bi bi-cloud-download me-1"></i>从上游拉取模型
-                        </button>
-                    </div>
-                    <div id="fetchModelsStatus" class="mb-2" style="font-size:12px;display:none;"></div>
-                    <div id="modelSelection" style="display:none;">
-                        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
-                            勾选要使用的模型，并设置"对外模型名"（客户端调用时使用的名称）
-                        </div>
-                        <div class="table-responsive" style="max-height:240px;overflow-y:auto;">
-                            <table class="table table-sm mb-0" style="font-size:13px;">
-                                <thead style="position:sticky;top:0;background:var(--surface);">
-                                    <tr>
-                                        <th style="width:40px;"></th>
-                                        <th>上游模型名</th>
-                                        <th>对外模型名（可编辑）</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="modelTableBody"></tbody>
-                            </table>
-                        </div>
+            <div class="card">
+                <div class="card-header">
+                    <h3>全部渠道</h3>
+                    <div class="filter-group">
+                        <input type="text" placeholder="搜索渠道名、模型…" data-search-table="#channels-tbl"
+                               style="width:220px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 12px;background:var(--input-bg);font-size:13px">
+                        <button class="btn btn-primary" data-toggle="modal" data-target="#create-channel-modal">+ 新建渠道</button>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary" id="saveBtn">保存渠道</button>
+                <div class="no-pad">
+                    <div class="table-wrap">
+                        <table class="data-table" id="channels-tbl">
+                            <thead>
+                                <tr>
+                                    <th>渠道名称</th>
+                                    <th>协议</th>
+                                    <th>Base URL</th>
+                                    <th>模型</th>
+                                    <th>权重</th>
+                                    <th>状态</th>
+                                    <th>失败</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr th:each="ch : ${channels}">
+                                    <td>
+                                        <strong th:text="${ch.name}">name</strong>
+                                        <br/><small style="color:var(--muted)" th:text="${ch.providerType}">type</small>
+                                    </td>
+                                    <td><span class="badge healthy" th:text="${ch.protocol}" style="font-family:var(--font-mono);font-size:11px">OPENAI</span></td>
+                                    <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted)" th:text="${ch.baseUrl}">url</td>
+                                    <td>
+                                        <div th:if="${channelModelsMap.get(ch.id) != null and !channelModelsMap.get(ch.id).isEmpty()}"
+                                             style="display:flex;flex-wrap:wrap;gap:4px;max-width:260px">
+                                            <span th:each="m, iter : ${channelModelsMap.get(ch.id)}"
+                                                  th:if="${iter.index < 3}"
+                                                  class="badge" style="font-size:11px;background:var(--accent-bg);color:var(--accent)"
+                                                  th:text="${m}">model</span>
+                                            <span th:if="${channelModelsMap.get(ch.id).size() > 3}"
+                                                  class="badge" style="font-size:11px;background:var(--surface-2);color:var(--muted)"
+                                                  th:text="'+' + (${channelModelsMap.get(ch.id).size() - 3})">+N</span>
+                                        </div>
+                                        <span th:if="${channelModelsMap.get(ch.id) == null or channelModelsMap.get(ch.id).isEmpty()}"
+                                              style="font-size:12px;color:var(--muted)">-</span>
+                                    </td>
+                                    <td style="font-family:var(--font-mono);font-size:13px" th:text="${ch.weight}">1</td>
+                                    <td>
+                                        <span class="badge healthy" th:if="${ch.status == 1}"><span class="dot"></span>在线</span>
+                                        <span class="badge circuit-open" th:if="${ch.status == -1}"><span class="dot"></span>熔断</span>
+                                        <span class="badge degraded" th:if="${ch.status == 2}"><span class="dot"></span>试探</span>
+                                        <span class="badge disabled" th:if="${ch.status == 0}"><span class="dot"></span>禁用</span>
+                                    </td>
+                                    <td style="font-family:var(--font-mono);font-size:13px" th:text="${ch.failCount}">0</td>
+                                    <td>
+                                        <div style="display:flex;gap:4px">
+                                            <button class="btn btn-ghost btn-sm" th:onclick="'editChannel(' + ${ch.id} + ')'">编辑</button>
+                                            <form th:action="@{/admin/ui/channels/{id}/delete(id=${ch.id})}" method="get" style="display:inline"
+                                                  onsubmit="return confirm('确定删除此渠道？')">
+                                                <button class="btn btn-ghost btn-sm" style="color:var(--danger)" type="submit">删除</button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr th:if="${#lists.isEmpty(channels)}">
+                                    <td colspan="8" style="text-align:center;color:var(--muted);padding:32px">暂无渠道</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-            </form>
-        </div>
+            </div>
+
+            <!-- Status legend -->
+            <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:var(--muted)">
+                <span><span class="badge healthy" style="font-size:10px;padding:1px 6px"><span class="dot"></span>在线</span> 正常处理请求</span>
+                <span><span class="badge circuit-open" style="font-size:10px;padding:1px 6px"><span class="dot"></span>熔断</span> 连续失败触发保护</span>
+                <span><span class="badge degraded" style="font-size:10px;padding:1px 6px"><span class="dot"></span>试探</span> 半开放恢复中</span>
+                <span><span class="badge disabled" style="font-size:10px;padding:1px 6px"><span class="dot"></span>禁用</span> 手动停止</span>
+            </div>
+
+        </main>
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<!-- Create channel modal -->
+<div class="modal-overlay" id="create-channel-modal">
+    <div class="modal" style="max-width:640px">
+        <div class="modal-header">
+            <h3>新建渠道</h3>
+            <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
+        </div>
+        <form method="post" action="/admin/ui/channels" onsubmit="return submitChannel('create')">
+            <input type="hidden" name="modelsJson" id="createModelsJson"/>
+            <input type="hidden" name="modelMappingsJson" id="createModelMappingsJson"/>
+            <div class="modal-body">
+                <div class="grid-2">
+                    <div class="form-field">
+                        <label>渠道名称 <span style="color:var(--danger)">*</span></label>
+                        <input type="text" name="name" placeholder="例如：OpenAI 主力" required>
+                    </div>
+                    <div class="form-field">
+                        <label>提供商类型</label>
+                        <select name="providerType">
+                            <option value="OPENAI">OpenAI</option>
+                            <option value="ANTHROPIC">Anthropic</option>
+                            <option value="GEMINI">Google Gemini</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid-2">
+                    <div class="form-field">
+                        <label>协议类型 <span style="color:var(--danger)">*</span></label>
+                        <select name="protocol" required>
+                            <option value="OPENAI_CHAT">OpenAI Chat</option>
+                            <option value="OPENAI_RESPONSES">OpenAI Responses</option>
+                            <option value="ANTHROPIC">Anthropic Messages</option>
+                            <option value="GEMINI">Google Gemini</option>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label>权重</label>
+                        <input type="number" name="weight" value="1" min="1">
+                    </div>
+                </div>
+                <div class="form-field">
+                    <label>Base URL <span style="color:var(--danger)">*</span></label>
+                    <input type="url" name="baseUrl" placeholder="https://api.openai.com/v1" required>
+                </div>
+                <div class="form-field">
+                    <label>API Key <span style="color:var(--danger)">*</span></label>
+                    <input type="password" name="apiKey" placeholder="sk-..." required autocomplete="off">
+                </div>
+                <div class="grid-2">
+                    <div class="form-field">
+                        <label>状态</label>
+                        <select name="status">
+                            <option value="1">启用</option>
+                            <option value="0">禁用</option>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label>优先级</label>
+                        <input type="number" name="priority" value="0">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-ghost" data-toggle="close">取消</button>
+                <button type="submit" class="btn btn-primary">保存渠道</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Edit channel drawer -->
+<div class="drawer-overlay" id="channel-drawer"></div>
+<aside class="drawer" id="channel-drawer-panel">
+    <div class="drawer-header">
+        <h3 id="editDrawerTitle">编辑渠道</h3>
+        <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
+    </div>
+    <form id="editForm" method="post" action="/admin/ui/channels" onsubmit="return submitChannel('edit')">
+        <input type="hidden" name="modelsJson" id="editModelsJson"/>
+        <input type="hidden" name="modelMappingsJson" id="editModelMappingsJson"/>
+        <div class="drawer-body">
+            <div class="form-field">
+                <label>渠道名称</label>
+                <input type="text" name="name" id="editName" required>
+            </div>
+            <div class="grid-2">
+                <div class="form-field">
+                    <label>提供商</label>
+                    <select name="providerType" id="editProviderType">
+                        <option value="OPENAI">OpenAI</option>
+                        <option value="ANTHROPIC">Anthropic</option>
+                        <option value="GEMINI">Google Gemini</option>
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label>协议</label>
+                    <select name="protocol" id="editProtocol">
+                        <option value="OPENAI_CHAT">OpenAI Chat</option>
+                        <option value="OPENAI_RESPONSES">OpenAI Responses</option>
+                        <option value="ANTHROPIC">Anthropic Messages</option>
+                        <option value="GEMINI">Google Gemini</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-field">
+                <label>Base URL</label>
+                <input type="url" name="baseUrl" id="editBaseUrl" required>
+            </div>
+            <div class="form-field">
+                <label>API Key</label>
+                <input type="password" name="apiKey" id="editApiKey" autocomplete="off">
+            </div>
+            <div class="grid-2">
+                <div class="form-field">
+                    <label>权重</label>
+                    <input type="number" name="weight" id="editWeight" value="1" min="1">
+                </div>
+                <div class="form-field">
+                    <label>状态</label>
+                    <select name="status" id="editStatus">
+                        <option value="1">启用</option>
+                        <option value="0">禁用</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-field">
+                <label>优先级</label>
+                <input type="number" name="priority" id="editPriority" value="0">
+            </div>
+
+            <!-- Models section -->
+            <hr class="section-sep"/>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+                <h4 style="font-size:14px;font-weight:600">模型配置</h4>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="fetchModels()">从上游拉取</button>
+            </div>
+            <div id="fetchModelsStatus" style="font-size:12px;display:none;margin-bottom:8px"></div>
+            <div id="editModelSelection" style="display:none">
+                <div class="table-wrap" style="max-height:200px;overflow-y:auto">
+                    <table class="data-table" style="font-size:12px">
+                        <thead><tr><th style="width:30px"></th><th>上游模型</th><th>对外模型名（可编辑）</th></tr></thead>
+                        <tbody id="editModelTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="drawer-footer">
+            <button type="button" class="btn btn-ghost" data-toggle="close">取消</button>
+            <button type="submit" class="btn btn-primary">保存渠道</button>
+        </div>
+    </form>
+</aside>
+
+<script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
     const channels = /*[[${channels}]]*/ [];
-    const html = document.documentElement;
-    const toggle = document.getElementById('themeToggle');
-    const saved = localStorage.getItem('llm-gw-theme');
-    if (saved) html.setAttribute('data-bs-theme', saved);
-    updateIcon();
-    toggle.addEventListener('click', () => {
-        const current = html.getAttribute('data-bs-theme');
-        const next = current === 'dark' ? 'light' : 'dark';
-        html.setAttribute('data-bs-theme', next);
-        localStorage.setItem('llm-gw-theme', next);
-        updateIcon();
-    });
-    function updateIcon() {
-        const isDark = html.getAttribute('data-bs-theme') === 'dark';
-        toggle.innerHTML = isDark ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon"></i>';
-    }
-
-    let fetchedModels = []; // 拉取到的上游模型列表
-
-    function resetForm() {
-        document.getElementById('modalTitle').textContent = '新增渠道';
-        const form = document.getElementById('channelForm');
-        form.reset();
-        form.action = '/admin/ui/channels';
-        document.getElementById('channelId').value = '';
-        fetchedModels = [];
-        document.getElementById('modelSelection').style.display = 'none';
-        document.getElementById('fetchModelsStatus').style.display = 'none';
-        document.getElementById('modelTableBody').innerHTML = '';
-    }
 
     function editChannel(id) {
         const ch = channels.find(c => c.id === id);
         if (!ch) return;
-        document.getElementById('modalTitle').textContent = '编辑渠道';
-        document.getElementById('channelId').value = ch.id;
-        const form = document.getElementById('channelForm');
+        document.getElementById('editDrawerTitle').textContent = '编辑 · ' + (ch.name || '');
+        const form = document.getElementById('editForm');
         form.action = '/admin/ui/channels/' + id;
         form.name.value = ch.name || '';
         form.providerType.value = ch.providerType || 'OPENAI';
         form.protocol.value = ch.protocol || 'OPENAI_CHAT';
         form.baseUrl.value = ch.baseUrl || '';
-        form.apiKey.value = ch.apiKey || '';
+        form.apiKey.value = '';
         form.weight.value = ch.weight || 1;
         form.status.value = ch.status ?? 1;
         form.priority.value = ch.priority || 0;
-        // 回显已保存的模型列表
-        fetchedModels = [];
+        // models
+        const selection = document.getElementById('editModelSelection');
+        const tbody = document.getElementById('editModelTableBody');
         document.getElementById('fetchModelsStatus').style.display = 'none';
-        const tbody = document.getElementById('modelTableBody');
-        const selection = document.getElementById('modelSelection');
-        const savedModels = ch.models ? JSON.parse(ch.models) : [];
-        if (savedModels.length > 0) {
-            tbody.innerHTML = savedModels.map(m => `
-                <tr>
-                    <td><input type="checkbox" class="form-check-input model-check" value="${m}" checked onchange="updateModelCheck(this)"/></td>
-                    <td><code style="font-size:12px;">${m}</code></td>
-                    <td><input type="text" class="form-control form-control-sm gateway-model-input" value="${m}" data-upstream="${m}" style="font-size:12px;"/></td>
-                </tr>
-            `).join('');
-            selection.style.display = 'block';
+        if (ch.models) {
+            try {
+                const models = JSON.parse(ch.models);
+                if (models.length > 0) {
+                    tbody.innerHTML = models.map(m => `<tr>
+                        <td><input type="checkbox" checked onchange="updateModelCheck(this)"/></td>
+                        <td><code>${m}</code></td>
+                        <td><input type="text" class="gateway-model-input" value="${m}" data-upstream="${m}" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--input-bg);width:100%"></td>
+                    </tr>`).join('');
+                    selection.style.display = 'block';
+                } else {
+                    tbody.innerHTML = '';
+                    selection.style.display = 'none';
+                }
+            } catch(e) { selection.style.display = 'none'; }
         } else {
-            tbody.innerHTML = '';
             selection.style.display = 'none';
         }
-        new bootstrap.Modal(document.getElementById('channelModal')).show();
+        GW.openOverlay('#channel-drawer');
     }
 
-    function toggleApiKey() {
-        const input = document.getElementById('apiKeyInput');
-        const icon = document.getElementById('apiKeyIcon');
-        if (input.type === 'password') {
-            input.type = 'text';
-            icon.className = 'bi bi-eye-slash';
-        } else {
-            input.type = 'password';
-            icon.className = 'bi bi-eye';
-        }
-    }
-
-    // 从上游拉取模型列表
     async function fetchModels() {
-        const baseUrl = document.getElementById('baseUrlInput').value.trim();
-        const apiKey = document.getElementById('apiKeyInput').value.trim();
-        const protocol = document.getElementById('protocolSelect').value;
-        if (!baseUrl || !apiKey) {
-            alert('请先填写 Base URL 和 API Key');
-            return;
-        }
+        const form = document.getElementById('editForm');
+        const baseUrl = form.baseUrl.value.trim();
+        const apiKey = form.apiKey.value.trim();
+        const protocol = form.protocol.value;
+        if (!baseUrl || !apiKey) { alert('请先填写 Base URL 和 API Key'); return; }
         const status = document.getElementById('fetchModelsStatus');
-        const selection = document.getElementById('modelSelection');
-        const tbody = document.getElementById('modelTableBody');
+        const selection = document.getElementById('editModelSelection');
+        const tbody = document.getElementById('editModelTableBody');
         status.style.display = 'block';
         status.style.color = 'var(--muted)';
-        status.innerHTML = '<i class="bi bi-arrow-repeat" style="animation:spin 1s linear infinite;display:inline-block;"></i> 正在从上游拉取模型列表...';
+        status.textContent = '正在拉取…';
         try {
-            const params = new URLSearchParams({baseUrl, apiKey, protocol});
-            const resp = await fetch('/admin/ui/api/fetch-models?' + params);
+            const resp = await fetch(`/admin/ui/api/fetch-models?baseUrl=${encodeURIComponent(baseUrl)}&apiKey=${encodeURIComponent(apiKey)}&protocol=${encodeURIComponent(protocol)}`);
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const models = await resp.json();
-            fetchedModels = models;
             if (models.length === 0) {
                 status.style.color = 'var(--warn)';
-                status.textContent = '上游未返回模型列表（协议可能不支持），请在模型映射页面手动配置';
+                status.textContent = '上游未返回模型列表';
                 selection.style.display = 'none';
             } else {
                 status.style.color = 'var(--success)';
-                status.innerHTML = '拉取到 <strong>' + models.length + '</strong> 个模型，请勾选要使用的模型：';
-                tbody.innerHTML = models.map(m => `
-                    <tr>
-                        <td><input type="checkbox" class="form-check-input model-check" value="${m}" checked onchange="updateModelCheck(this)"/></td>
-                        <td><code style="font-size:12px;">${m}</code></td>
-                        <td><input type="text" class="form-control form-control-sm gateway-model-input" value="${m}" data-upstream="${m}" style="font-size:12px;"/></td>
-                    </tr>
-                `).join('');
+                status.innerHTML = '拉取到 <strong>' + models.length + '</strong> 个模型：';
+                tbody.innerHTML = models.map(m => `<tr>
+                    <td><input type="checkbox" checked onchange="updateModelCheck(this)"/></td>
+                    <td><code>${m}</code></td>
+                    <td><input type="text" class="gateway-model-input" value="${m}" data-upstream="${m}" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--input-bg);width:100%"></td>
+                </tr>`).join('');
                 selection.style.display = 'block';
             }
-        } catch (e) {
+        } catch(e) {
             status.style.color = 'var(--danger)';
-            status.innerHTML = '拉取失败: ' + e.message;
-            selection.style.display = 'none';
+            status.textContent = '拉取失败: ' + e.message;
         }
     }
 
     function updateModelCheck(cb) {
         const row = cb.closest('tr');
         const input = row.querySelector('.gateway-model-input');
-        if (cb.checked) {
-            input.disabled = false;
-            input.style.opacity = '1';
-        } else {
-            input.disabled = true;
-            input.style.opacity = '0.4';
-        }
+        if (input) { input.disabled = !cb.checked; input.style.opacity = cb.checked ? '1' : '0.4'; }
     }
 
-    // 提交渠道表单 (设置隐藏字段后正常提交)
-    function submitChannel(e) {
-        const checkedBoxes = document.querySelectorAll('.model-check:checked');
-        if (checkedBoxes.length > 0) {
-            const mappings = [];
-            const modelsList = [];
-            checkedBoxes.forEach(cb => {
+    function submitChannel(mode) {
+        const formId = mode === 'edit' ? 'edit' : 'create';
+        const container = mode === 'edit' ? document.getElementById('editForm') : document.querySelector('#create-channel-modal form');
+        const checked = container.querySelectorAll('input[type=checkbox]:checked');
+        const modelsJsonEl = document.getElementById(formId + 'ModelsJson');
+        const mappingsJsonEl = document.getElementById(formId + 'ModelMappingsJson');
+        if (checked.length > 0) {
+            const mappings = [], modelsList = [];
+            checked.forEach(cb => {
                 const row = cb.closest('tr');
                 const input = row.querySelector('.gateway-model-input');
-                const upstreamModel = cb.value;
-                const gatewayModel = input.value.trim() || upstreamModel;
-                mappings.push({gatewayModel, upstreamModel, enabled: 1});
-                modelsList.push(upstreamModel);
+                const upstream = input ? input.dataset.upstream : cb.value;
+                const gw = input ? (input.value.trim() || upstream) : upstream;
+                if (input) modelsList.push(input.dataset.upstream);
+                else modelsList.push(cb.value);
+                mappings.push({ gatewayModel: gw, upstreamModel: upstream, enabled: 1 });
             });
-            document.getElementById('modelMappingsJson').value = JSON.stringify(mappings);
-            document.getElementById('modelsJson').value = JSON.stringify(modelsList);
+            modelsJsonEl.value = JSON.stringify(modelsList);
+            mappingsJsonEl.value = JSON.stringify(mappings);
         } else {
-            document.getElementById('modelMappingsJson').value = '';
-            document.getElementById('modelsJson').value = '';
+            modelsJsonEl.value = '';
+            mappingsJsonEl.value = '';
         }
-        return true; // 正常提交表单
+        return true;
     }
 </script>
-<style>
-    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-</style>
 </body>
 </html>

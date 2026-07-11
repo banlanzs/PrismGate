@@ -9,6 +9,9 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
 /**
  * 用量记录: 异步落盘到 usage_log 表.
  * fire-and-forget: 不阻塞响应, 失败只 log 不影响主链路.
@@ -46,7 +49,7 @@ public class UsageService {
         logEntry.setStatus(success ? 1 : 0);
         logEntry.setUserAgent(userAgent);
         logEntry.setClientIp(clientIp);
-        logEntry.setCreatedAt(java.time.LocalDateTime.now());
+        logEntry.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
 
         Mono.fromRunnable(() -> {
                     try {

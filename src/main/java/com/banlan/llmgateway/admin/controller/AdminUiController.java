@@ -3,7 +3,6 @@ package com.banlan.llmgateway.admin.controller;
 import com.banlan.llmgateway.admin.dto.UsageAggregate;
 import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
-import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.admin.service.AdminService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -41,7 +40,7 @@ public class AdminUiController {
 
     @GetMapping("/landing")
     public String landing() {
-        return "admin/landing";
+        return "redirect:/admin/ui";
     }
 
     @GetMapping
@@ -54,6 +53,43 @@ public class AdminUiController {
             model.addAttribute("users", tuple.getT2());
             model.addAttribute("active", "index");
         }).thenReturn("admin/index");
+    }
+
+    @GetMapping("/dashboard")
+    public Mono<String> dashboard(Model model) {
+        return Mono.zip(
+                adminService.aggregateByModel(),
+                adminService.aggregateByChannel(),
+                adminService.aggregateByDay(),
+                adminService.listChannels()
+        ).doOnNext(tuple -> {
+            List<UsageAggregate> byModel = tuple.getT1();
+            List<UsageAggregate> byChannel = tuple.getT2();
+            List<UsageAggregate> byDay = tuple.getT3();
+            List<Channel> channels = tuple.getT4();
+
+            Map<Long, String> channelNameMap = channels.stream()
+                    .collect(Collectors.toMap(Channel::getId, Channel::getName));
+            // String-keyed map for Thymeleaf (groupKey is CAST(channel_id AS CHAR))
+            Map<String, String> channelNameByGroupKey = channels.stream()
+                    .collect(Collectors.toMap(ch -> String.valueOf(ch.getId()), Channel::getName));
+
+            long totalRequests = byModel.stream().mapToLong(UsageAggregate::getRequestCount).sum();
+            long totalTokens = byModel.stream().mapToLong(a -> a.getTotalTokens() == null ? 0 : a.getTotalTokens()).sum();
+            long totalSuccess = byModel.stream().mapToLong(a -> a.getSuccessCount() == null ? 0 : a.getSuccessCount()).sum();
+            double overallRate = totalRequests == 0 ? 0.0 : (double) totalSuccess / totalRequests;
+
+            model.addAttribute("byModel", byModel);
+            model.addAttribute("byChannel", byChannel);
+            model.addAttribute("byDay", byDay);
+            model.addAttribute("channelNameMap", channelNameMap);
+            model.addAttribute("channelNameByGroupKey", channelNameByGroupKey);
+            model.addAttribute("channels", channels);
+            model.addAttribute("totalRequests", totalRequests);
+            model.addAttribute("totalTokens", totalTokens);
+            model.addAttribute("successRate", overallRate);
+            model.addAttribute("active", "dashboard");
+        }).thenReturn("admin/dashboard");
     }
 
     @GetMapping("/channels")
@@ -89,17 +125,17 @@ public class AdminUiController {
                 adminService.aggregateByModel(),
                 adminService.aggregateByChannel(),
                 adminService.aggregateByDay(),
-                adminService.listUsage(null, null, 50),
                 adminService.listChannels()
         ).doOnNext(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
             List<UsageAggregate> byChannel = tuple.getT2();
             List<UsageAggregate> byDay = tuple.getT3();
-            List<UsageLog> recent = tuple.getT4();
-            List<Channel> channels = tuple.getT5();
+            List<Channel> channels = tuple.getT4();
 
             Map<Long, String> channelNameMap = channels.stream()
                     .collect(Collectors.toMap(Channel::getId, Channel::getName));
+            Map<String, String> channelNameByGroupKey = channels.stream()
+                    .collect(Collectors.toMap(ch -> String.valueOf(ch.getId()), Channel::getName));
 
             long totalRequests = byModel.stream().mapToLong(UsageAggregate::getRequestCount).sum();
             long totalTokens = byModel.stream().mapToLong(a -> a.getTotalTokens() == null ? 0 : a.getTotalTokens()).sum();
@@ -110,12 +146,17 @@ public class AdminUiController {
             model.addAttribute("byChannel", byChannel);
             model.addAttribute("byDay", byDay);
             model.addAttribute("channelNameMap", channelNameMap);
-            model.addAttribute("recent", recent);
+            model.addAttribute("channelNameByGroupKey", channelNameByGroupKey);
             model.addAttribute("totalRequests", totalRequests);
             model.addAttribute("totalTokens", totalTokens);
             model.addAttribute("successRate", String.format("%.1f%%", overallRate * 100));
             model.addAttribute("active", "usage");
         }).thenReturn("admin/usage");
+    }
+
+    @GetMapping("/logs")
+    public String logs() {
+        return "admin/logs";
     }
 
     @GetMapping("/model-mapping")
@@ -266,14 +307,12 @@ public class AdminUiController {
                 adminService.aggregateByModel(),
                 adminService.aggregateByChannel(),
                 adminService.aggregateByDay(),
-                adminService.listUsage(null, null, 50),
                 adminService.listChannels()
         ).map(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
             List<UsageAggregate> byChannel = tuple.getT2();
             List<UsageAggregate> byDay = tuple.getT3();
-            List<UsageLog> recent = tuple.getT4();
-            List<Channel> channels = tuple.getT5();
+            List<Channel> channels = tuple.getT4();
 
             Map<Long, String> channelNameMap = channels.stream()
                     .collect(Collectors.toMap(Channel::getId, Channel::getName));
@@ -290,8 +329,23 @@ public class AdminUiController {
                     "byModel", byModel,
                     "byChannel", byChannel,
                     "byDay", byDay,
-                    "channelNameMap", channelNameMap,
-                    "recent", recent
+                    "channelNameMap", channelNameMap
+            );
+        });
+    }
+
+    @GetMapping(value = "/api/logs", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> logsData(@RequestParam(defaultValue = "100") int limit) {
+        return Mono.zip(
+                adminService.listUsage(null, null, limit),
+                adminService.listChannels()
+        ).map(tuple -> {
+            Map<Long, String> channelNameMap = tuple.getT2().stream()
+                    .collect(Collectors.toMap(Channel::getId, Channel::getName));
+            return Map.of(
+                    "logs", tuple.getT1(),
+                    "channelNameMap", channelNameMap
             );
         });
     }

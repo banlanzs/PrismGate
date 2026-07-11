@@ -135,7 +135,7 @@ public class ChatService {
         String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + streamPath(proto, ctx.upstreamModel());
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyAuth(spec, proto, ctx.channel().getApiKey());
-        return spec
+        Flux<ServerSentEvent<String>> stream = spec
                 .header("Accept", MediaType.TEXT_EVENT_STREAM_VALUE)
                 .bodyValue(upstreamBody)
                 .retrieve()
@@ -151,8 +151,11 @@ public class ChatService {
                     }
                     log.warn("stream connect failed (no byte emitted): {}", e.toString());
                     return Flux.error(toGatewayException(e));
-                })
-                .concatWith(Flux.just(ServerSentEvent.<String>builder().data("[DONE]").build()));
+                });
+        if (OpenAIChatCodec.PROTOCOL.equals(proto)) {
+            return stream.concatWith(Flux.just(ServerSentEvent.<String>builder().data("[DONE]").build()));
+        }
+        return stream;
     }
 
     /** 跨协议流式 IR 链路 (W6.5). decode -> encode -> 上游流 -> decodeUpstreamStream -> encodeClientStream. */
