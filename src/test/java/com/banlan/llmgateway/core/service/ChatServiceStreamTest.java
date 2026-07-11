@@ -13,6 +13,7 @@ import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -25,7 +26,9 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChatServiceStreamTest {
@@ -93,5 +96,65 @@ class ChatServiceStreamTest {
         assertThat(events).hasSize(301);
         assertThat(events).noneMatch(event -> "[DONE]".equals(event.data()));
         assertThat(events.get(events.size() - 1).event()).isEqualTo("message_stop");
+    }
+
+    @Test
+    void anthropicPassthrough_capturesDebugLogForStreamingRequest() {
+        String responseBody = "event: message_start\n"
+                + "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n"
+                + "event: message_stop\n"
+                + "data: {\"type\":\"message_stop\"}\n\n";
+        upstream = HttpServer.create()
+                .port(0)
+                .route(routes -> routes.post("/v1/messages", (request, response) -> response
+                        .status(200)
+                        .header("Content-Type", MediaType.TEXT_EVENT_STREAM_VALUE)
+                        .sendString(Mono.just(responseBody))))
+                .bindNow();
+
+        Channel channel = new Channel();
+        channel.setId(1L);
+        channel.setProtocol(AnthropicCodec.PROTOCOL);
+        channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
+        channel.setApiKey("upstream-key");
+        ChannelService channelService = mock(ChannelService.class);
+        when(channelService.selectByModel("gateway-model"))
+                .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
+        RateLimiter rateLimiter = mock(RateLimiter.class);
+        when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+        LogService logService = mock(LogService.class);
+        when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(42L));
+        when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
+        SettingService settingService = mock(SettingService.class);
+        when(settingService.getBool("debug_log_enabled", false)).thenReturn(true);
+
+        ChatService chatService = new ChatService(
+                channelService,
+                WebClient.builder().build(),
+                new ObjectMapper(),
+                mock(CodecRegistry.class),
+                logService,
+                mock(HealthService.class),
+                mock(ResponseCache.class),
+                mock(CacheKeyBuilder.class),
+                rateLimiter,
+                settingService);
+
+        chatService.chatStream(
+                        AnthropicCodec.PROTOCOL,
+                        "{\"model\":\"gateway-model\",\"stream\":true}",
+                        1L, "claude-cli", "127.0.0.1")
+                .collectList()
+                .block();
+
+        ArgumentCaptor<UsageLog> captor = ArgumentCaptor.forClass(UsageLog.class);
+        verify(logService, atLeastOnce()).logComplete(captor.capture());
+        UsageLog completed = captor.getAllValues().get(captor.getAllValues().size() - 1);
+        assertThat(completed.getDebugLog()).isNotNull();
+        assertThat(new String(completed.getDebugLog().getReqBody()))
+                .contains("\"model\":\"upstream-model\"");
+        assertThat(new String(completed.getDebugLog().getRespBody()))
+                .contains("message_start")
+                .contains("message_stop");
     }
 }

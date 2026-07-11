@@ -364,9 +364,9 @@ public class AdminService {
                 if (!enabled) {
                     miss.put("hint", "调试采集当前关闭。请到「系统设置」开启后，再发一条新请求。");
                 } else if (total == 0) {
-                    miss.put("hint", "采集已开启但库中无任何 debug 记录。请确认：1) 发的是开启后的新请求；2) 非流式路径（流式采集尚未覆盖）；3) 看 gateway 日志是否有 logComplete failed。");
+                    miss.put("hint", "采集已开启但库中无任何 debug 记录。请确认：1) 发的是开启后的新请求；2) 记录未超过保留时长；3) 看 gateway 日志是否有 logComplete failed。");
                 } else {
-                    miss.put("hint", "采集已开启且库中有 " + total + " 条 debug 记录，但本条 logId=" + usageLogId + " 无关联。可能是开启前的旧请求，或该请求走了未覆盖路径（流式/缓存命中）。");
+                    miss.put("hint", "采集已开启且库中有 " + total + " 条 debug 记录，但本条 logId=" + usageLogId + " 无关联。可能是开启前的旧请求、记录已过期，或该请求命中缓存而未访问上游。");
                 }
                 return miss;
             }

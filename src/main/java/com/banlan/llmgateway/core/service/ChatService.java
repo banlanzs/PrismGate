@@ -89,7 +89,8 @@ public class ChatService {
                                 return logService.logStart(seed)
                                         .flatMap(logId -> {
                                             if (ingressProto.equals(egress)) {
-                                                String reqBodyForDebug = rawBody;
+                                                boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
+                                                String reqBodyForDebug = replaceModel(rawBody, ctx.upstreamModel());
                                                 String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
                                                         + egressPath(egress, ctx.upstreamModel());
                                                 return proxyNonStreamPassthrough(ctx)
@@ -97,7 +98,7 @@ public class ChatService {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UnifiedUsage usage = parseUsageFromRaw(r, egress);
                                                             UsageLog update = ok(logId, latency, latency, usage);
-                                                            if (settingService.getBool("debug_log_enabled", false)) {
+                                                            if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                                                         reqBodyForDebug, 200, r));
                                                             }
@@ -108,7 +109,7 @@ public class ChatService {
                                                             int code = e.getStatusCode().value();
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UsageLog update = fail(logId, code, errSummary(e), latency);
-                                                            if (settingService.getBool("debug_log_enabled", false)) {
+                                                            if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                                                         reqBodyForDebug, code, e.getResponseBodyAsString()));
                                                             }
@@ -121,7 +122,7 @@ public class ChatService {
                                                             int code = extractStatus(e) != null ? extractStatus(e) : 0;
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UsageLog update = fail(logId, code, errSummary(e), latency);
-                                                            if (settingService.getBool("debug_log_enabled", false)) {
+                                                            if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                                                         reqBodyForDebug, 0, null));
                                                             }
@@ -159,26 +160,43 @@ public class ChatService {
                                         .flux()
                                         .flatMap(logId -> {
                                             if (ingressProto.equals(egress)) {
+                                                boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
                                                 AtomicReference<Long> firstByteNano = new AtomicReference<>();
                                                 AtomicReference<UnifiedUsage> usageRef = new AtomicReference<>();
+                                                String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
+                                                String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
+                                                        + streamPath(egress, ctx.upstreamModel());
+                                                StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
                                                 return streamPassthrough(ingressProto, ctx)
                                                         .doOnNext(sse -> {
                                                             firstByteNano.compareAndSet(null, System.nanoTime());
                                                             UnifiedUsage u = parseUsageFromStreamSse(sse, egress);
                                                             if (u != null) usageRef.set(u);
+                                                            appendDebugSse(debugResponse, sse);
                                                         })
                                                         .doOnComplete(() -> {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             Integer fbm = firstByteNano.get() != null
                                                                     ? (int) Math.min((firstByteNano.get() - startNano) / 1_000_000, Integer.MAX_VALUE)
                                                                     : null;
-                                                            logService.logComplete(ok(logId, latency, fbm, usageRef.get())).subscribe();
+                                                            UsageLog update = ok(logId, latency, fbm, usageRef.get());
+                                                            if (debugEnabled) {
+                                                                update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
+                                                                        upstreamBody, 200, debugResponse.toString()));
+                                                            }
+                                                            logService.logComplete(update).subscribe();
                                                             healthService.recordSuccess(ctx.channel().getId());
                                                         })
                                                         .doOnError(e -> {
                                                             int code = extractStatus(e) != null ? extractStatus(e) : 0;
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                                                            logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                                                            appendDebugError(debugResponse, e);
+                                                            UsageLog update = fail(logId, code, errSummary(e), latency);
+                                                            if (debugEnabled) {
+                                                                update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
+                                                                        upstreamBody, code, debugResponse.toString()));
+                                                            }
+                                                            logService.logComplete(update).subscribe();
                                                             healthService.recordFailure(ctx.channel().getId(), code);
                                                         });
                                             }
@@ -254,6 +272,8 @@ public class ChatService {
         log.debug("stream cross -> {} ingress={} egress={} upstreamModel={} (gateway={})",
                 url, ingress, egress, ctx.upstreamModel(), ctx.gatewayModel());
 
+        boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
+        StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
         AtomicBoolean emitted = new AtomicBoolean(false);
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyAuth(spec, egress, ctx.channel().getApiKey());
@@ -262,7 +282,11 @@ public class ChatService {
                 .bodyValue(upstreamBody)
                 .retrieve()
                 .bodyToFlux(SSE_TYPE)
-                .doOnNext(e -> emitted.set(true))
+                .doOnNext(e -> {
+                    emitted.set(true);
+                    appendDebugSse(debugResponse, e);
+                })
+                .doOnError(e -> appendDebugError(debugResponse, e))
                 .onErrorResume(e -> {
                     if (emitted.get()) {
                         log.warn("stream interrupted after emit: {}", e.toString());
@@ -283,13 +307,23 @@ public class ChatService {
                     Integer fbm = firstByteNano.get() != null
                             ? (int) Math.min((firstByteNano.get() - startNano) / 1_000_000, Integer.MAX_VALUE)
                             : null;
-                    logService.logComplete(ok(logId, latency, fbm)).subscribe();
+                    UsageLog update = ok(logId, latency, fbm);
+                    if (debugEnabled) {
+                        update.setDebugLog(buildDebugLog(logId, "POST", url,
+                                upstreamBody, 200, debugResponse.toString()));
+                    }
+                    logService.logComplete(update).subscribe();
                     healthService.recordSuccess(ctx.channel().getId());
                 })
                 .doOnError(e -> {
                     int code = extractStatus(e) != null ? extractStatus(e) : 0;
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                    logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                    UsageLog update = fail(logId, code, errSummary(e), latency);
+                    if (debugEnabled) {
+                        update.setDebugLog(buildDebugLog(logId, "POST", url,
+                                upstreamBody, code, debugResponse.toString()));
+                    }
+                    logService.logComplete(update).subscribe();
                     healthService.recordFailure(ctx.channel().getId(), code);
                 });
     }
@@ -380,6 +414,7 @@ public class ChatService {
         log.debug("cross -> {} ingress={} egress={} upstreamModel={} (gateway={})",
                 url, ingress, egress, ctx.upstreamModel(), ctx.gatewayModel());
 
+        boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyAuth(spec, egress, ctx.channel().getApiKey());
         return spec.bodyValue(upstreamBody).retrieve().bodyToMono(String.class)
@@ -403,7 +438,7 @@ public class ChatService {
                     // 更新同一条日志 — 转换链路有 usage
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     UsageLog update = ok(logId, latency, null, irResp.getUsage());
-                    if (settingService.getBool("debug_log_enabled", false)) {
+                    if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, 200, raw));
                     }
@@ -420,7 +455,7 @@ public class ChatService {
                     int code = e.getStatusCode().value();
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     UsageLog update = fail(logId, code, errSummary(e), latency);
-                    if (settingService.getBool("debug_log_enabled", false)) {
+                    if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, code, e.getResponseBodyAsString()));
                     }
@@ -434,7 +469,7 @@ public class ChatService {
                     int code = extractStatus(e) != null ? extractStatus(e) : 0;
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     UsageLog update = fail(logId, code, errSummary(e), latency);
-                    if (settingService.getBool("debug_log_enabled", false)) {
+                    if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, 0, null));
                     }
@@ -547,6 +582,25 @@ public class ChatService {
         d.setRespStatus(respStatus);
         d.setRespBody(truncateBody(respBody));
         return d;
+    }
+
+    /** 将 WebClient 解码后的 SSE 重新拼成可读原文，供流式 debug 日志展示。 */
+    private static void appendDebugSse(StringBuilder target, ServerSentEvent<String> sse) {
+        if (target == null || sse == null || target.length() >= 512 * 1024) return;
+        if (sse.id() != null) target.append("id: ").append(sse.id()).append('\n');
+        if (sse.event() != null) target.append("event: ").append(sse.event()).append('\n');
+        if (sse.data() != null) target.append("data: ").append(sse.data()).append('\n');
+        target.append('\n');
+    }
+
+    /** 连接失败时保留上游错误响应 body；无响应 body 时记录错误摘要。 */
+    private static void appendDebugError(StringBuilder target, Throwable error) {
+        if (target == null || error == null || target.length() >= 512 * 1024) return;
+        if (error instanceof WebClientResponseException wce && !wce.getResponseBodyAsString().isBlank()) {
+            target.append(wce.getResponseBodyAsString());
+            return;
+        }
+        target.append("[stream error] ").append(errSummary(error));
     }
 
     /** 截断 body 超过 512KB 的部分，防止大响应撑爆 DB. */
