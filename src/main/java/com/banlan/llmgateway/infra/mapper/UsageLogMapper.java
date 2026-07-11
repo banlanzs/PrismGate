@@ -30,10 +30,14 @@ public interface UsageLogMapper extends BaseMapper<UsageLog> {
             "</script>")
     int insertBatch(@Param("list") List<UsageLog> logs);
 
-    /** 按日期聚合每日请求量 (最近 14 天). */
+    /** 按日期聚合每日请求量 + token (最近 14 天). */
     @Select("SELECT DATE(created_at) AS groupKey, " +
             "COUNT(*) AS requestCount, " +
-            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "COALESCE(SUM(prompt_tokens), 0) AS totalPromptTokens, " +
+            "COALESCE(SUM(completion_tokens), 0) AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "COALESCE(AVG(latency_ms), 0) AS avgLatencyMs " +
             "FROM usage_log " +
             "WHERE created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY) " +
             "GROUP BY DATE(created_at) ORDER BY groupKey ASC")

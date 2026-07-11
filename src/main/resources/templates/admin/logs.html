@@ -215,7 +215,16 @@
         });
     }
 
-    function latencyColor(l) { return l < 200 ? 'var(--success)' : l < 500 ? 'var(--accent)' : 'var(--warn)'; }
+    function latencyColor(l) {
+        // l 单位是 ms；阈值：<1s 绿 / <3s 黄 / 其他红
+        return l < 1000 ? 'var(--success)' : l < 3000 ? 'var(--accent)' : 'var(--warn)';
+    }
+
+    /** 把 ms 转成 s 显示：1000ms → "1.00s"，null → "-" */
+    function fmtSeconds(ms) {
+        if (ms == null || !Number.isFinite(Number(ms))) return '-';
+        return (Number(ms) / 1000).toFixed(2) + 's';
+    }
 
     function statusBadge(status) {
         if (status === 1) return { cls: 'healthy', text: '成功' };
@@ -250,7 +259,7 @@
         document.getElementById('totalCount').textContent = total.toLocaleString('zh-CN');
         document.getElementById('successCount').textContent = success.toLocaleString('zh-CN');
         document.getElementById('failedCount').textContent = failed.toLocaleString('zh-CN');
-        document.getElementById('averageLatency').textContent = avg == null ? '-' : avg + 'ms';
+        document.getElementById('averageLatency').textContent = avg == null ? '-' : fmtSeconds(avg);
         updatePager();
 
         emptyState.style.display = logs.length ? 'none' : 'block';
@@ -276,8 +285,8 @@
                     <span style="color:var(--muted);font-size:10px">→</span>
                     <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.egressProtocol || '-')}</span>
                 </td>
-                <td style="font-family:var(--font-mono);font-size:12px;color:${latencyColor(log.latencyMs)}">${log.latencyMs != null ? log.latencyMs + 'ms' : '-'}</td>
-                <td style="font-family:var(--font-mono);font-size:12px">${log.firstByteMs != null ? log.firstByteMs + 'ms' : '-'}</td>
+                <td style="font-family:var(--font-mono);font-size:12px;color:${latencyColor(log.latencyMs)}">${fmtSeconds(log.latencyMs)}</td>
+                <td style="font-family:var(--font-mono);font-size:12px">${fmtSeconds(log.firstByteMs)}</td>
                 <td style="font-size:11px">${log.isStreaming === 1 ? '<span class="badge healthy" style="font-size:10px;padding:1px 5px">stream</span>' : '<span style="color:var(--muted)">-</span>'}</td>
                 <td style="font-family:var(--font-mono);font-size:12px">${log.promptTokens ?? '-'}</td>
                 <td style="font-family:var(--font-mono);font-size:12px">${log.completionTokens ?? '-'}</td>
@@ -297,8 +306,8 @@
         body.innerHTML = `
             <div class="status-bar" style="margin-bottom:16px">
                 <div class="status-item"><strong style="color:${statusColor}">${statusText}</strong>${log.statusCode != null ? ' · ' + log.statusCode : ''}</div>
-                <div class="status-item"><strong>${log.latencyMs ?? '-'}ms</strong> 耗时</div>
-                <div class="status-item"><strong>${log.firstByteMs != null ? log.firstByteMs + 'ms' : '-'}</strong> 首字节</div>
+                <div class="status-item"><strong>${fmtSeconds(log.latencyMs)}</strong> 耗时</div>
+                <div class="status-item"><strong>${fmtSeconds(log.firstByteMs)}</strong> 首字节</div>
                 <div class="status-item"><strong>${(log.promptTokens||0)+(log.completionTokens||0)}</strong> Tokens</div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;font-size:13px">
