@@ -346,4 +346,14 @@ public class AdminUiController {
                                               @RequestParam(required = false) String logSource) {
         return adminService.listLogsAdvanced(limit, offset, range, status, channelId, isStreaming, model, logSource);
     }
+
+    /**
+     * 查询单条请求的 debug 日志（含上游原始请求/响应）. GET /admin/ui/api/debug-log/{logId}.
+     * debug_log 是临时存储（默认 30 分钟），过期后被清理，前端需处理 unavailable.
+     */
+    @GetMapping(value = "/api/debug-log/{logId}", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> debugLogData(@PathVariable Long logId) {
+        return adminService.getDebugLog(logId);
+    }
 }

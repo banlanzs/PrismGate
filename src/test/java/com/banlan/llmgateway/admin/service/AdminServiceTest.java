@@ -3,6 +3,7 @@ package com.banlan.llmgateway.admin.service;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.AppUserMapper;
 import com.banlan.llmgateway.infra.mapper.ChannelMapper;
+import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,7 @@ class AdminServiceTest {
                 mock(ModelMappingMapper.class),
                 mock(AppUserMapper.class),
                 usageLogMapper,
+                mock(DebugLogMapper.class),
                 mock(WebClient.class));
 
         List<UsageLog> result = service.listUsage(null, null, 100).block();

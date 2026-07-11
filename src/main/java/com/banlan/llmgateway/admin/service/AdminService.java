@@ -3,10 +3,12 @@ package com.banlan.llmgateway.admin.service;
 import com.banlan.llmgateway.admin.dto.UsageAggregate;
 import com.banlan.llmgateway.infra.entity.AppUser;
 import com.banlan.llmgateway.infra.entity.Channel;
+import com.banlan.llmgateway.infra.entity.DebugLog;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.AppUserMapper;
 import com.banlan.llmgateway.infra.mapper.ChannelMapper;
+import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -41,6 +43,7 @@ public class AdminService {
     private final ModelMappingMapper modelMappingMapper;
     private final AppUserMapper appUserMapper;
     private final UsageLogMapper usageLogMapper;
+    private final DebugLogMapper debugLogMapper;
     private final WebClient webClient;
 
     // ===== Channel =====
@@ -337,5 +340,36 @@ public class AdminService {
     public Mono<List<UsageAggregate>> aggregateByDay() {
         return Mono.fromCallable(usageLogMapper::aggregateByDay)
                 .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * 按 usage_log_id 查询 debug 日志（临时存储，可能已被清理返回 null）.
+     * 响应体/请求体用 UTF-8 解码成字符串返回给前端.
+     */
+    public Mono<Map<String, Object>> getDebugLog(Long usageLogId) {
+        return Mono.fromCallable(() -> {
+            DebugLog d = debugLogMapper.selectOne(
+                    new LambdaQueryWrapper<DebugLog>().eq(DebugLog::getUsageLogId, usageLogId).last("LIMIT 1"));
+            if (d == null) {
+                return Map.<String, Object>of("available", false, "reason", "debug_log_not_found");
+            }
+            Map<String, Object> resp = new HashMap<>();
+            resp.put("available", true);
+            resp.put("usageLogId", d.getUsageLogId());
+            resp.put("reqMethod", d.getReqMethod());
+            resp.put("reqUrl", d.getReqUrl());
+            resp.put("reqHeaders", d.getReqHeaders());
+            resp.put("reqBody", bytesToString(d.getReqBody()));
+            resp.put("respStatus", d.getRespStatus());
+            resp.put("respHeaders", d.getRespHeaders());
+            resp.put("respBody", bytesToString(d.getRespBody()));
+            resp.put("createdAt", d.getCreatedAt());
+            return resp;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private static String bytesToString(byte[] bytes) {
+        if (bytes == null) return null;
+        return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
     }
 }

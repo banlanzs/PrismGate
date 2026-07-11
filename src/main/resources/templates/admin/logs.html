@@ -328,9 +328,46 @@
             <div style="font-size:12px;color:var(--muted);margin:4px 0 6px">消息</div>
             <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(log.message || '-')}</pre>
             <div style="font-size:12px;color:var(--muted);margin:14px 0 6px">User-Agent</div>
-            <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(log.userAgent || '-')}</pre>`;
+            <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;overflow-x:auto;white-space:pre-wrap">${escapeHtml(log.userAgent || '-')}</pre>
+            <div style="margin-top:16px">
+                <button class="btn btn-ghost btn-sm" id="loadDebugBtn" onclick="loadDebugLog(${log.id})">📋 查看上游请求/响应</button>
+                <div id="debugLogContainer"></div>
+            </div>`;
         document.getElementById('copyTraceBtn').setAttribute('data-copy', log.id || '');
         GW.openOverlay('#log-drawer');
+    }
+
+    async function loadDebugLog(logId) {
+        const btn = document.getElementById('loadDebugBtn');
+        const container = document.getElementById('debugLogContainer');
+        btn.disabled = true;
+        btn.textContent = '加载中…';
+        try {
+            const resp = await fetch('/admin/ui/api/debug-log/' + logId, { cache: 'no-store' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const d = await resp.json();
+            if (!d.available) {
+                container.innerHTML = '<div style="color:var(--muted);font-size:12px;margin-top:8px">⚠ 调试日志不可用（可能已过期被清理，或请求时未开启 debug 采集）</div>';
+                btn.style.display = 'none';
+                return;
+            }
+            const fmtJson = (s) => {
+                if (!s) return '-';
+                try { return JSON.stringify(JSON.parse(s), null, 2); } catch(e) { return s; }
+            };
+            container.innerHTML = `
+                <div style="margin-top:12px">
+                    <div style="font-size:12px;color:var(--muted);margin:8px 0 4px">↑ 上游请求 · <span style="font-family:var(--font-mono)">${escapeHtml(d.reqMethod || 'POST')} ${escapeHtml(d.reqUrl || '')}</span></div>
+                    <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:11px;overflow-x:auto;white-space:pre-wrap;max-height:300px;overflow-y:auto">${escapeHtml(fmtJson(d.reqBody))}</pre>
+                    <div style="font-size:12px;color:var(--muted);margin:12px 0 4px">↓ 上游响应 · <span style="font-family:var(--font-mono)">HTTP ${d.respStatus || '-'}</span></div>
+                    <pre style="background:var(--input-bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:11px;overflow-x:auto;white-space:pre-wrap;max-height:400px;overflow-y:auto">${escapeHtml(fmtJson(d.respBody))}</pre>
+                </div>`;
+            btn.style.display = 'none';
+        } catch(e) {
+            container.innerHTML = '<div style="color:var(--danger);font-size:12px;margin-top:8px">加载失败: ' + escapeHtml(e.message) + '</div>';
+            btn.disabled = false;
+            btn.textContent = '📋 重试加载';
+        }
     }
 
     function buildQuery() {

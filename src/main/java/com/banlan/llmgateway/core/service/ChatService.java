@@ -13,6 +13,7 @@ import com.banlan.llmgateway.core.codec.impl.openai.OpenAIResponsesCodec;
 import com.banlan.llmgateway.gateway.exception.GatewayException;
 import com.banlan.llmgateway.admin.dto.SelectedChannel;
 import com.banlan.llmgateway.infra.entity.Channel;
+import com.banlan.llmgateway.infra.entity.DebugLog;
 import com.banlan.llmgateway.gateway.resilience.HealthService;
 import com.banlan.llmgateway.core.ir.UnifiedChatRequest;
 import com.banlan.llmgateway.core.ir.UnifiedUsage;
@@ -28,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -60,6 +62,10 @@ public class ChatService {
     private final CacheKeyBuilder cacheKeyBuilder;
     private final RateLimiter rateLimiter;
 
+    /** debug 采集开关, 默认 false. true 时捕获 req/resp body 写入 debug_log 供排障. */
+    @Value("${gateway.log.debug-enabled:false}")
+    private boolean debugEnabled;
+
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {};
 
@@ -84,19 +90,45 @@ public class ChatService {
                                 return logService.logStart(seed)
                                         .flatMap(logId -> {
                                             if (ingressProto.equals(egress)) {
+                                                String reqBodyForDebug = rawBody;
+                                                String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
+                                                        + egressPath(egress, ctx.upstreamModel());
                                                 return proxyNonStreamPassthrough(ctx)
                                                         .doOnSuccess(r -> {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UnifiedUsage usage = parseUsageFromRaw(r, egress);
-                                                            // 非流式: firstByteMs 用总耗时（没有独立首字节概念）
-                                                            logService.logComplete(ok(logId, latency, latency, usage)).subscribe();
+                                                            UsageLog update = ok(logId, latency, latency, usage);
+                                                            if (debugEnabled) {
+                                                                update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
+                                                                        reqBodyForDebug, 200, r));
+                                                            }
+                                                            logService.logComplete(update).subscribe();
                                                             healthService.recordSuccess(ctx.channel().getId());
                                                         })
-                                                        .doOnError(e -> {
+                                                        .onErrorResume(WebClientResponseException.class, e -> {
+                                                            int code = e.getStatusCode().value();
+                                                            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                                                            UsageLog update = fail(logId, code, errSummary(e), latency);
+                                                            if (debugEnabled) {
+                                                                update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
+                                                                        reqBodyForDebug, code, e.getResponseBodyAsString()));
+                                                            }
+                                                            logService.logComplete(update).subscribe();
+                                                            healthService.recordFailure(ctx.channel().getId(), code);
+                                                            return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
+                                                                    "upstream returned " + code));
+                                                        })
+                                                        .onErrorResume(e -> !(e instanceof GatewayException), e -> {
                                                             int code = extractStatus(e) != null ? extractStatus(e) : 0;
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                                                            logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                                                            UsageLog update = fail(logId, code, errSummary(e), latency);
+                                                            if (debugEnabled) {
+                                                                update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
+                                                                        reqBodyForDebug, 0, null));
+                                                            }
+                                                            logService.logComplete(update).subscribe();
                                                             healthService.recordFailure(ctx.channel().getId(), code);
+                                                            return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
                                                         });
                                             }
                                             return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, logId,
@@ -284,7 +316,7 @@ public class ChatService {
         return resp.getMessage().getContents().stream().anyMatch(c -> "tool_use".equals(c.getType()));
     }
 
-    /** 同协议透传: 仅替换 model, 原样转发上游响应. */
+    /** 同协议透传: 仅替换 model, 原样转发上游响应. 错误直接抛给调用方处理（支持 debug 采集 response body）. */
     private Mono<String> proxyNonStreamPassthrough(SelectedContext ctx) {
         String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
         String proto = ctx.channel().getProtocol();
@@ -293,16 +325,7 @@ public class ChatService {
                 url, ctx.upstreamModel(), ctx.gatewayModel(), ctx.channel().getId());
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyAuth(spec, proto, ctx.channel().getApiKey());
-        return spec.bodyValue(upstreamBody).retrieve().bodyToMono(String.class)
-                .onErrorResume(WebClientResponseException.class, e -> {
-                    log.warn("upstream error: {} {}", e.getStatusCode().value(), e.getResponseBodyAsString());
-                    return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
-                            "upstream returned " + e.getStatusCode().value()));
-                })
-                .onErrorResume(e -> !(e instanceof GatewayException), e -> {
-                    log.error("upstream call failed", e);
-                    return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
-                });
+        return spec.bodyValue(upstreamBody).retrieve().bodyToMono(String.class);
     }
 
     /** 跨协议 IR 链路 (W3 O->A): decode -> IR -> encode -> 上游 -> decodeUpstream -> encodeClient. */
@@ -380,7 +403,12 @@ public class ChatService {
                     }
                     // 更新同一条日志 — 转换链路有 usage
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                    logService.logComplete(ok(logId, latency, null, irResp.getUsage())).subscribe();
+                    UsageLog update = ok(logId, latency, null, irResp.getUsage());
+                    if (debugEnabled) {
+                        update.setDebugLog(buildDebugLog(logId, "POST", url,
+                                upstreamBody, 200, raw));
+                    }
+                    logService.logComplete(update).subscribe();
                     healthService.recordSuccess(ctx.channel().getId());
                     try {
                         return objectMapper.writeValueAsString(clientObj);
@@ -392,7 +420,12 @@ public class ChatService {
                     log.warn("upstream error: {} {}", e.getStatusCode().value(), e.getResponseBodyAsString());
                     int code = e.getStatusCode().value();
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                    logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                    UsageLog update = fail(logId, code, errSummary(e), latency);
+                    if (debugEnabled) {
+                        update.setDebugLog(buildDebugLog(logId, "POST", url,
+                                upstreamBody, code, e.getResponseBodyAsString()));
+                    }
+                    logService.logComplete(update).subscribe();
                     healthService.recordFailure(ctx.channel().getId(), code);
                     return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
                             "upstream returned " + e.getStatusCode().value()));
@@ -401,7 +434,12 @@ public class ChatService {
                     log.error("upstream call failed", e);
                     int code = extractStatus(e) != null ? extractStatus(e) : 0;
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                    logService.logComplete(fail(logId, code, errSummary(e), latency)).subscribe();
+                    UsageLog update = fail(logId, code, errSummary(e), latency);
+                    if (debugEnabled) {
+                        update.setDebugLog(buildDebugLog(logId, "POST", url,
+                                upstreamBody, 0, null));
+                    }
+                    logService.logComplete(update).subscribe();
                     healthService.recordFailure(ctx.channel().getId(), code);
                     return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
                 });
@@ -497,6 +535,29 @@ public class ChatService {
             return ge.getHttpStatus();
         }
         return null; // 连接失败
+    }
+
+    /** 构造 debug 日志（截断保护：超过 512KB 的 body 截断后只记前 512KB）. */
+    private DebugLog buildDebugLog(Long usageLogId, String method, String url,
+                                   String reqBody, int respStatus, String respBody) {
+        DebugLog d = new DebugLog();
+        d.setUsageLogId(usageLogId);
+        d.setReqMethod(method);
+        d.setReqUrl(url);
+        d.setReqBody(truncateBody(reqBody));
+        d.setRespStatus(respStatus);
+        d.setRespBody(truncateBody(respBody));
+        return d;
+    }
+
+    /** 截断 body 超过 512KB 的部分，防止大响应撑爆 DB. */
+    private static byte[] truncateBody(String body) {
+        if (body == null) return null;
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length <= 512 * 1024) return bytes;
+        byte[] truncated = new byte[512 * 1024];
+        System.arraycopy(bytes, 0, truncated, 0, truncated.length);
+        return truncated;
     }
 
     /** 构造一条 "处理中" 种子日志（请求开始时调用，仅含标识字段，不设 latency/tokens/status）. */
