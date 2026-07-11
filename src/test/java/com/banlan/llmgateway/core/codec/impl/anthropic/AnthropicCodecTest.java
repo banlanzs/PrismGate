@@ -41,15 +41,14 @@ class AnthropicCodecTest {
     }
 
     @Test
-    void encode_maxTokensDefault_whenNull() throws Exception {
+    void encode_maxTokensUsesGatewayDefault_whenClientOmitsLimit() throws Exception {
         UnifiedChatRequest ir = UnifiedChatRequest.builder()
                 .model("m")
                 .messages(List.of(UnifiedMessage.builder().role("user")
                         .contents(List.of(UnifiedContent.builder().type("text").text("x").build())).build()))
                 .build();
         JsonNode body = objectMapper.readTree(codec.encode(ir));
-        // Anthropic 必填 max_tokens, IR null 时默认 1024
-        assertThat(body.get("max_tokens").asInt()).isEqualTo(1024);
+        assertThat(body.get("max_tokens").asInt()).isEqualTo(32000);
     }
 
     @Test

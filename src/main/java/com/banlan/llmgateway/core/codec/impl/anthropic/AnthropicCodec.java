@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * 关键差异 (DESIGN.md 6.2):
  *   - system: OpenAI 在 messages[role=system], Anthropic 顶层 system 字段. encode 时抽出.
- *   - max_tokens: Anthropic 必填, IR null 时默认 1024.
+ *   - max_tokens: Anthropic 必填, IR null 时使用网关默认 32000.
  *   - content: OpenAI string -> Anthropic [{"type":"text","text":...}] blocks.
  *   - stop_reason: end_turn->stop, max_tokens->length, tool_use->tool_calls, stop_sequence->stop.
  *   - usage: input_tokens/output_tokens, total = input+output (Anthropic 不返 total).
@@ -46,7 +46,7 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
 
     public static final String PROTOCOL = "ANTHROPIC";
     private static final String ANTHROPIC_VERSION = "2023-06-01";
-    private static final int DEFAULT_MAX_TOKENS = 1024;
+    private static final int DEFAULT_MAX_TOKENS = 32000;
 
     private final ObjectMapper objectMapper;
 
@@ -447,7 +447,7 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
     }
 
     private record ToolStreamState(String id, String name, StringBuilder input) {}
-    /** Anthropic max_tokens 必填: IR 有值用之, 否则默认 1024. */
+    /** Anthropic max_tokens 必填: IR 有值用之, 否则使用网关默认值. */
     private int maxTokens(UnifiedChatRequest req) {
         if (req.getConfig() != null && req.getConfig().getMaxTokens() != null) {
             return req.getConfig().getMaxTokens();
