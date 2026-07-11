@@ -31,8 +31,9 @@ public class LogService {
     private final DebugLogMapper debugLogMapper;
 
     /**
-     * 请求开始时插入一条"处理中"日志，返回自增 id（用于后续 updateComplete）.
+     * 请求开始时插入一条"处理中"日志，返回自增 id（用于后续 logComplete）.
      * status=2 表示处理中，由前端渲染为黄色"处理中".
+     * 如果 DB 写入失败，返回 id=-1（不阻塞请求链路）.
      */
     public Mono<Long> logStart(UsageLog entry) {
         return Mono.fromCallable(() -> {
@@ -45,24 +46,31 @@ public class LogService {
                     usageLogMapper.insert(entry);
                     return entry.getId();
                 })
-                .subscribeOn(Schedulers.boundedElastic());
+                .subscribeOn(Schedulers.boundedElastic())
+                .doOnError(e -> log.error("logStart failed: {}", e.toString()))
+                .onErrorReturn(-1L);
     }
 
     /**
      * 请求完成/失败时更新同一条日志.
      * entry 携带 id，其余字段按需设置（MyBatis-Plus updateById 跳过 null 字段）.
+     * 若 entry.debugLog != null，同一事务内插入 debug_log.
+     * 失败只 log 不传播（fire-and-forget，不阻塞响应）.
      */
     public Mono<Void> logComplete(UsageLog entry) {
         if (entry.getId() == null) {
+            log.warn("logComplete skipped: logId is null (logStart may have failed)");
             return Mono.empty();
         }
         return Mono.fromCallable(() -> entry)
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(this::doComplete)
+                .doOnError(e -> log.error("logComplete failed for logId={}: {}", entry.getId(), e.toString()))
+                .onErrorResume(e -> Mono.empty())
                 .then();
     }
 
-    /** 完成写入：先写 usage_log（UPDATE），再在事务内写 debug_log（若有）. */
+    /** 完成写入：先写 usage_log（UPDATE），再写 debug_log（INSERT，若有）. */
     private Mono<Void> doComplete(UsageLog entry) {
         return Mono.fromCallable(() -> {
             usageLogMapper.updateById(entry);
@@ -72,6 +80,10 @@ public class LogService {
                     d.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
                 }
                 debugLogMapper.insert(d);
+                log.info("debug log written for logId={}, reqBody={}B respBody={}B",
+                        entry.getId(),
+                        d.getReqBody() != null ? d.getReqBody().length : 0,
+                        d.getRespBody() != null ? d.getRespBody().length : 0);
             }
             return true;
         }).then();

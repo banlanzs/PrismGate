@@ -347,13 +347,28 @@ public class AdminService {
     /**
      * 按 usage_log_id 查询 debug 日志（临时存储，可能已被清理返回 null）.
      * 响应体/请求体用 UTF-8 解码成字符串返回给前端.
+     * 不可用时附带诊断字段（开关状态 / 总条数 / 提示），方便前端/用户定位.
      */
     public Mono<Map<String, Object>> getDebugLog(Long usageLogId) {
         return Mono.fromCallable(() -> {
             DebugLog d = debugLogMapper.selectOne(
                     new LambdaQueryWrapper<DebugLog>().eq(DebugLog::getUsageLogId, usageLogId).last("LIMIT 1"));
             if (d == null) {
-                return Map.<String, Object>of("available", false, "reason", "debug_log_not_found");
+                boolean enabled = settingService.getBool("debug_log_enabled", false);
+                long total = debugLogMapper.selectCount(null);
+                Map<String, Object> miss = new HashMap<>();
+                miss.put("available", false);
+                miss.put("reason", "debug_log_not_found");
+                miss.put("debugEnabled", enabled);
+                miss.put("totalDebugLogs", total);
+                if (!enabled) {
+                    miss.put("hint", "调试采集当前关闭。请到「系统设置」开启后，再发一条新请求。");
+                } else if (total == 0) {
+                    miss.put("hint", "采集已开启但库中无任何 debug 记录。请确认：1) 发的是开启后的新请求；2) 非流式路径（流式采集尚未覆盖）；3) 看 gateway 日志是否有 logComplete failed。");
+                } else {
+                    miss.put("hint", "采集已开启且库中有 " + total + " 条 debug 记录，但本条 logId=" + usageLogId + " 无关联。可能是开启前的旧请求，或该请求走了未覆盖路径（流式/缓存命中）。");
+                }
+                return miss;
             }
             Map<String, Object> resp = new HashMap<>();
             resp.put("available", true);
