@@ -1,0 +1,40 @@
+package com.banlan.llmgateway.gateway.filter;
+
+import com.banlan.llmgateway.infra.entity.AppUser;
+import com.banlan.llmgateway.infra.mapper.AppUserMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.web.server.WebFilterChain;
+import reactor.core.publisher.Mono;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class AuthFilterTest {
+
+    @Test
+    void xApiKey_authenticatesAnthropicCompatibleClient() {
+        AppUserMapper mapper = mock(AppUserMapper.class);
+        AppUser user = new AppUser();
+        user.setId(7L);
+        user.setStatus(1);
+        when(mapper.selectOne(any())).thenReturn(user);
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/v1/messages")
+                        .header("X-API-Key", "test-key")
+                        .build());
+        WebFilterChain chain = mock(WebFilterChain.class);
+        when(chain.filter(exchange)).thenReturn(Mono.empty());
+
+        filter.filter(exchange, chain).block();
+
+        verify(chain).filter(exchange);
+        assertThat((Long) exchange.getAttribute(AuthFilter.USER_ID_ATTR)).isEqualTo(7L);
+    }
+}

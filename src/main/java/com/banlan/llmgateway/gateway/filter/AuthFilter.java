@@ -22,7 +22,7 @@ import java.util.Set;
 
 /**
  * API Key 鉴权过滤器（WebFlux WebFilter）。
- * 校验 Authorization: Bearer <api_key>，查 app_user 表 status=1。
+ * 支持 Bearer、X-API-Key、x-goog-api-key 和 Gemini key 查询参数。
  * 阻塞 DB 调用用 boundedElastic 包装，避免阻塞 Reactor 事件循环。
  */
 @Component
@@ -50,12 +50,11 @@ public class AuthFilter implements WebFilter {
                 return chain.filter(exchange);
             }
         }
-        String auth = exchange.getRequest().getHeaders().getFirst("Authorization");
-        if (auth == null || !auth.startsWith(BEARER)) {
+        String apiKey = extractApiKey(exchange);
+        if (apiKey == null) {
             return writeError(exchange, HttpStatus.UNAUTHORIZED, "missing_api_key",
-                    "Authorization Bearer token required");
+                    "API key required");
         }
-        String apiKey = auth.substring(BEARER.length()).trim();
         return Mono.fromCallable(() -> appUserMapper.selectOne(
                         new LambdaQueryWrapper<AppUser>().eq(AppUser::getApiKey, apiKey)))
                 .subscribeOn(Schedulers.boundedElastic())
@@ -67,6 +66,24 @@ public class AuthFilter implements WebFilter {
                     exchange.getAttributes().put(USER_ID_ATTR, user.getId());
                     return chain.filter(exchange);
                 });
+    }
+
+    private String extractApiKey(ServerWebExchange exchange) {
+        String auth = exchange.getRequest().getHeaders().getFirst("Authorization");
+        if (auth != null && auth.startsWith(BEARER)) {
+            String token = auth.substring(BEARER.length()).trim();
+            if (!token.isEmpty()) {
+                return token;
+            }
+        }
+        String apiKey = exchange.getRequest().getHeaders().getFirst("X-API-Key");
+        if (apiKey == null || apiKey.isBlank()) {
+            apiKey = exchange.getRequest().getHeaders().getFirst("x-goog-api-key");
+        }
+        if (apiKey == null || apiKey.isBlank()) {
+            apiKey = exchange.getRequest().getQueryParams().getFirst("key");
+        }
+        return apiKey == null || apiKey.isBlank() ? null : apiKey.trim();
     }
 
     private Mono<Void> writeError(ServerWebExchange exchange, HttpStatus status, String code, String message) {
