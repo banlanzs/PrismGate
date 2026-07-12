@@ -37,6 +37,7 @@ import java.util.TreeMap;
 public class ChannelTestService {
 
     private static final String DEFAULT_MESSAGE = "Hi, please reply with a short greeting.";
+    private static final String USER_AGENT = "llm-gateway/0.0.1-SNAPSHOT";
 
     private final ChannelMapper channelMapper;
     private final CodecRegistry codecRegistry;
@@ -93,6 +94,7 @@ public class ChannelTestService {
 
         long startNano = System.nanoTime();
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
+        spec.header("User-Agent", USER_AGENT);
         applyAuth(spec, proto, channel.getApiKey());
         return spec.bodyValue(reqBody)
                 .exchangeToMono(resp -> resp.bodyToMono(String.class).defaultIfEmpty("")
@@ -160,6 +162,7 @@ public class ChannelTestService {
     private Map<String, String> buildRequestHeaders(String proto, String apiKey) {
         Map<String, String> h = new LinkedHashMap<>();
         h.put("Content-Type", MediaType.APPLICATION_JSON_VALUE);
+        h.put("User-Agent", USER_AGENT);
         String masked = maskSecret(apiKey);
         if (AnthropicCodec.PROTOCOL.equals(proto)) {
             h.put("Authorization", "Bearer " + masked);
