@@ -15,6 +15,7 @@ import com.banlan.llmgateway.admin.dto.SelectedChannel;
 import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.infra.entity.DebugLog;
 import com.banlan.llmgateway.gateway.resilience.HealthService;
+import com.banlan.llmgateway.gateway.resilience.QuotaService;
 import com.banlan.llmgateway.gateway.resilience.RateLimiter;
 import com.banlan.llmgateway.gateway.resilience.ResponseCache;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
@@ -67,6 +68,7 @@ public class ChatService {
     private final CacheKeyBuilder cacheKeyBuilder;
     private final RateLimiter rateLimiter;
     private final SettingService settingService;
+    private final QuotaService quotaService;
 
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {};
@@ -83,14 +85,9 @@ public class ChatService {
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp, HttpHeaders clientHeaders) {
         long startNano = System.nanoTime();
-        return rateLimiter.allow(userId)
-                .flatMap(allowed -> {
-                    if (!allowed) {
-                        return Mono.error(new GatewayException(429, "invalid_request_error",
-                                "rate_limit_exceeded", "rate limit exceeded, retry later"));
-                    }
-                    return parseModelAndSelect(rawBody, clientHeaders)
-                            .flatMap(ctx -> {
+        return checkRateAndQuota(userId).then(
+                parseModelAndSelect(rawBody, clientHeaders)
+                        .flatMap(ctx -> {
                                 String egress = ctx.channel().getProtocol();
                                 UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
                                         null, false, ctx.channel().getApiKey(), userAgent, clientIp);
@@ -113,6 +110,7 @@ public class ChatService {
                                                             }
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordSuccess(ctx.channel().getId());
+                                                            recordQuotaUsage(userId, usage);
                                                         })
                                                         .onErrorResume(WebClientResponseException.class, e -> {
                                                             int code = e.getStatusCode().value();
@@ -142,10 +140,9 @@ public class ChatService {
                                                         });
                                             }
                                             return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, logId,
-                                                    startNano, userAgent, clientIp);
+                                                    startNano, userId, userAgent, clientIp);
                                         });
-                            });
-                });
+                            }));
     }
 
     /**
@@ -160,14 +157,9 @@ public class ChatService {
     public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
                                                      String userAgent, String clientIp, HttpHeaders clientHeaders) {
         long startNano = System.nanoTime();
-        return rateLimiter.allow(userId)
-                .flatMapMany(allowed -> {
-                    if (!allowed) {
-                        return Flux.error(new GatewayException(429, "invalid_request_error",
-                                "rate_limit_exceeded", "rate limit exceeded, retry later"));
-                    }
-                    return parseModelAndSelect(rawBody, clientHeaders)
-                            .flatMapMany(ctx -> {
+        return checkRateAndQuota(userId).thenMany(
+                parseModelAndSelect(rawBody, clientHeaders)
+                        .flatMapMany(ctx -> {
                                 String egress = ctx.channel().getProtocol();
                                 UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
                                         null, true, ctx.channel().getApiKey(), userAgent, clientIp);
@@ -203,6 +195,7 @@ public class ChatService {
                                                             }
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordSuccess(ctx.channel().getId());
+                                                            recordQuotaUsage(userId, usageRef.get());
                                                         })
                                                         .doOnError(e -> {
                                                             int code = extractStatus(e) != null ? extractStatus(e) : 0;
@@ -221,8 +214,7 @@ public class ChatService {
                                             return streamCrossProtocol(ingressProto, egress, ctx, logId,
                                                     startNano, userAgent, clientIp);
                                         });
-                            });
-                });
+                            }));
     }
 
     /** 同协议流式透传 (W2). */
@@ -377,6 +369,26 @@ public class ChatService {
         return (System.nanoTime() - startNano) / 1_000_000;
     }
 
+    /** 前置校验: 限流 + 配额, 任一不过抛 GatewayException (429). */
+    private Mono<Void> checkRateAndQuota(Long userId) {
+        return rateLimiter.allow(userId)
+                .flatMap(allowed -> allowed
+                        ? quotaService.hasQuota(userId)
+                        : Mono.error(new GatewayException(429, "invalid_request_error",
+                                "rate_limit_exceeded", "rate limit exceeded, retry later")))
+                .flatMap(within -> within
+                        ? Mono.<Void>empty()
+                        : Mono.error(new GatewayException(429, "insufficient_quota",
+                                "insufficient_quota", "token quota exceeded")));
+    }
+
+    /** 计费成功后累加用户已用 token (扣配额). usage 为空或无 token 时跳过. */
+    private void recordQuotaUsage(Long userId, UnifiedUsage usage) {
+        if (usage != null && usage.getTotalTokens() != null && usage.getTotalTokens() > 0) {
+            quotaService.addUsedTokens(userId, usage.getTotalTokens());
+        }
+    }
+
     /** 响应是否含 tool_use (工具调用响应难复用, 不缓存). */
     private boolean hasToolUse(UnifiedChatResponse resp) {
         if (resp.getMessage() == null || resp.getMessage().getContents() == null) {
@@ -408,7 +420,7 @@ public class ChatService {
 
     /** 跨协议 IR 链路 (W3 O->A): decode -> IR -> encode -> 上游 -> decodeUpstream -> encodeClient. */
     private Mono<String> proxyNonStreamCrossProtocol(String ingress, String egress, SelectedContext ctx,
-                                                     Long logId, long startNano,
+                                                     Long logId, long startNano, Long userId,
                                                      String userAgent, String clientIp) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
@@ -442,6 +454,7 @@ public class ChatService {
             // 缓存命中 — 更新同一条日志（有 usage, latency 极低）
             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
             logService.logComplete(ok(logId, latency, null, cached.getUsage())).subscribe();
+            recordQuotaUsage(userId, cached.getUsage());
             try {
                 return Mono.just(objectMapper.writeValueAsString(clientObj));
             } catch (Exception e) {
@@ -499,6 +512,7 @@ public class ChatService {
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordSuccess(ctx.channel().getId());
+                    recordQuotaUsage(userId, irResp.getUsage());
                     try {
                         return objectMapper.writeValueAsString(clientObj);
                     } catch (Exception e) {

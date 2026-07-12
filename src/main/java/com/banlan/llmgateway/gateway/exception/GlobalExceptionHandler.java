@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.reactive.resource.NoResourceFoundException;
 
 /**
  * 全局异常处理：统一转成 OpenAI 错误格式。
@@ -19,6 +20,13 @@ public class GlobalExceptionHandler {
         ErrorResponse resp = new ErrorResponse(
                 new ErrorResponse.ErrorDetail(e.getMessage(), e.getType(), e.getCode()));
         return ResponseEntity.status(e.getHttpStatus()).body(resp);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNotFound(NoResourceFoundException e) {
+        ErrorResponse resp = new ErrorResponse(
+                new ErrorResponse.ErrorDetail(e.getMessage(), "not_found", "not_found"));
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(resp);
     }
 
     @ExceptionHandler(Exception.class)

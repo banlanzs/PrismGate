@@ -24,9 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 /**
  * 管理后台看板 (Thymeleaf 服务端渲染). /admin/ui 不鉴权 (内网用, 简历项目).
  * 页面: channels / users / usage.
@@ -96,21 +93,21 @@ public class AdminUiController {
 
     @GetMapping("/channels")
     public Mono<String> channels(Model model) {
-        return adminService.listChannels().doOnNext(channels -> {
-            model.addAttribute("channels", channels);
-            // 解析每个渠道的 models JSON 为 List<String>
-            ObjectMapper mapper = new ObjectMapper();
-            Map<Long, List<String>> channelModelsMap = new java.util.HashMap<>();
-            for (Channel ch : channels) {
-                if (ch.getModels() != null && !ch.getModels().isBlank()) {
-                    try {
-                        channelModelsMap.put(ch.getId(), mapper.readValue(ch.getModels(), new TypeReference<List<String>>() {}));
-                    } catch (Exception ignored) {}
-                }
-            }
-            model.addAttribute("channelModelsMap", channelModelsMap);
-            model.addAttribute("active", "channels");
-        }).thenReturn("admin/channels");
+        return Mono.zip(adminService.listChannels(), adminService.mappingsByChannel())
+                .doOnNext(tuple -> {
+                    List<Channel> channels = tuple.getT1();
+                    Map<Long, List<ModelMapping>> channelMappingsMap = tuple.getT2();
+                    // 每渠道对外模型名列表（列表 badge + 顶部筛选，对外名去重）
+                    Map<Long, List<String>> channelGatewayModelsMap = new java.util.HashMap<>();
+                    channelMappingsMap.forEach((cid, list) -> channelGatewayModelsMap.put(cid,
+                            list.stream().map(ModelMapping::getGatewayModel)
+                                    .filter(v -> v != null && !v.isBlank())
+                                    .distinct().toList()));
+                    model.addAttribute("channels", channels);
+                    model.addAttribute("channelMappingsMap", channelMappingsMap);
+                    model.addAttribute("channelGatewayModelsMap", channelGatewayModelsMap);
+                    model.addAttribute("active", "channels");
+                }).thenReturn("admin/channels");
     }
 
     @GetMapping("/users")
@@ -159,24 +156,6 @@ public class AdminUiController {
     @GetMapping("/logs")
     public String logs() {
         return "admin/logs";
-    }
-
-    @GetMapping("/model-mapping")
-    public Mono<String> modelMapping(Model model) {
-        return Mono.zip(adminService.listModelMappings(), adminService.listChannels())
-                .doOnNext(tuple -> {
-                    List<ModelMapping> mappings = tuple.getT1();
-                    List<Channel> channels = tuple.getT2();
-                    Map<Long, String> channelNameMap = channels.stream()
-                            .collect(Collectors.toMap(Channel::getId, Channel::getName));
-                    long uniqueModelCount = mappings.stream()
-                            .map(ModelMapping::getGatewayModel).distinct().count();
-                    model.addAttribute("mappings", mappings);
-                    model.addAttribute("channelNameMap", channelNameMap);
-                    model.addAttribute("channels", channels);
-                    model.addAttribute("uniqueModelCount", uniqueModelCount);
-                    model.addAttribute("active", "model-mapping");
-                }).thenReturn("admin/model-mapping");
     }
 
     // ===== 表单提交 (不鉴权, /admin/ui 在白名单) =====
@@ -228,23 +207,6 @@ public class AdminUiController {
     @GetMapping("/users/{id}/delete")
     public Mono<String> deleteUser(@PathVariable Long id) {
         return adminService.deleteUser(id).thenReturn("redirect:/admin/ui/users");
-    }
-
-    // ===== Model Mapping 表单提交 =====
-
-    @PostMapping("/model-mapping")
-    public Mono<String> saveModelMapping(@ModelAttribute ModelMapping mapping) {
-        return adminService.createModelMapping(mapping).thenReturn("redirect:/admin/ui/model-mapping");
-    }
-
-    @PostMapping("/model-mapping/{id}")
-    public Mono<String> updateModelMapping(@PathVariable Long id, @ModelAttribute ModelMapping mapping) {
-        return adminService.updateModelMapping(id, mapping).thenReturn("redirect:/admin/ui/model-mapping");
-    }
-
-    @GetMapping("/model-mapping/{id}/delete")
-    public Mono<String> deleteModelMapping(@PathVariable Long id) {
-        return adminService.deleteModelMapping(id).thenReturn("redirect:/admin/ui/model-mapping");
     }
 
     /**

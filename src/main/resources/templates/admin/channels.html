@@ -101,7 +101,7 @@
                                     th:data-provider="${ch.providerType}"
                                     th:data-protocol="${ch.protocol}"
                                     th:data-status="${ch.status}"
-                                    th:data-models="${channelModelsMap.get(ch.id) != null ? #strings.listJoin(channelModelsMap.get(ch.id), ',') : ''}">
+                                    th:data-models="${channelGatewayModelsMap.get(ch.id) != null ? #strings.listJoin(channelGatewayModelsMap.get(ch.id), ',') : ''}">
                                     <td>
                                         <strong th:text="${ch.name}">name</strong>
                                         <br/><small style="color:var(--muted)" th:text="${ch.providerType}">type</small>
@@ -109,17 +109,17 @@
                                     <td><span class="badge healthy" th:text="${ch.protocol}" style="font-family:var(--font-mono);font-size:11px">OPENAI</span></td>
                                     <td style="font-family:var(--font-mono);font-size:12px;color:var(--muted)" th:text="${ch.baseUrl}">url</td>
                                     <td>
-                                        <div th:if="${channelModelsMap.get(ch.id) != null and !channelModelsMap.get(ch.id).isEmpty()}"
+                                        <div th:if="${channelGatewayModelsMap.get(ch.id) != null and !channelGatewayModelsMap.get(ch.id).isEmpty()}"
                                              style="display:flex;flex-wrap:wrap;gap:4px;max-width:260px">
-                                            <span th:each="m, iter : ${channelModelsMap.get(ch.id)}"
+                                            <span th:each="m, iter : ${channelGatewayModelsMap.get(ch.id)}"
                                                   th:if="${iter.index < 3}"
                                                   class="badge" style="font-size:11px;background:var(--accent-bg);color:var(--accent)"
                                                   th:text="${m}">model</span>
-                                            <span th:if="${channelModelsMap.get(ch.id).size() > 3}"
+                                            <span th:if="${channelGatewayModelsMap.get(ch.id).size() > 3}"
                                                   class="badge" style="font-size:11px;background:var(--surface-2);color:var(--muted)"
-                                                  th:text="'+' + (${channelModelsMap.get(ch.id).size() - 3})">+N</span>
+                                                  th:text="'+' + (${channelGatewayModelsMap.get(ch.id).size() - 3})">+N</span>
                                         </div>
-                                        <span th:if="${channelModelsMap.get(ch.id) == null or channelModelsMap.get(ch.id).isEmpty()}"
+                                        <span th:if="${channelGatewayModelsMap.get(ch.id) == null or channelGatewayModelsMap.get(ch.id).isEmpty()}"
                                               style="font-size:12px;color:var(--muted)">-</span>
                                     </td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${ch.weight}">1</td>
@@ -352,6 +352,7 @@
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
     const channels = /*[[${channels}]]*/ [];
+    const channelMappings = /*[[${channelMappingsMap}]]*/ {};
 
     function editChannel(id) {
         const ch = channels.find(c => c.id === id);
@@ -371,22 +372,16 @@
         form.weight.value = ch.weight || 1;
         form.status.value = ch.status ?? 1;
         form.priority.value = ch.priority || 0;
-        // models
+        // models：以 model_mapping 为准（完整对外名↔上游名，支持一个上游对多个对外名，回显不丢失）
         const selection = document.getElementById('editModelSelection');
         const tbody = document.getElementById('editModelTableBody');
         document.getElementById('fetchModelsStatus').style.display = 'none';
-        if (ch.models) {
-            try {
-                const models = JSON.parse(ch.models);
-                if (models.length > 0) {
-                    tbody.innerHTML = models.map(m => modelRow(m, m)).join('');
-                    selection.style.display = 'block';
-                } else {
-                    tbody.innerHTML = '';
-                    selection.style.display = 'none';
-                }
-            } catch(e) { selection.style.display = 'none'; }
+        const maps = channelMappings[id] || [];
+        if (maps.length > 0) {
+            tbody.innerHTML = maps.map(m => modelRow(m.upstreamModel, m.gatewayModel)).join('');
+            selection.style.display = 'block';
         } else {
+            tbody.innerHTML = '';
             selection.style.display = 'none';
         }
         GW.openOverlay('#channel-edit-modal');
@@ -481,8 +476,12 @@
             });
             modelsEl.value = JSON.stringify(modelsList);
             mappingsJsonEl.value = JSON.stringify(mappings);
+        } else if (mode === 'edit') {
+            // 编辑时删光/取消所有模型 = 清空：发空数组，后端据此删除全部映射并清空 channel.models
+            modelsEl.value = '[]';
+            mappingsJsonEl.value = '[]';
         } else {
-            // 编辑时若未勾选任何模型，不覆盖已有 models（留空 → 后端不写 null）
+            // 新建渠道无模型配置区，留空不处理
             modelsEl.value = '';
             mappingsJsonEl.value = '';
         }

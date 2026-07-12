@@ -5,6 +5,7 @@ import com.banlan.llmgateway.core.codec.CodecRegistry;
 import com.banlan.llmgateway.core.codec.impl.anthropic.AnthropicCodec;
 import com.banlan.llmgateway.gateway.resilience.CacheKeyBuilder;
 import com.banlan.llmgateway.gateway.resilience.HealthService;
+import com.banlan.llmgateway.gateway.resilience.QuotaService;
 import com.banlan.llmgateway.gateway.resilience.RateLimiter;
 import com.banlan.llmgateway.gateway.resilience.ResponseCache;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
@@ -77,6 +78,8 @@ class ChatServiceStreamTest {
         SettingService settingService = mock(SettingService.class);
         when(settingService.getBool("debug_log_enabled", false)).thenReturn(false);
 
+        QuotaService quotaService = mock(QuotaService.class);
+        when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
@@ -87,7 +90,8 @@ class ChatServiceStreamTest {
                 mock(ResponseCache.class),
                 mock(CacheKeyBuilder.class),
                 rateLimiter,
-                settingService);
+                settingService,
+                quotaService);
 
         List<ServerSentEvent<String>> events = chatService.chatStream(
                         AnthropicCodec.PROTOCOL,
@@ -135,6 +139,8 @@ class ChatServiceStreamTest {
         SettingService settingService = mock(SettingService.class);
         when(settingService.getBool("debug_log_enabled", false)).thenReturn(true);
 
+        QuotaService quotaService = mock(QuotaService.class);
+        when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
@@ -145,7 +151,8 @@ class ChatServiceStreamTest {
                 mock(ResponseCache.class),
                 mock(CacheKeyBuilder.class),
                 rateLimiter,
-                settingService);
+                settingService,
+                quotaService);
 
         HttpHeaders clientHeaders = new HttpHeaders();
         clientHeaders.set("User-Agent", "claude-code/2.1.196 (cli)");
@@ -208,6 +215,8 @@ class ChatServiceStreamTest {
         SettingService settingService = mock(SettingService.class);
         when(settingService.getBool("debug_log_enabled", false)).thenReturn(true);
 
+        QuotaService quotaService = mock(QuotaService.class);
+        when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
@@ -218,7 +227,8 @@ class ChatServiceStreamTest {
                 mock(ResponseCache.class),
                 mock(CacheKeyBuilder.class),
                 rateLimiter,
-                settingService);
+                settingService,
+                quotaService);
 
         assertThatThrownBy(() -> chatService.chatStream(
                         AnthropicCodec.PROTOCOL,

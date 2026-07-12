@@ -41,6 +41,24 @@ class AdminUiChannelSaveTest {
         });
     }
 
+    @Test
+    void updateChannel_clearsMappingsWhenSubmittedArraysAreEmpty() {
+        RecordingAdminService service = new RecordingAdminService();
+        AdminUiController controller = new AdminUiController(service, null);
+        Channel channel = new Channel();
+        channel.setModels("[]");
+
+        MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+        formData.add("modelMappingsJson", "[]");
+        ServerWebExchange exchange = mock(ServerWebExchange.class);
+        when(exchange.getFormData()).thenReturn(Mono.just(formData));
+
+        controller.updateChannel(12L, channel, exchange).block();
+
+        assertThat(service.updatedChannel.getModels()).isEqualTo("[]");
+        assertThat(service.replacedMappings).isEmpty();
+    }
+
     private static class RecordingAdminService extends AdminService {
         private Channel updatedChannel;
         private List<ModelMapping> replacedMappings;

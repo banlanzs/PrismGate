@@ -2,6 +2,7 @@ package com.banlan.llmgateway.admin.controller;
 
 import com.banlan.llmgateway.admin.service.AdminService;
 import com.banlan.llmgateway.infra.entity.Channel;
+import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.AppUserMapper;
 import com.banlan.llmgateway.infra.mapper.ChannelMapper;
@@ -10,6 +11,7 @@ import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
 import org.junit.jupiter.api.Test;
+import org.springframework.ui.ExtendedModelMap;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
@@ -39,9 +41,36 @@ class AdminUiControllerTest {
         assertThat(result.get("channelNameMap")).isNotNull();
     }
 
+    @Test
+    void channels_exposesCompleteMappingsAndGatewayModelNames() {
+        Channel channel = new Channel();
+        channel.setId(12L);
+        ModelMapping first = mapping(12L, "mimo-v2.5", "mimo-v2.5");
+        ModelMapping second = mapping(12L, "gpt-4o", "mimo-v2.5");
+        adminService.channels = List.of(channel);
+        adminService.mappings = Map.of(12L, List.of(first, second));
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        String view = controller.channels(model).block();
+
+        assertThat(view).isEqualTo("admin/channels");
+        assertThat(model.get("channelMappingsMap")).isEqualTo(adminService.mappings);
+        assertThat((Map<Long, List<String>>) model.get("channelGatewayModelsMap"))
+                .containsEntry(12L, List.of("mimo-v2.5", "gpt-4o"));
+    }
+
+    private static ModelMapping mapping(Long channelId, String gatewayModel, String upstreamModel) {
+        ModelMapping mapping = new ModelMapping();
+        mapping.setChannelId(channelId);
+        mapping.setGatewayModel(gatewayModel);
+        mapping.setUpstreamModel(upstreamModel);
+        return mapping;
+    }
+
     private static class TestAdminService extends AdminService {
         private List<UsageLog> logs = List.of();
         private List<Channel> channels = List.of();
+        private Map<Long, List<ModelMapping>> mappings = Map.of();
 
         TestAdminService() {
             super(mock(ChannelMapper.class), mock(ModelMappingMapper.class),
@@ -59,6 +88,11 @@ class AdminUiControllerTest {
         @Override
         public Mono<List<Channel>> listChannels() {
             return Mono.just(channels);
+        }
+
+        @Override
+        public Mono<Map<Long, List<ModelMapping>>> mappingsByChannel() {
+            return Mono.just(mappings);
         }
     }
 }

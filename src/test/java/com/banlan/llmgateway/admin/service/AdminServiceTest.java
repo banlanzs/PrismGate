@@ -15,6 +15,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,6 +71,33 @@ class AdminServiceTest {
         assertThat(result.getModels()).isEqualTo("[\"LongCat-2.0\"]");
         assertThat(result.getApiKey()).startsWith("ak_2l").endsWith("2c3u").contains("******");
         assertThat(result.getApiKey()).doesNotContain("K7SX50X3MA9c53r84");
+    }
+
+    @Test
+    void mappingsByChannel_preservesMultipleGatewayModelsForOneUpstreamModel() {
+        ModelMappingMapper mappingMapper = mock(ModelMappingMapper.class);
+        ModelMapping first = new ModelMapping();
+        first.setChannelId(12L);
+        first.setGatewayModel("mimo-v2.5");
+        first.setUpstreamModel("mimo-v2.5");
+        ModelMapping second = new ModelMapping();
+        second.setChannelId(12L);
+        second.setGatewayModel("gpt-4o");
+        second.setUpstreamModel("mimo-v2.5");
+        when(mappingMapper.selectList(null)).thenReturn(List.of(first, second));
+
+        AdminService service = new AdminService(
+                mock(ChannelMapper.class), mappingMapper, mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class));
+
+        Map<Long, List<ModelMapping>> result = service.mappingsByChannel().block();
+
+        assertThat(result).containsOnlyKeys(12L);
+        assertThat(result.get(12L)).extracting(ModelMapping::getGatewayModel)
+                .containsExactly("mimo-v2.5", "gpt-4o");
+        assertThat(result.get(12L)).extracting(ModelMapping::getUpstreamModel)
+                .containsOnly("mimo-v2.5");
     }
 
     @Test

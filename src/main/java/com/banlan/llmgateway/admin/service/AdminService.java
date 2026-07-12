@@ -111,29 +111,12 @@ public class AdminService {
 
     // ===== Model Mapping =====
 
-    public Mono<List<ModelMapping>> listModelMappings() {
-        return Mono.fromCallable(() -> modelMappingMapper.selectList(null))
+    /** 按渠道分组的完整模型映射（渠道编辑回显 + 列表展示用，保留 gateway↔upstream 完整关系，支持一个上游对多个对外名）。 */
+    public Mono<Map<Long, List<ModelMapping>>> mappingsByChannel() {
+        return Mono.fromCallable(() -> modelMappingMapper.selectList(null).stream()
+                        .filter(m -> m.getChannelId() != null)
+                        .collect(Collectors.groupingBy(ModelMapping::getChannelId)))
                 .subscribeOn(Schedulers.boundedElastic());
-    }
-
-    public Mono<ModelMapping> createModelMapping(ModelMapping mapping) {
-        return Mono.fromCallable(() -> {
-            modelMappingMapper.insert(mapping);
-            return mapping;
-        }).subscribeOn(Schedulers.boundedElastic());
-    }
-
-    public Mono<ModelMapping> updateModelMapping(Long id, ModelMapping mapping) {
-        return Mono.fromCallable(() -> {
-            mapping.setId(id);
-            modelMappingMapper.updateById(mapping);
-            return mapping;
-        }).subscribeOn(Schedulers.boundedElastic());
-    }
-
-    public Mono<Void> deleteModelMapping(Long id) {
-        return Mono.fromRunnable(() -> modelMappingMapper.deleteById(id))
-                .subscribeOn(Schedulers.boundedElastic()).then();
     }
 
     /**
@@ -274,12 +257,11 @@ public class AdminService {
                     .filter(value -> value != null && !value.isBlank())
                     .distinct()
                     .toList();
-            if (!models.isEmpty()) {
-                Channel channel = new Channel();
-                channel.setId(channelId);
-                channel.setModels(toJson(models));
-                channelMapper.updateById(channel);
-            }
+            // 空列表也写回 "[]"：删空后若不更新，channel.models 会保留旧值，且 listChannels 会从残留映射回填复活
+            Channel channel = new Channel();
+            channel.setId(channelId);
+            channel.setModels(models.isEmpty() ? "[]" : toJson(models));
+            channelMapper.updateById(channel);
         }).subscribeOn(Schedulers.boundedElastic()).then();
     }
 
