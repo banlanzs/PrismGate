@@ -803,4 +803,5 @@ input, select, textarea { font: inherit; color: inherit; }
 .quickstart .tok-com { color: var(--muted); }
 @media (max-width: 640px) {
   .launcher-hero { padding: 24px 0; }
+  .screen-grid { grid-template-columns: minmax(0, 1fr); }
 }

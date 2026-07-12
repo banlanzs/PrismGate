@@ -11,12 +11,14 @@ class AdminTemplateStructureTest {
     @Test
     void projectNavigation_hasOnlyOneLogsSidebarLink() throws Exception {
         String html;
-        try (var stream = getClass().getResourceAsStream("/templates/admin/index.html")) {
+        try (var stream = getClass().getResourceAsStream("/templates/fragments/layout.html")) {
             assertThat(stream).isNotNull();
             html = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }
 
-        assertThat(countOccurrences(html, "href=\"/admin/ui/logs\"")).isEqualTo(1);
+        char quote = '"';
+        String logsLink = "th:href=" + quote + "@{/admin/ui/logs}" + quote;
+        assertThat(countOccurrences(html, logsLink)).isEqualTo(1);
     }
 
     private int countOccurrences(String text, String value) {
