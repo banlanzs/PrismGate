@@ -240,17 +240,20 @@
                     </div>
                 </div>
 
-                <!-- Models section -->
+                <!-- Models section：上游模型列改为 input，可手动输入，拉取结果也回填 input -->
                 <hr class="section-sep"/>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
                     <h4 style="font-size:14px;font-weight:600">模型配置</h4>
-                    <button type="button" class="btn btn-ghost btn-sm" onclick="fetchModels()">从上游拉取</button>
+                    <div style="display:flex;gap:8px">
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="addManualModelRow()">+ 手动添加</button>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="fetchModels()">从上游拉取</button>
+                    </div>
                 </div>
                 <div id="fetchModelsStatus" style="font-size:12px;display:none;margin-bottom:8px"></div>
                 <div id="editModelSelection" style="display:none">
                     <div class="table-wrap" style="max-height:280px;overflow-y:auto">
                         <table class="data-table" style="font-size:12px">
-                            <thead><tr><th style="width:30px"></th><th>上游模型</th><th>对外模型名（可编辑）</th></tr></thead>
+                            <thead><tr><th style="width:30px"></th><th>上游模型</th><th>对外模型名</th></tr></thead>
                             <tbody id="editModelTableBody"></tbody>
                         </table>
                     </div>
@@ -294,11 +297,7 @@
             try {
                 const models = JSON.parse(ch.models);
                 if (models.length > 0) {
-                    tbody.innerHTML = models.map(m => `<tr>
-                        <td><input type="checkbox" checked onchange="updateModelCheck(this)"/></td>
-                        <td><code>${m}</code></td>
-                        <td><input type="text" class="gateway-model-input" value="${m}" data-upstream="${m}" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--input-bg);width:100%"></td>
-                    </tr>`).join('');
+                    tbody.innerHTML = models.map(m => modelRow(m, m)).join('');
                     selection.style.display = 'block';
                 } else {
                     tbody.innerHTML = '';
@@ -340,11 +339,7 @@
             } else {
                 status.style.color = 'var(--success)';
                 status.innerHTML = '拉取到 <strong>' + models.length + '</strong> 个模型：';
-                tbody.innerHTML = models.map(m => `<tr>
-                    <td><input type="checkbox" checked onchange="updateModelCheck(this)"/></td>
-                    <td><code>${m}</code></td>
-                    <td><input type="text" class="gateway-model-input" value="${m}" data-upstream="${m}" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--input-bg);width:100%"></td>
-                </tr>`).join('');
+                tbody.innerHTML = models.map(m => modelRow(m, m)).join('');
                 selection.style.display = 'block';
             }
         } catch(e) {
@@ -353,10 +348,34 @@
         }
     }
 
+    /**
+     * 渲染模型行：upstream / gateway 都是 input，可编辑。
+     */
+    function modelRow(upstreamModel, gatewayModel) {
+        const s = 'font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--input-bg);width:100%';
+        return `<tr>
+            <td><input type="checkbox" checked onchange="updateModelCheck(this)"/></td>
+            <td><input type="text" class="upstream-model-input" value="${upstreamModel}" placeholder="上游模型名" style="${s}"></td>
+            <td><input type="text" class="gateway-model-input" value="${gatewayModel || upstreamModel}" placeholder="对外模型名" style="${s}"></td>
+        </tr>`;
+    }
+
+    function addManualModelRow() {
+        const tbody = document.getElementById('editModelTableBody');
+        tbody.insertAdjacentHTML('beforeend', modelRow('', ''));
+        document.getElementById('editModelSelection').style.display = 'block';
+        // 聚焦到新行的上游模型 input
+        const rows = tbody.querySelectorAll('tr');
+        const lastRow = rows[rows.length - 1];
+        lastRow.querySelector('.upstream-model-input').focus();
+    }
+
     function updateModelCheck(cb) {
         const row = cb.closest('tr');
-        const input = row.querySelector('.gateway-model-input');
-        if (input) { input.disabled = !cb.checked; input.style.opacity = cb.checked ? '1' : '0.4'; }
+        row.querySelectorAll('.upstream-model-input, .gateway-model-input').forEach(el => {
+            el.disabled = !cb.checked;
+            el.style.opacity = cb.checked ? '1' : '0.4';
+        });
     }
 
     function submitChannel(mode) {
@@ -370,11 +389,12 @@
             const mappings = [], modelsList = [];
             checked.forEach(cb => {
                 const row = cb.closest('tr');
-                const input = row.querySelector('.gateway-model-input');
-                const upstream = input ? input.dataset.upstream : cb.value;
-                const gw = input ? (input.value.trim() || upstream) : upstream;
-                if (input) modelsList.push(input.dataset.upstream);
-                else modelsList.push(cb.value);
+                const upstreamInput = row.querySelector('.upstream-model-input');
+                const gwInput = row.querySelector('.gateway-model-input');
+                const upstream = upstreamInput ? upstreamInput.value.trim() : '';
+                const gw = gwInput ? (gwInput.value.trim() || upstream) : upstream;
+                if (!upstream) return; // 跳过空行
+                modelsList.push(upstream);
                 mappings.push({ gatewayModel: gw, upstreamModel: upstream, enabled: 1 });
             });
             modelsEl.value = JSON.stringify(modelsList);
