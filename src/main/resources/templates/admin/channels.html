@@ -270,6 +270,7 @@
         document.getElementById('editDrawerTitle').textContent = '编辑 · ' + (ch.name || '');
         const form = document.getElementById('editForm');
         form.action = '/admin/ui/channels/' + id;
+        form.dataset.channelId = id;
         form.name.value = ch.name || '';
         form.providerType.value = ch.providerType || 'OPENAI';
         form.protocol.value = ch.protocol || 'OPENAI_CHAT';
@@ -310,8 +311,9 @@
         const form = document.getElementById('editForm');
         const baseUrl = form.baseUrl.value.trim();
         const apiKey = form.apiKey.value.trim();
+        const channelId = form.dataset.channelId || '';
         const protocol = form.protocol.value;
-        if (!baseUrl || !apiKey) { alert('请先填写 Base URL 和 API Key'); return; }
+        if (!baseUrl || (!apiKey && !channelId)) { alert('请先填写 Base URL 和 API Key'); return; }
         const status = document.getElementById('fetchModelsStatus');
         const selection = document.getElementById('editModelSelection');
         const tbody = document.getElementById('editModelTableBody');
@@ -319,7 +321,10 @@
         status.style.color = 'var(--muted)';
         status.textContent = '正在拉取…';
         try {
-            const resp = await fetch(`/admin/ui/api/fetch-models?baseUrl=${encodeURIComponent(baseUrl)}&apiKey=${encodeURIComponent(apiKey)}&protocol=${encodeURIComponent(protocol)}`);
+            const params = new URLSearchParams({ baseUrl, protocol });
+            if (apiKey) params.set('apiKey', apiKey);
+            if (channelId) params.set('channelId', channelId);
+            const resp = await fetch('/admin/ui/api/fetch-models?' + params.toString());
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const models = await resp.json();
             if (models.length === 0) {

@@ -187,6 +187,25 @@ public class AdminService {
                 });
     }
 
+    /** 编辑渠道时允许 Key 留空，改用数据库中该渠道已保存的原 Key。 */
+    public Mono<List<String>> fetchUpstreamModels(Long channelId, String baseUrl,
+                                                   String apiKey, String protocol) {
+        if (apiKey != null && !apiKey.isBlank()) {
+            return fetchUpstreamModels(baseUrl, apiKey, protocol);
+        }
+        if (channelId == null) {
+            return Mono.just(List.of());
+        }
+        return Mono.fromCallable(() -> channelMapper.selectById(channelId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(channel -> {
+                    if (channel == null || channel.getApiKey() == null || channel.getApiKey().isBlank()) {
+                        return Mono.just(List.of());
+                    }
+                    return fetchUpstreamModels(baseUrl, channel.getApiKey(), protocol);
+                });
+    }
+
     /**
      * 批量创建模型映射 (渠道保存时调用).
      */

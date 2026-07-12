@@ -24,6 +24,7 @@ import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -106,13 +107,16 @@ class ChatServiceStreamTest {
                 + "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n"
                 + "event: message_stop\n"
                 + "data: {\"type\":\"message_stop\"}\n\n";
+        AtomicReference<String> authorization = new AtomicReference<>();
         upstream = HttpServer.create()
                 .port(0)
-                .route(routes -> routes.post("/v1/messages", (request, response) -> response
-                        .status(200)
-                        .header("Content-Type", MediaType.TEXT_EVENT_STREAM_VALUE)
-                        .header("X-Debug-Trace", "trace-123")
-                        .sendString(Mono.just(responseBody))))
+                .route(routes -> routes.post("/v1/messages", (request, response) -> {
+                    authorization.set(request.requestHeaders().get("Authorization"));
+                    return response.status(200)
+                            .header("Content-Type", MediaType.TEXT_EVENT_STREAM_VALUE)
+                            .header("X-Debug-Trace", "trace-123")
+                            .sendString(Mono.just(responseBody));
+                }))
                 .bindNow();
 
         Channel channel = new Channel();
@@ -175,6 +179,7 @@ class ChatServiceStreamTest {
                 .containsIgnoringCase("content-type")
                 .containsIgnoringCase("x-debug-trace")
                 .contains("trace-123");
+        assertThat(authorization.get()).isEqualTo("Bearer upstream-key");
     }
 
     @Test

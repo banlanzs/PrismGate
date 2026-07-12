@@ -550,7 +550,9 @@ public class ChatService {
     /** 按出口协议加鉴权头: Anthropic x-api-key+anthropic-version, Gemini x-goog-api-key, 其余 Bearer. */
     private WebClient.RequestBodySpec applyAuth(WebClient.RequestBodySpec spec, String proto, String apiKey) {
         if (AnthropicCodec.PROTOCOL.equals(proto)) {
-            return spec.header("x-api-key", apiKey).header("anthropic-version", "2023-06-01");
+            return spec.header("Authorization", "Bearer " + apiKey)
+                    .header("x-api-key", apiKey)
+                    .header("anthropic-version", "2023-06-01");
         }
         if (GeminiCodec.PROTOCOL.equals(proto)) {
             return spec.header("x-goog-api-key", apiKey);

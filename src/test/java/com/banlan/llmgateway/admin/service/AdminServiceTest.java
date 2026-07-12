@@ -15,6 +15,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -88,5 +89,31 @@ class AdminServiceTest {
         verify(channelMapper).updateById(captor.capture());
         assertThat(captor.getValue().getApiKey()).isNull();
         assertThat(captor.getValue().getModels()).isNull();
+    }
+
+    @Test
+    void fetchUpstreamModels_usesSavedKeyWhenEditingWithBlankKey() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        Channel saved = new Channel();
+        saved.setApiKey("saved-key");
+        when(channelMapper.selectById(12L)).thenReturn(saved);
+        AtomicReference<String> usedKey = new AtomicReference<>();
+        AdminService service = new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class)) {
+            @Override
+            public reactor.core.publisher.Mono<List<String>> fetchUpstreamModels(
+                    String baseUrl, String apiKey, String protocol) {
+                usedKey.set(apiKey);
+                return reactor.core.publisher.Mono.just(List.of("LongCat-2.0"));
+            }
+        };
+
+        List<String> result = service.fetchUpstreamModels(
+                12L, "https://api.longcat.chat/anthropic", "", "ANTHROPIC").block();
+
+        assertThat(result).containsExactly("LongCat-2.0");
+        assertThat(usedKey.get()).isEqualTo("saved-key");
     }
 }

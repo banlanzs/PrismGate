@@ -270,9 +270,10 @@ public class AdminUiController {
     @GetMapping(value = "/api/fetch-models", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
     public Mono<List<String>> fetchModels(@RequestParam String baseUrl,
-                                          @RequestParam String apiKey,
-                                          @RequestParam String protocol) {
-        return adminService.fetchUpstreamModels(baseUrl, apiKey, protocol);
+                                          @RequestParam(required = false) String apiKey,
+                                          @RequestParam String protocol,
+                                          @RequestParam(required = false) Long channelId) {
+        return adminService.fetchUpstreamModels(channelId, baseUrl, apiKey, protocol);
     }
 
     /**
