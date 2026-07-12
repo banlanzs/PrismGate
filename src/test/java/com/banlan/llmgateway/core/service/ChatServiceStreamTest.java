@@ -26,6 +26,7 @@ import reactor.netty.http.server.HttpServer;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
@@ -174,5 +175,60 @@ class ChatServiceStreamTest {
                 .containsIgnoringCase("content-type")
                 .containsIgnoringCase("x-debug-trace")
                 .contains("trace-123");
+    }
+
+    @Test
+    void anthropicPassthrough_keepsUpstreamStatusInDebugLogWhenGatewayMapsError() {
+        upstream = HttpServer.create()
+                .port(0)
+                .route(routes -> routes.post("/v1/messages", (request, response) -> response
+                        .status(500)
+                        .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                        .sendString(Mono.just("{\"error\":\"upstream failed\"}"))))
+                .bindNow();
+
+        Channel channel = new Channel();
+        channel.setId(1L);
+        channel.setProtocol(AnthropicCodec.PROTOCOL);
+        channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
+        channel.setApiKey("upstream-key");
+        ChannelService channelService = mock(ChannelService.class);
+        when(channelService.selectByModel("gateway-model"))
+                .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
+        RateLimiter rateLimiter = mock(RateLimiter.class);
+        when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+        LogService logService = mock(LogService.class);
+        when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(77L));
+        when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
+        SettingService settingService = mock(SettingService.class);
+        when(settingService.getBool("debug_log_enabled", false)).thenReturn(true);
+
+        ChatService chatService = new ChatService(
+                channelService,
+                WebClient.builder().build(),
+                new ObjectMapper(),
+                mock(CodecRegistry.class),
+                logService,
+                mock(HealthService.class),
+                mock(ResponseCache.class),
+                mock(CacheKeyBuilder.class),
+                rateLimiter,
+                settingService);
+
+        assertThatThrownBy(() -> chatService.chatStream(
+                        AnthropicCodec.PROTOCOL,
+                        "{\"model\":\"gateway-model\",\"stream\":true}",
+                        1L, "claude-cli", "127.0.0.1")
+                .collectList()
+                .block())
+                .isInstanceOf(RuntimeException.class);
+
+        ArgumentCaptor<UsageLog> captor = ArgumentCaptor.forClass(UsageLog.class);
+        verify(logService, atLeastOnce()).logComplete(captor.capture());
+        UsageLog completed = captor.getAllValues().get(captor.getAllValues().size() - 1);
+        assertThat(completed.getStatusCode()).isEqualTo(502);
+        assertThat(completed.getDebugLog()).isNotNull();
+        assertThat(completed.getDebugLog().getRespStatus()).isEqualTo(500);
+        assertThat(completed.getDebugLog().getRespHeaders()).contains("application/json");
     }
 }

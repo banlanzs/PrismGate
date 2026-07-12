@@ -19,7 +19,7 @@ import java.time.ZoneOffset;
  * 定时清理过期日志 — 对标 reference/ccLoad 的 cleanupOldLogsLoop (Go 版).
  * - usage_log 按 retentionDays 天删除 (application.yml)
  * - debug_log 按 SettingService 的 debug_log_retention_minutes 分钟删除（前端可改）
- * - 启动时若 debug 未启用，清空历史 debug_log（对标 ccLoad cleanupDebugLogsOnStartup）
+ * - 启动时立即清理 debug_log：未启用则清空，已启用则删除过期记录
  */
 @Slf4j
 @Component
@@ -40,10 +40,12 @@ public class LogCleanupScheduler {
             if (deleted > 0) {
                 log.info("调试日志未启用，启动时清空历史调试日志 {} 条", deleted);
             }
+            return;
         }
+        cleanupDebugLogs();
     }
 
-    @Scheduled(fixedRate = 3600_000, initialDelay = 300_000)
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     public void cleanupOldLogs() {
         cleanupUsageLogs();
         cleanupDebugLogs();
