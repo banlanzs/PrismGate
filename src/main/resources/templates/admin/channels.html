@@ -469,7 +469,6 @@
         const total = rows.length;
         document.getElementById('filter-total').textContent = total;
 
-        const emptyRow = document.querySelector('#channels-tbl tbody tr th:if, #channels-tbl tbody tr:last-child');
         // 构建模型下拉：扫描全部渠道的 models 列收集不重复模型名
         const modelSelect = document.getElementById('filter-model');
         const modelSet = new Set();
