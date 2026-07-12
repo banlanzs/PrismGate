@@ -10,15 +10,30 @@ class AdminTemplateStructureTest {
 
     @Test
     void projectNavigation_hasOnlyOneLogsSidebarLink() throws Exception {
-        String html;
-        try (var stream = getClass().getResourceAsStream("/templates/fragments/layout.html")) {
-            assertThat(stream).isNotNull();
-            html = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-        }
+        String html = readLayout();
 
         char quote = '"';
         String logsLink = "th:href=" + quote + "@{/admin/ui/logs}" + quote;
         assertThat(countOccurrences(html, logsLink)).isEqualTo(1);
+    }
+
+    @Test
+    void sidebarBrandOwnsProjectNavigationLink() throws Exception {
+        String html = readLayout();
+        char quote = '"';
+        String brandLink = "<a th:href=" + quote + "@{/admin/ui}" + quote
+                + " class=" + quote + "sidebar-brand" + quote;
+
+        assertThat(html).contains(brandLink);
+        assertThat(html).contains("activePage == 'index'");
+        assertThat(countOccurrences(html, ">项目导航<")).isZero();
+    }
+
+    private String readLayout() throws Exception {
+        try (var stream = getClass().getResourceAsStream("/templates/fragments/layout.html")) {
+            assertThat(stream).isNotNull();
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private int countOccurrences(String text, String value) {

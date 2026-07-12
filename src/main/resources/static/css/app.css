@@ -115,9 +115,16 @@ input, select, textarea { font: inherit; color: inherit; }
   transition: transform var(--motion-base) var(--ease-standard);
 }
 .sidebar-brand {
-  padding: 20px 16px 8px;
+  margin: 8px 8px 0;
+  padding: 12px 8px 8px;
   display: flex; align-items: center; gap: 10px;
+  color: inherit;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  transition: background var(--motion-fast) var(--ease-standard);
 }
+.sidebar-brand:hover { background: var(--surface); text-decoration: none; }
+.sidebar-brand.active { background: var(--accent-bg); }
 .sidebar-brand .logo-icon {
   width: 28px; height: 28px;
   border-radius: var(--radius-sm);
