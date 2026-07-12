@@ -52,27 +52,40 @@
   }
 
   /* ─── Drawer / Modal ────────────────────────────────────────── */
+  // modal:  .modal-overlay > .modal（嵌套）
+  // drawer: .drawer-overlay + .drawer（兄弟）
+  // open 只加在 overlay 上；drawer 靠 CSS `.drawer-overlay.open ~ .drawer` 联动
   function openOverlay(selector) {
     const el = document.querySelector(selector);
     if (!el) return;
     el.classList.add('open');
+    // drawer 结构：若 selector 直接指向 drawer，也给 sibling overlay 加 open
+    if (el.classList.contains('drawer')) {
+      const overlay = el.previousElementSibling;
+      if (overlay?.classList.contains('drawer-overlay')) overlay.classList.add('open');
+    }
     document.body.style.overflow = 'hidden';
   }
   function closeOverlay(el) {
-    el.classList.remove('open');
-    // If closing an overlay, also close the sibling drawer/modal
-    if (el.classList.contains('drawer-overlay') || el.classList.contains('modal-overlay')) {
-      const sibling = el.nextElementSibling;
-      if (sibling && (sibling.classList.contains('drawer') || sibling.classList.contains('modal'))) {
-        sibling.classList.remove('open');
+    if (!el) return;
+    // 归一到顶层容器：内层 .modal 找父级 overlay；.drawer 找兄弟 overlay
+    let target = el;
+    if (el.classList.contains('modal')) {
+      target = el.closest('.modal-overlay') || el;
+    } else if (el.classList.contains('drawer')) {
+      const overlay = el.previousElementSibling;
+      if (overlay?.classList.contains('drawer-overlay')) {
+        overlay.classList.remove('open');
       }
+      el.classList.remove('open');
+      document.body.style.overflow = '';
+      return;
     }
-    // If closing a drawer/modal, also close the sibling overlay
-    if (el.classList.contains('drawer') || el.classList.contains('modal')) {
-      const sibling = el.previousElementSibling;
-      if (sibling && (sibling.classList.contains('drawer-overlay') || sibling.classList.contains('modal-overlay'))) {
-        sibling.classList.remove('open');
-      }
+    target.classList.remove('open');
+    // drawer-overlay 关掉时，同步关掉兄弟 drawer 的 open 类
+    if (target.classList.contains('drawer-overlay')) {
+      const drawer = target.nextElementSibling;
+      if (drawer?.classList.contains('drawer')) drawer.classList.remove('open');
     }
     document.body.style.overflow = '';
   }
@@ -229,7 +242,9 @@
     if (kind === 'sidebar') return toggleSidebar();
     if (kind === 'drawer' || kind === 'modal') return openOverlay(t.dataset.target);
     if (kind === 'close') {
-      const ov = t.closest('.drawer, .modal, .drawer-overlay, .modal-overlay');
+      // 优先找 overlay（modal 是嵌套结构，close 按钮在 .modal 内层）
+      const ov = t.closest('.modal-overlay, .drawer-overlay')
+              || t.closest('.drawer, .modal');
       if (ov) closeOverlay(ov);
     }
     if (kind === 'copy') return copyText(t.dataset.copy || t.previousElementSibling?.textContent || '', t);
