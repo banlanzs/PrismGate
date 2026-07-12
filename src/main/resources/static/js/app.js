@@ -166,7 +166,83 @@
       const d = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i)} ${yAt(val(p))}`).join(' ');
       paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>`;
     });
-    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="折线图">${grid}${xlbls}${paths}</svg>`;
+    // 交互层: 十字准线 + 各系列圆点 (初始隐藏)，配合下方 tooltip 悬停显示数值
+    const surface = tok('--surface');
+    let dots = '';
+    series.forEach(s => {
+      dots += `<circle class="lc-dot" r="3.5" fill="${s.color}" stroke="${surface}" stroke-width="1.5" style="display:none"/>`;
+    });
+    const cross = `<line class="lc-cross" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="${muted}" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" style="display:none"/>`;
+    el.style.position = 'relative';
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="折线图" style="cursor:crosshair">${grid}${xlbls}${paths}${cross}${dots}</svg>`;
+    wireLineChartTooltip(el, { series, xLabels, val, xAt, yAt, n, plotW, padL, padT, fmtY });
+  }
+
+  /** 给折线图挂载悬停 tooltip: 就近取 x 索引 -> 十字准线 + 圆点 + 数值卡片 (参考 ccLoad stats tooltip 信息形态). */
+  function wireLineChartTooltip(el, ctx) {
+    const { series, xLabels, val, xAt, yAt, n, plotW, padL, padT, fmtY } = ctx;
+    const svg = el.querySelector('svg');
+    const crossEl = svg.querySelector('.lc-cross');
+    const dotEls = svg.querySelectorAll('.lc-dot');
+    if (!svg || n < 1) return;
+
+    const tip = document.createElement('div');
+    tip.className = 'lc-tip';
+    tip.style.cssText = 'position:absolute;pointer-events:none;display:none;z-index:5;padding:8px 10px;'
+      + 'border-radius:6px;font-size:12px;line-height:1.6;background:var(--surface);border:1px solid var(--border);'
+      + 'box-shadow:0 4px 14px rgba(0,0,0,.14);white-space:nowrap';
+    el.appendChild(tip);
+
+    function hide() {
+      tip.style.display = 'none';
+      crossEl.style.display = 'none';
+      dotEls.forEach(d => (d.style.display = 'none'));
+    }
+
+    function move(ev) {
+      const ctm = svg.getScreenCTM();
+      if (!ctm) return;
+      const pt = svg.createSVGPoint();
+      pt.x = ev.clientX; pt.y = ev.clientY;
+      const ux = pt.matrixTransform(ctm.inverse()).x;
+      let i = n > 1 ? Math.round((ux - padL) / (plotW || 1) * (n - 1)) : 0;
+      i = Math.max(0, Math.min(n - 1, i));
+      const cx = xAt(i);
+      crossEl.setAttribute('x1', cx);
+      crossEl.setAttribute('x2', cx);
+      crossEl.style.display = '';
+      let rows = '';
+      dotEls.forEach((d, si) => {
+        const v = val(series[si].points[i]);
+        d.setAttribute('cx', cx);
+        d.setAttribute('cy', yAt(v));
+        d.style.display = '';
+        const nm = series[si].name;
+        rows += `<div style="display:flex;align-items:center;gap:6px">`
+          + `<span style="width:8px;height:8px;border-radius:50%;background:${series[si].color};display:inline-block"></span>`
+          + (nm ? `<span style="color:var(--muted)">${nm}</span>` : '')
+          + `<strong style="margin-left:auto;padding-left:8px">${fmtY(v)}</strong></div>`;
+      });
+      tip.innerHTML = `<div style="font-weight:600;margin-bottom:4px">${xLabels[i] ?? ''}</div>${rows}`;
+      tip.style.display = 'block';
+      // 用 CTM 正向把绘图坐标 (cx,padT) 映射回像素，定位 tooltip
+      const top = svg.createSVGPoint();
+      top.x = cx; top.y = padT;
+      const scr = top.matrixTransform(ctm);
+      const rect = el.getBoundingClientRect();
+      let left = scr.x - rect.left + 12;
+      let ty = ev.clientY - rect.top + 12;
+      const tw = tip.offsetWidth, th = tip.offsetHeight;
+      if (left + tw > el.clientWidth) left = scr.x - rect.left - tw - 12;
+      if (left < 0) left = 4;
+      if (ty + th > el.clientHeight) ty = el.clientHeight - th - 4;
+      if (ty < 0) ty = 4;
+      tip.style.left = left + 'px';
+      tip.style.top = ty + 'px';
+    }
+
+    svg.addEventListener('mousemove', move);
+    svg.addEventListener('mouseleave', hide);
   }
 
   function renderBarChart(el, opts) {

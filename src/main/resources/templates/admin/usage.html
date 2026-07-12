@@ -133,12 +133,12 @@
         if (labels.length > 0) {
             GW.renderLineChart(document.querySelector('[data-chart=usage-requests]'), {
                 series: [
-                    { color: GW.tok('--accent'), points: counts },
-                    { color: GW.tok('--success'), points: successes },
+                    { name: '请求', color: GW.tok('--accent'), points: counts },
+                    { name: '成功', color: GW.tok('--success'), points: successes },
                 ], xLabels: labels, area: true, fmtY: GW.fmt
             });
             GW.renderLineChart(document.querySelector('[data-chart=usage-tokens]'), {
-                series: [{ color: GW.tok('--accent'), points: tokens }],
+                series: [{ name: 'Token', color: GW.tok('--accent'), points: tokens }],
                 xLabels: labels, area: true, fmtY: GW.fmt
             });
         }
