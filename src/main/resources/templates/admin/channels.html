@@ -26,9 +26,61 @@
                 <div class="card-header">
                     <h3>全部渠道</h3>
                     <div class="filter-group">
-                        <input type="text" placeholder="搜索渠道名、模型…" data-search-table="#channels-tbl"
-                               style="width:220px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 12px;background:var(--input-bg);font-size:13px">
                         <button class="btn btn-primary" data-toggle="modal" data-target="#create-channel-modal">+ 新建渠道</button>
+                    </div>
+                </div>
+                <!-- Filter bar: 提供商 / 协议 / 状态 / 模型 / 渠道名  参考 ccLoad channels-filters -->
+                <div style="padding:0 20px 14px;border-bottom:1px solid var(--border)">
+                    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+                        <div class="form-field" style="margin:0;min-width:120px">
+                            <label style="font-size:11px;font-weight:500;color:var(--muted);display:block;margin-bottom:4px">提供商</label>
+                            <select id="filter-provider" class="form-select" style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg);font-size:13px">
+                                <option value="">全部</option>
+                                <option value="OPENAI">OpenAI</option>
+                                <option value="ANTHROPIC">Anthropic</option>
+                                <option value="GEMINI">Gemini</option>
+                                <option value="DEEPSEEK">DeepSeek</option>
+                                <option value="QWEN">Qwen</option>
+                            </select>
+                        </div>
+                        <div class="form-field" style="margin:0;min-width:140px">
+                            <label style="font-size:11px;font-weight:500;color:var(--muted);display:block;margin-bottom:4px">协议</label>
+                            <select id="filter-protocol" class="form-select" style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg);font-size:13px">
+                                <option value="">全部</option>
+                                <option value="OPENAI_CHAT">OpenAI Chat</option>
+                                <option value="OPENAI_RESPONSES">OpenAI Responses</option>
+                                <option value="ANTHROPIC">Anthropic Messages</option>
+                                <option value="GEMINI">Google Gemini</option>
+                            </select>
+                        </div>
+                        <div class="form-field" style="margin:0;min-width:110px">
+                            <label style="font-size:11px;font-weight:500;color:var(--muted);display:block;margin-bottom:4px">状态</label>
+                            <select id="filter-status" class="form-select" style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg);font-size:13px">
+                                <option value="">全部</option>
+                                <option value="1">在线</option>
+                                <option value="0">禁用</option>
+                                <option value="-1">熔断</option>
+                                <option value="2">试探</option>
+                            </select>
+                        </div>
+                        <div class="form-field" style="margin:0;min-width:150px;flex:1">
+                            <label style="font-size:11px;font-weight:500;color:var(--muted);display:block;margin-bottom:4px">渠道名</label>
+                            <input id="filter-search" type="text" placeholder="搜索渠道名…"
+                                   style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg);font-size:13px">
+                        </div>
+                        <div class="form-field" style="margin:0;min-width:160px;flex:1.2">
+                            <label style="font-size:11px;font-weight:500;color:var(--muted);display:block;margin-bottom:4px">模型</label>
+                            <select id="filter-model" class="form-select" style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg);font-size:13px">
+                                <option value="">全部</option>
+                            </select>
+                        </div>
+                        <div class="form-field" style="margin:0;align-self:flex-end">
+                            <label style="font-size:11px;font-weight:500;color:var(--muted);display:block;margin-bottom:4px;opacity:0;pointer-events:none">_</label>
+                            <button id="filter-clear" type="button" class="btn btn-ghost" style="white-space:nowrap;padding:6px 14px;border:1px solid var(--border);border-radius:6px;font-size:13px">清空筛选</button>
+                        </div>
+                    </div>
+                    <div style="margin-top:10px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:16px">
+                        <span>显示 <strong id="filter-shown" style="color:var(--fg)">0</strong> / <span id="filter-total">0</span> 个渠道</span>
                     </div>
                 </div>
                 <div class="no-pad">
@@ -47,7 +99,11 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr th:each="ch : ${channels}">
+                                <tr th:each="ch : ${channels}"
+                                    th:data-provider="${ch.providerType}"
+                                    th:data-protocol="${ch.protocol}"
+                                    th:data-status="${ch.status}"
+                                    th:data-models="${channelModelsMap.get(ch.id) != null ? #strings.listJoin(channelModelsMap.get(ch.id), ',') : ''}">
                                     <td>
                                         <strong th:text="${ch.name}">name</strong>
                                         <br/><small style="color:var(--muted)" th:text="${ch.providerType}">type</small>
@@ -406,6 +462,75 @@
         }
         return true;
     }
+
+    /* ===== 渠道筛选（参考 ccLoad channels-filters.js） ===== */
+    (function () {
+        const rows = Array.from(document.querySelectorAll('#channels-tbl tbody tr[data-protocol]'));
+        const total = rows.length;
+        document.getElementById('filter-total').textContent = total;
+
+        const emptyRow = document.querySelector('#channels-tbl tbody tr th:if, #channels-tbl tbody tr:last-child');
+        // 构建模型下拉：扫描全部渠道的 models 列收集不重复模型名
+        const modelSelect = document.getElementById('filter-model');
+        const modelSet = new Set();
+        rows.forEach(r => {
+            (r.getAttribute('data-models') || '').split(',').filter(Boolean).forEach(m => modelSet.add(m));
+        });
+        Array.from(modelSet).sort().forEach(m => {
+            const opt = document.createElement('option');
+            opt.value = m;
+            opt.textContent = m;
+            modelSelect.appendChild(opt);
+        });
+
+        const providerEl = document.getElementById('filter-provider');
+        const protocolEl = document.getElementById('filter-protocol');
+        const statusEl = document.getElementById('filter-status');
+        const searchEl = document.getElementById('filter-search');
+        const shownEl = document.getElementById('filter-shown');
+        const clearEl = document.getElementById('filter-clear');
+
+        function matches(row, provider, protocol, status, model, search) {
+            if (provider && row.getAttribute('data-provider') !== provider) return false;
+            if (protocol && row.getAttribute('data-protocol') !== protocol) return false;
+            if (status !== '' && row.getAttribute('data-status') !== status) return false;
+            if (model && !(row.getAttribute('data-models') || '').split(',').some(m => m === model)) return false;
+            if (search) {
+                const name = (row.querySelector('td:first-child strong')?.textContent || '').toLowerCase();
+                const models = (row.getAttribute('data-models') || '').toLowerCase();
+                if (!name.includes(search) && !models.includes(search)) return false;
+            }
+            return true;
+        }
+
+        function apply() {
+            const provider = providerEl.value;
+            const protocol = protocolEl.value;
+            const status = statusEl.value;
+            const model = modelSelect.value;
+            const search = searchEl.value.trim().toLowerCase();
+            let shown = 0;
+            rows.forEach(row => {
+                const ok = matches(row, provider, protocol, status, model, search);
+                row.style.display = ok ? '' : 'none';
+                if (ok) shown++;
+            });
+            shownEl.textContent = shown;
+        }
+
+        [providerEl, protocolEl, statusEl, modelSelect].forEach(el => el.addEventListener('change', apply));
+        searchEl.addEventListener('input', apply);
+        clearEl.addEventListener('click', () => {
+            providerEl.value = '';
+            protocolEl.value = '';
+            statusEl.value = '';
+            modelSelect.value = '';
+            searchEl.value = '';
+            apply();
+        });
+
+        apply();
+    })();
 </script>
 </body>
 </html>
