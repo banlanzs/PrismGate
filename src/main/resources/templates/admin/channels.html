@@ -132,6 +132,7 @@
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${ch.failCount}">0</td>
                                     <td>
                                         <div style="display:flex;gap:4px">
+                                            <button class="btn btn-ghost btn-sm" th:onclick="'testChannel(' + ${ch.id} + ')'">测试</button>
                                             <button class="btn btn-ghost btn-sm" th:onclick="'editChannel(' + ${ch.id} + ')'">编辑</button>
                                             <form th:action="@{/admin/ui/channels/{id}/delete(id=${ch.id})}" method="get" style="display:inline"
                                                   onsubmit="return confirm('确定删除此渠道？')">
@@ -321,6 +322,33 @@
     </div>
 </div>
 
+<!-- Channel test modal (透明化: 展示请求/响应全过程) -->
+<div class="modal-overlay" id="channel-test-modal">
+    <div class="modal" style="max-width:820px;width:min(820px,92vw);max-height:90vh;display:flex;flex-direction:column">
+        <div class="modal-header">
+            <h3 id="testModalTitle">测试渠道</h3>
+            <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body" style="flex:1;overflow-y:auto">
+            <div class="grid-2">
+                <div class="form-field">
+                    <label>测试模型</label>
+                    <select id="testModel"></select>
+                </div>
+                <div class="form-field">
+                    <label>测试消息</label>
+                    <input type="text" id="testMessage" placeholder="Hi, please reply with a short greeting.">
+                </div>
+            </div>
+            <div id="testResult" style="display:none;margin-top:8px"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" data-toggle="close">关闭</button>
+            <button type="button" class="btn btn-primary" id="testRunBtn" onclick="runChannelTest()">发送测试</button>
+        </div>
+    </div>
+</div>
+
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
     const channels = /*[[${channels}]]*/ [];
@@ -459,6 +487,103 @@
             mappingsJsonEl.value = '';
         }
         return true;
+    }
+
+    let testChannelId = null;
+
+    function testChannel(id) {
+        const ch = channels.find(c => c.id === id);
+        if (!ch) return;
+        testChannelId = id;
+        document.getElementById('testModalTitle').textContent = '测试 · ' + (ch.name || '');
+        const sel = document.getElementById('testModel');
+        sel.innerHTML = '';
+        let models = [];
+        try { models = ch.models ? JSON.parse(ch.models) : []; } catch (e) {}
+        if (models.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '（该渠道未配置模型）';
+            sel.appendChild(opt);
+        } else {
+            models.forEach(m => {
+                const opt = document.createElement('option');
+                opt.value = m;
+                opt.textContent = m;
+                sel.appendChild(opt);
+            });
+        }
+        document.getElementById('testMessage').value = '';
+        document.getElementById('testResult').style.display = 'none';
+        document.getElementById('testResult').innerHTML = '';
+        GW.openOverlay('#channel-test-modal');
+    }
+
+    async function runChannelTest() {
+        if (testChannelId == null) return;
+        const btn = document.getElementById('testRunBtn');
+        const box = document.getElementById('testResult');
+        const model = document.getElementById('testModel').value;
+        const message = document.getElementById('testMessage').value.trim();
+        btn.disabled = true;
+        btn.textContent = '测试中…';
+        box.style.display = 'block';
+        box.innerHTML = '<div style="color:var(--muted);font-size:13px">正在请求上游…</div>';
+        try {
+            const resp = await fetch('/admin/ui/api/channels/' + testChannelId + '/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model, message })
+            });
+            const r = await resp.json();
+            box.innerHTML = renderTestResult(r);
+        } catch (e) {
+            box.innerHTML = '<div style="color:var(--danger);font-size:13px">请求失败: ' + esc(e.message) + '</div>';
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '发送测试';
+        }
+    }
+
+    function renderTestResult(r) {
+        const ok = r.success === true;
+        const badge = ok
+            ? '<span class="badge healthy"><span class="dot"></span>成功</span>'
+            : '<span class="badge circuit-open"><span class="dot"></span>失败</span>';
+        let head = '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">' + badge;
+        if (r.statusCode != null) head += '<span style="font-family:var(--font-mono);font-size:12px">HTTP ' + r.statusCode + '</span>';
+        if (r.latencyMs != null) head += '<span style="font-size:12px;color:var(--muted)">耗时 ' + r.latencyMs + ' ms</span>';
+        head += '</div>';
+        let out = head;
+        if (r.error) {
+            out += '<div style="color:var(--danger);font-size:13px;margin-bottom:10px">' + esc(r.error) + '</div>';
+        }
+        // 透明化: 请求 / 响应逐段展示
+        if (r.requestUrl) out += section('请求 URL', r.requestMethod + ' ' + r.requestUrl);
+        if (r.requestHeaders) out += section('请求头', kv(r.requestHeaders));
+        if (r.requestBody) out += section('请求体', pretty(r.requestBody));
+        if (r.responseHeaders) out += section('响应头', kv(r.responseHeaders), true);
+        if (r.responseBody != null) out += section('响应体', pretty(r.responseBody), true);
+        return out;
+    }
+
+    function section(title, content, collapsed) {
+        return '<details' + (collapsed ? '' : ' open') + ' style="margin-bottom:8px;border:1px solid var(--border);border-radius:6px">'
+            + '<summary style="cursor:pointer;padding:8px 12px;font-size:13px;font-weight:500;background:var(--surface-2)">' + esc(title) + '</summary>'
+            + '<pre style="margin:0;padding:12px;font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;word-break:break-all;overflow-x:auto;max-height:280px;overflow-y:auto">' + content + '</pre>'
+            + '</details>';
+    }
+
+    function kv(obj) {
+        return Object.entries(obj).map(([k, v]) => esc(k) + ': ' + esc(String(v))).join('\n');
+    }
+
+    function pretty(s) {
+        try { return esc(JSON.stringify(JSON.parse(s), null, 2)); } catch (e) { return esc(s); }
+    }
+
+    function esc(s) {
+        return String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     }
 
     /* ===== 渠道筛选（参考 ccLoad channels-filters.js） ===== */

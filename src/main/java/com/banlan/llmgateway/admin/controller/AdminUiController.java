@@ -38,6 +38,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class AdminUiController {
 
     private final AdminService adminService;
+    private final com.banlan.llmgateway.admin.service.ChannelTestService channelTestService;
 
     @GetMapping("/landing")
     public String landing() {
@@ -378,6 +379,19 @@ public class AdminUiController {
     @ResponseBody
     public Mono<Map<String, Object>> debugLogData(@PathVariable Long logId) {
         return adminService.getDebugLog(logId);
+    }
+
+    /**
+     * 测试渠道连通性. POST /admin/ui/api/channels/{id}/test  body: {model?, message?}.
+     * 走渠道原生协议发真实请求, 返回全透明的请求/响应过程 (参考 ccLoad channel test).
+     */
+    @PostMapping(value = "/api/channels/{id}/test", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> testChannel(@PathVariable Long id,
+                                                 @RequestBody(required = false) Map<String, String> body) {
+        String model = body != null ? body.get("model") : null;
+        String message = body != null ? body.get("message") : null;
+        return channelTestService.test(id, model, message);
     }
 
     // ===== Settings =====
