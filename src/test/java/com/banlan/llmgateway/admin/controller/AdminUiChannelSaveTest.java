@@ -1,0 +1,64 @@
+package com.banlan.llmgateway.admin.controller;
+
+import com.banlan.llmgateway.admin.service.AdminService;
+import com.banlan.llmgateway.infra.entity.Channel;
+import com.banlan.llmgateway.infra.entity.ModelMapping;
+import org.junit.jupiter.api.Test;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class AdminUiChannelSaveTest {
+
+    @Test
+    void updateChannel_savesFetchedModelsAndTheirMappings() {
+        RecordingAdminService service = new RecordingAdminService();
+        AdminUiController controller = new AdminUiController(service);
+        Channel channel = new Channel();
+        // models 由 @ModelAttribute 直接绑定（前端 name="models"）
+        channel.setModels("[\"LongCat-2.0\"]");
+
+        MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+        formData.add("modelMappingsJson",
+                "[{\"gatewayModel\":\"LongCat-2.0\",\"upstreamModel\":\"LongCat-2.0\",\"enabled\":1}]");
+        ServerWebExchange exchange = mock(ServerWebExchange.class);
+        when(exchange.getFormData()).thenReturn(Mono.just(formData));
+
+        String view = controller.updateChannel(12L, channel, exchange).block();
+
+        assertThat(view).isEqualTo("redirect:/admin/ui/channels");
+        assertThat(service.updatedChannel.getModels()).isEqualTo("[\"LongCat-2.0\"]");
+        assertThat(service.replacedMappings).singleElement().satisfies(mapping -> {
+            assertThat(mapping.getGatewayModel()).isEqualTo("LongCat-2.0");
+            assertThat(mapping.getUpstreamModel()).isEqualTo("LongCat-2.0");
+        });
+    }
+
+    private static class RecordingAdminService extends AdminService {
+        private Channel updatedChannel;
+        private List<ModelMapping> replacedMappings;
+
+        private RecordingAdminService() {
+            super(null, null, null, null, null, null, null);
+        }
+
+        @Override
+        public Mono<Channel> updateChannel(Long id, Channel channel) {
+            updatedChannel = channel;
+            return Mono.just(channel);
+        }
+
+        @Override
+        public Mono<Void> replaceModelMappings(Long channelId, List<ModelMapping> mappings) {
+            replacedMappings = mappings;
+            return Mono.empty();
+        }
+    }
+}

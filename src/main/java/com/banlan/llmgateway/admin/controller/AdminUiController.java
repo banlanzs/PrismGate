@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -181,29 +182,36 @@ public class AdminUiController {
 
     @PostMapping("/channels")
     public Mono<String> saveChannel(@ModelAttribute Channel channel,
-                                     @RequestParam(required = false) String modelMappingsJson,
-                                     @RequestParam(required = false) String modelsJson) {
-        // 保存渠道时同步存入上游模型列表
-        if (modelsJson != null && !modelsJson.isBlank()) {
-            channel.setModels(modelsJson);
-        }
-        return adminService.createChannel(channel)
-                .flatMap(savedChannel -> {
-                    if (modelMappingsJson != null && !modelMappingsJson.isBlank()) {
-                        return parseAndSaveMappings(savedChannel.getId(), modelMappingsJson);
-                    }
-                    return Mono.empty();
-                })
-                .thenReturn("redirect:/admin/ui/channels");
+                                     ServerWebExchange exchange) {
+        // models 直接由 @ModelAttribute 从表单 name="models" 绑入 Channel.models；
+        // modelMappingsJson 非 Channel 字段，须从 form body 读取（WebFlux 下 @RequestParam 不读 form body）。
+        return exchange.getFormData().flatMap(formData -> {
+            String modelMappingsJson = formData.getFirst("modelMappingsJson");
+            return adminService.createChannel(channel)
+                    .flatMap(savedChannel -> {
+                        if (modelMappingsJson != null && !modelMappingsJson.isBlank()) {
+                            return parseAndSaveMappings(savedChannel.getId(), modelMappingsJson);
+                        }
+                        return Mono.empty();
+                    })
+                    .thenReturn("redirect:/admin/ui/channels");
+        });
     }
 
     @PostMapping("/channels/{id}")
     public Mono<String> updateChannel(@PathVariable Long id, @ModelAttribute Channel channel,
-                                       @RequestParam(required = false) String modelsJson) {
-        if (modelsJson != null && !modelsJson.isBlank()) {
-            channel.setModels(modelsJson);
-        }
-        return adminService.updateChannel(id, channel).thenReturn("redirect:/admin/ui/channels");
+                                      ServerWebExchange exchange) {
+        return exchange.getFormData().flatMap(formData -> {
+            String modelMappingsJson = formData.getFirst("modelMappingsJson");
+            return adminService.updateChannel(id, channel)
+                    .flatMap(updated -> {
+                        if (modelMappingsJson != null && !modelMappingsJson.isBlank()) {
+                            return parseAndReplaceMappings(id, modelMappingsJson);
+                        }
+                        return Mono.empty();
+                    })
+                    .thenReturn("redirect:/admin/ui/channels");
+        });
     }
 
     @GetMapping("/channels/{id}/delete")
@@ -242,6 +250,16 @@ public class AdminUiController {
      * 解析前端提交的 modelMappingsJson, 批量创建映射.
      */
     private Mono<Void> parseAndSaveMappings(Long channelId, String json) {
+        List<ModelMapping> mappings = parseMappings(json);
+        return mappings == null ? Mono.empty() : adminService.batchCreateModelMappings(channelId, mappings);
+    }
+
+    private Mono<Void> parseAndReplaceMappings(Long channelId, String json) {
+        List<ModelMapping> mappings = parseMappings(json);
+        return mappings == null ? Mono.empty() : adminService.replaceModelMappings(channelId, mappings);
+    }
+
+    private List<ModelMapping> parseMappings(String json) {
         try {
             com.fasterxml.jackson.databind.JsonNode arr = new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
             if (arr.isArray()) {
@@ -253,12 +271,12 @@ public class AdminUiController {
                     m.setEnabled(node.has("enabled") ? node.get("enabled").asInt(1) : 1);
                     mappings.add(m);
                 }
-                return adminService.batchCreateModelMappings(channelId, mappings);
+                return mappings;
             }
         } catch (Exception e) {
             // 解析失败不影响渠道保存, 只 log
         }
-        return Mono.empty();
+        return null;
     }
 
     // ===== JSON API (供前端 AJAX 调用) =====
@@ -269,11 +287,15 @@ public class AdminUiController {
      */
     @GetMapping(value = "/api/fetch-models", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
-    public Mono<List<String>> fetchModels(@RequestParam String baseUrl,
-                                          @RequestParam(required = false) String apiKey,
-                                          @RequestParam String protocol,
-                                          @RequestParam(required = false) Long channelId) {
-        return adminService.fetchUpstreamModels(channelId, baseUrl, apiKey, protocol);
+    public Mono<Map<String, Object>> fetchModels(@RequestParam String baseUrl,
+                                                 @RequestParam(required = false) String apiKey,
+                                                 @RequestParam String protocol,
+                                                 @RequestParam(required = false) Long channelId) {
+        return adminService.fetchUpstreamModels(channelId, baseUrl, apiKey, protocol)
+                .map(models -> Map.<String, Object>of("success", true, "models", models))
+                .onErrorResume(error -> Mono.just(Map.of(
+                        "success", false,
+                        "error", "上游模型列表请求失败: " + error.getMessage())));
     }
 
     /**

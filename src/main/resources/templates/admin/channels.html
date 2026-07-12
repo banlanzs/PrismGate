@@ -115,7 +115,7 @@
             <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
         </div>
         <form method="post" action="/admin/ui/channels" onsubmit="return submitChannel('create')">
-            <input type="hidden" name="modelsJson" id="createModelsJson"/>
+            <input type="hidden" name="models" id="createModels"/>
             <input type="hidden" name="modelMappingsJson" id="createModelMappingsJson"/>
             <div class="modal-body">
                 <div class="grid-2">
@@ -185,7 +185,7 @@
         <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
     </div>
     <form id="editForm" method="post" action="/admin/ui/channels" onsubmit="return submitChannel('edit')">
-        <input type="hidden" name="modelsJson" id="editModelsJson"/>
+        <input type="hidden" name="models" id="editModels"/>
         <input type="hidden" name="modelMappingsJson" id="editModelMappingsJson"/>
         <div class="drawer-body">
             <div class="form-field">
@@ -326,7 +326,9 @@
             if (channelId) params.set('channelId', channelId);
             const resp = await fetch('/admin/ui/api/fetch-models?' + params.toString());
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
-            const models = await resp.json();
+            const result = await resp.json();
+            if (!result.success) throw new Error(result.error || '获取模型失败');
+            const models = result.models || [];
             if (models.length === 0) {
                 status.style.color = 'var(--warn)';
                 status.textContent = '上游未返回模型列表';
@@ -354,10 +356,11 @@
     }
 
     function submitChannel(mode) {
+        // models 直接绑到 Channel.models（@ModelAttribute）；modelMappingsJson 由 controller 从 form body 读取
         const formId = mode === 'edit' ? 'edit' : 'create';
         const container = mode === 'edit' ? document.getElementById('editForm') : document.querySelector('#create-channel-modal form');
         const checked = container.querySelectorAll('input[type=checkbox]:checked');
-        const modelsJsonEl = document.getElementById(formId + 'ModelsJson');
+        const modelsEl = document.getElementById(formId + 'Models');
         const mappingsJsonEl = document.getElementById(formId + 'ModelMappingsJson');
         if (checked.length > 0) {
             const mappings = [], modelsList = [];
@@ -370,10 +373,11 @@
                 else modelsList.push(cb.value);
                 mappings.push({ gatewayModel: gw, upstreamModel: upstream, enabled: 1 });
             });
-            modelsJsonEl.value = JSON.stringify(modelsList);
+            modelsEl.value = JSON.stringify(modelsList);
             mappingsJsonEl.value = JSON.stringify(mappings);
         } else {
-            modelsJsonEl.value = '';
+            // 编辑时若未勾选任何模型，不覆盖已有 models（留空 → 后端不写 null）
+            modelsEl.value = '';
             mappingsJsonEl.value = '';
         }
         return true;

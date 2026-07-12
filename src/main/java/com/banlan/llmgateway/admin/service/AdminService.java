@@ -22,6 +22,9 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -161,30 +164,52 @@ public class AdminService {
                 modelsUrl = cleanBase + "/v1/models";
             }
         }
+        String requestUrl = "GEMINI".equals(protocol)
+                ? modelsUrl + "?key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8)
+                : modelsUrl;
         log.info("fetchUpstreamModels: GET {} (protocol={})", modelsUrl, protocol);
         return webClient.get()
-                .uri(modelsUrl)
-                .header("Authorization", "Bearer " + apiKey)
+                .uri(URI.create(requestUrl))
+                .headers(headers -> {
+                    if ("ANTHROPIC".equals(protocol)) {
+                        headers.set("x-api-key", apiKey);
+                        headers.setBearerAuth(apiKey);
+                        headers.set("anthropic-version", "2023-06-01");
+                    } else if (!"GEMINI".equals(protocol)) {
+                        headers.setBearerAuth(apiKey);
+                    }
+                })
                 .retrieve()
                 .bodyToMono(JsonNode.class)
                 .map(json -> {
                     List<String> models = new ArrayList<>();
-                    JsonNode data = json.get("data");
-                    if (data != null && data.isArray()) {
-                        for (JsonNode m : data) {
-                            String id = m.has("id") ? m.get("id").asText() : null;
-                            if (id != null && !id.isBlank()) {
-                                models.add(id);
+                    JsonNode entries = "GEMINI".equals(protocol) ? json.get("models") : json.get("data");
+                    if (entries != null && entries.isArray()) {
+                        for (JsonNode entry : entries) {
+                            String model = extractModelName(entry);
+                            if (model != null && !model.isBlank() && !models.contains(model)) {
+                                models.add(model);
                             }
                         }
                     }
                     log.info("fetchUpstreamModels: 拉取到 {} 个模型", models.size());
                     return (List<String>) models;
-                })
-                .onErrorResume(e -> {
-                    log.warn("fetchUpstreamModels 失败: {}", e.getMessage());
-                    return Mono.just(List.of());
                 });
+    }
+
+    private static String extractModelName(JsonNode entry) {
+        String model = null;
+        if (entry.isTextual()) {
+            model = entry.asText();
+        } else if (entry.hasNonNull("id")) {
+            model = entry.get("id").asText();
+        } else if (entry.hasNonNull("name")) {
+            model = entry.get("name").asText();
+        }
+        if (model != null && model.startsWith("models/")) {
+            return model.substring("models/".length());
+        }
+        return model;
     }
 
     /** 编辑渠道时允许 Key 留空，改用数据库中该渠道已保存的原 Key。 */
@@ -217,6 +242,32 @@ public class AdminService {
                     m.setEnabled(1);
                 }
                 modelMappingMapper.insert(m);
+            }
+            List<String> models = mappings.stream()
+                    .map(ModelMapping::getUpstreamModel)
+                    .filter(value -> value != null && !value.isBlank())
+                    .distinct()
+                    .toList();
+            if (!models.isEmpty()) {
+                Channel channel = new Channel();
+                channel.setId(channelId);
+                channel.setModels(toJson(models));
+                channelMapper.updateById(channel);
+            }
+        }).subscribeOn(Schedulers.boundedElastic()).then();
+    }
+
+    /** 编辑渠道保存模型时，用当前勾选结果替换该渠道的模型映射；并同步 channel.models 避免列表展示丢失。 */
+    public Mono<Void> replaceModelMappings(Long channelId, List<ModelMapping> mappings) {
+        return Mono.fromRunnable(() -> {
+            modelMappingMapper.delete(new LambdaQueryWrapper<ModelMapping>()
+                    .eq(ModelMapping::getChannelId, channelId));
+            for (ModelMapping mapping : mappings) {
+                mapping.setChannelId(channelId);
+                if (mapping.getEnabled() == null) {
+                    mapping.setEnabled(1);
+                }
+                modelMappingMapper.insert(mapping);
             }
             List<String> models = mappings.stream()
                     .map(ModelMapping::getUpstreamModel)
