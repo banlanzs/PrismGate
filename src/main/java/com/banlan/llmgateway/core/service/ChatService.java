@@ -137,10 +137,12 @@ public class ChatService {
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordFailure(ctx.channel().getId(), code);
                                                             return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
-                                                        });
+                                                        })
+                                                        .doOnCancel(() -> recordCancellation(logId, startNano));
                                             }
                                             return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, logId,
-                                                    startNano, userId, userAgent, clientIp);
+                                                    startNano, userId, userAgent, clientIp)
+                                                    .doOnCancel(() -> recordCancellation(logId, startNano));
                                         });
                             }));
     }
@@ -209,10 +211,12 @@ public class ChatService {
                                                             }
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordFailure(ctx.channel().getId(), code);
-                                                        });
+                                                        })
+                                                        .doOnCancel(() -> recordCancellation(logId, startNano));
                                             }
                                             return streamCrossProtocol(ingressProto, egress, ctx, logId,
-                                                    startNano, userAgent, clientIp);
+                                                    startNano, userAgent, clientIp)
+                                                    .doOnCancel(() -> recordCancellation(logId, startNano));
                                         });
                             }));
     }
@@ -387,6 +391,12 @@ public class ChatService {
         if (usage != null && usage.getTotalTokens() != null && usage.getTotalTokens() > 0) {
             quotaService.addUsedTokens(userId, usage.getTotalTokens());
         }
+    }
+
+    /** 客户端断开或等待超时会触发 CANCEL，而不是 error；必须结束处理中日志。 */
+    private void recordCancellation(Long logId, long startNano) {
+        int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+        logService.logComplete(fail(logId, 499, "request cancelled by client", latency)).subscribe();
     }
 
     /** 响应是否含 tool_use (工具调用响应难复用, 不缓存). */

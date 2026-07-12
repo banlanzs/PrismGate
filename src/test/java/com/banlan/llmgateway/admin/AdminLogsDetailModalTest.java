@@ -17,6 +17,10 @@ class AdminLogsDetailModalTest {
         }
 
         assertThat(html).contains("class=\"modal log-detail-modal\"");
+        assertThat(html).containsPattern(
+                "(?s)<div class=\"modal-overlay\" id=\"log-detail-overlay\">\\s*"
+                        + "<section class=\"modal log-detail-modal\"");
+        assertThat(html).contains("id=\"copyTraceBtn\" data-toggle=\"copy\"");
         assertThat(html).doesNotContain("id=\"log-drawer-panel\"");
         assertThat(html).contains("请求头", "请求体", "响应头", "响应体");
         assertThat(html).contains("fmtHeaders(d.reqHeaders)", "fmtHeaders(d.respHeaders)");
