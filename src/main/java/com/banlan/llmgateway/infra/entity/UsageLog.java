@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
  *
  * 字段对照 reference/ccLoad 的 LogEntry (V6 扩展):
  *   status_code / message / is_streaming / first_byte_ms / api_key_hash / log_source / cost_multiplier
- * 缓存 token 细分 (cache_read/cache_creation/cache_5m/cache_1h) 暂不加 — IR UnifiedUsage 未拆分，加字段无数据源。
+ * 缓存 token 细分。
  */
 @Data
 @TableName("usage_log")
@@ -33,6 +33,8 @@ public class UsageLog {
     private Integer promptTokens;
     private Integer completionTokens;
     private Integer totalTokens;
+    private Integer cacheReadTokens;
+    private Integer cacheWriteTokens;
     private java.math.BigDecimal cost;        // W7 留 null, W8 接 model_price 算
     /** 渠道成本倍率快照 (默认 1)。 */
     private BigDecimal costMultiplier;
@@ -56,4 +58,3 @@ public class UsageLog {
     @TableField(exist = false)
     private DebugLog debugLog;
 }
-

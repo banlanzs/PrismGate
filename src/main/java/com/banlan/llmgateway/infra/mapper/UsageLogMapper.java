@@ -17,12 +17,12 @@ public interface UsageLogMapper extends BaseMapper<UsageLog> {
      */
     @Insert("<script>" +
             "INSERT INTO usage_log (user_id, channel_id, status_code, ingress_protocol, egress_protocol, " +
-            "gateway_model, upstream_model, prompt_tokens, completion_tokens, total_tokens, cost, cost_multiplier, " +
+            "gateway_model, upstream_model, prompt_tokens, completion_tokens, total_tokens, cache_read_tokens, cache_write_tokens, cost, cost_multiplier, " +
             "latency_ms, first_byte_ms, is_streaming, status, message, api_key_hash, log_source, " +
             "user_agent, client_ip, created_at) VALUES " +
             "<foreach collection='list' item='e' separator=','>" +
             "(#{e.userId}, #{e.channelId}, #{e.statusCode}, #{e.ingressProtocol}, #{e.egressProtocol}, " +
-            "#{e.gatewayModel}, #{e.upstreamModel}, #{e.promptTokens}, #{e.completionTokens}, #{e.totalTokens}, " +
+            "#{e.gatewayModel}, #{e.upstreamModel}, #{e.promptTokens}, #{e.completionTokens}, #{e.totalTokens}, #{e.cacheReadTokens}, #{e.cacheWriteTokens}, " +
             "#{e.cost}, #{e.costMultiplier}, #{e.latencyMs}, #{e.firstByteMs}, #{e.isStreaming}, " +
             "#{e.status}, #{e.message}, #{e.apiKeyHash}, #{e.logSource}, " +
             "#{e.userAgent}, #{e.clientIp}, #{e.createdAt})" +

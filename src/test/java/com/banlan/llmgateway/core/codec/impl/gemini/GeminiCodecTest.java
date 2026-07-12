@@ -101,6 +101,19 @@ class GeminiCodecTest {
     }
 
     @Test
+    void decodeUpstream_mapsCachedContentTokens() {
+        String upstream = """
+                {"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],
+                 "usageMetadata":{"promptTokenCount":258736,"candidatesTokenCount":3568,
+                 "totalTokenCount":262304,"cachedContentTokenCount":253167}}
+                """;
+        UnifiedUsage usage = codec.decodeUpstream(upstream).getUsage();
+
+        assertThat(usage.getCacheReadTokens()).isEqualTo(253167);
+        assertThat(usage.getCacheWriteTokens()).isZero();
+    }
+
+    @Test
     void encodeClient_buildsGeminiResponse() throws Exception {
         UnifiedChatResponse resp = UnifiedChatResponse.builder()
                 .message(UnifiedMessage.builder().role("assistant")

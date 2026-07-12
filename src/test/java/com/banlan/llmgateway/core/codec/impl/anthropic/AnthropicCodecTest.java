@@ -252,4 +252,46 @@ class AnthropicCodecTest {
         assertThat(block.get("input").isObject()).isTrue();
         assertThat(node.get("stop_reason").asText()).isEqualTo("tool_use");
     }
+
+    @Test
+    void decodeUpstream_mapsCacheUsageIntoTotalInput() {
+        String upstream = """
+                {
+                  "content": [{"type": "text", "text": "ok"}],
+                  "stop_reason": "end_turn",
+                  "usage": {
+                    "input_tokens": 2,
+                    "cache_read_input_tokens": 253167,
+                    "cache_creation_input_tokens": 5567,
+                    "output_tokens": 3568
+                  }
+                }
+                """;
+        UnifiedUsage usage = codec.decodeUpstream(upstream).getUsage();
+
+        assertThat(usage.getPromptTokens()).isEqualTo(258736);
+        assertThat(usage.getCompletionTokens()).isEqualTo(3568);
+        assertThat(usage.getTotalTokens()).isEqualTo(262304);
+        assertThat(usage.getCacheReadTokens()).isEqualTo(253167);
+        assertThat(usage.getCacheWriteTokens()).isEqualTo(5567);
+    }
+
+    @Test
+    void encodeClient_doesNotCountCacheTokensTwice() {
+        UnifiedChatResponse response = UnifiedChatResponse.builder()
+                .usage(UnifiedUsage.builder()
+                        .promptTokens(258736)
+                        .completionTokens(3568)
+                        .totalTokens(262304)
+                        .cacheReadTokens(253167)
+                        .cacheWriteTokens(5567)
+                        .build())
+                .build();
+
+        JsonNode usage = objectMapper.valueToTree(codec.encodeClient(response)).path("usage");
+
+        assertThat(usage.path("input_tokens").asInt()).isEqualTo(2);
+        assertThat(usage.path("cache_read_input_tokens").asInt()).isEqualTo(253167);
+        assertThat(usage.path("cache_creation_input_tokens").asInt()).isEqualTo(5567);
+    }
 }

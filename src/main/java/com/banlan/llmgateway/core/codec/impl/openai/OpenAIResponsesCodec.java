@@ -255,6 +255,8 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
                     .promptTokens(u.path("input_tokens").asInt(0))
                     .completionTokens(u.path("output_tokens").asInt(0))
                     .totalTokens(u.path("total_tokens").asInt(0))
+                    .cacheReadTokens(u.path("input_tokens_details").path("cached_tokens").asInt(0))
+                    .cacheWriteTokens(0)
                     .build();
         }
         return UnifiedChatResponse.builder()
@@ -308,6 +310,7 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
             usage.put("input_tokens", u.getPromptTokens() == null ? 0 : u.getPromptTokens());
             usage.put("output_tokens", u.getCompletionTokens() == null ? 0 : u.getCompletionTokens());
             usage.put("total_tokens", u.getTotalTokens() == null ? 0 : u.getTotalTokens());
+            usage.put("input_tokens_details", Map.of("cached_tokens", u.getCacheReadTokens() == null ? 0 : u.getCacheReadTokens()));
             body.put("usage", usage);
         }
         return body;
@@ -379,6 +382,8 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
                                 .promptTokens(u.path("input_tokens").asInt(0))
                                 .completionTokens(u.path("output_tokens").asInt(0))
                                 .totalTokens(u.path("total_tokens").asInt(0))
+                                .cacheReadTokens(u.path("input_tokens_details").path("cached_tokens").asInt(0))
+                                .cacheWriteTokens(0)
                                 .build();
                     }
                     String status = root.path("response").path("status").asText("completed");

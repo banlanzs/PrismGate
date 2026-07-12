@@ -75,6 +75,30 @@ class AnthropicStreamCodecTest {
                 .verifyComplete();
     }
 
+    @Test
+    void decodeUpstreamStream_mergesCacheUsageFromMessageStart() {
+        Flux<ServerSentEvent<String>> upstream = Flux.just(
+                sse("message_start", """
+                        {"type":"message_start","message":{"usage":{"input_tokens":2,
+                        "cache_read_input_tokens":253167,"cache_creation_input_tokens":5567}}}
+                        """),
+                sse("message_delta", """
+                        {"type":"message_delta","delta":{"stop_reason":"end_turn"},
+                        "usage":{"output_tokens":3568}}
+                        """));
+
+        StepVerifier.create(codec.decodeUpstreamStream(upstream))
+                .assertNext(chunk -> {
+                    UnifiedUsage usage = chunk.getUsage();
+                    assertThat(usage.getPromptTokens()).isEqualTo(258736);
+                    assertThat(usage.getCompletionTokens()).isEqualTo(3568);
+                    assertThat(usage.getTotalTokens()).isEqualTo(262304);
+                    assertThat(usage.getCacheReadTokens()).isEqualTo(253167);
+                    assertThat(usage.getCacheWriteTokens()).isEqualTo(5567);
+                })
+                .verifyComplete();
+    }
+
     private ServerSentEvent<String> sse(String event, String data) {
         return ServerSentEvent.<String>builder().event(event).data(data).build();
     }

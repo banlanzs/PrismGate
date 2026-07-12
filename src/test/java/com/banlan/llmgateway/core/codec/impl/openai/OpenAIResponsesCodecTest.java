@@ -254,6 +254,19 @@ class OpenAIResponsesCodecTest {
     }
 
     @Test
+    void decodeUpstream_mapsCachedInputTokens() {
+        String upstream = """
+                {"status":"completed","output":[],
+                 "usage":{"input_tokens":258736,"output_tokens":3568,"total_tokens":262304,
+                 "input_tokens_details":{"cached_tokens":253167}}}
+                """;
+        UnifiedUsage usage = codec.decodeUpstream(upstream).getUsage();
+
+        assertThat(usage.getCacheReadTokens()).isEqualTo(253167);
+        assertThat(usage.getCacheWriteTokens()).isZero();
+    }
+
+    @Test
     void decodeUpstream_reasoningItem_skipped() {
         // reasoning item 应被跳过 (不丢其他内容)
         String upstream = "{\"status\":\"completed\",\"output\":["

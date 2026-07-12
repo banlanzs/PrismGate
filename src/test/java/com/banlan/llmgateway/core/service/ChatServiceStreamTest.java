@@ -108,7 +108,9 @@ class ChatServiceStreamTest {
     @Test
     void anthropicPassthrough_capturesDebugLogForStreamingRequest() {
         String responseBody = "event: message_start\n"
-                + "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n"
+                + "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":253167,\"cache_creation_input_tokens\":5567,\"output_tokens\":0}}}\n\n"
+                + "event: message_delta\n"
+                + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3568}}\n\n"
                 + "event: message_stop\n"
                 + "data: {\"type\":\"message_stop\"}\n\n";
         AtomicReference<String> authorization = new AtomicReference<>();
@@ -170,6 +172,11 @@ class ChatServiceStreamTest {
         verify(logService, atLeastOnce()).logComplete(captor.capture());
         UsageLog completed = captor.getAllValues().get(captor.getAllValues().size() - 1);
         assertThat(completed.getDebugLog()).isNotNull();
+        assertThat(completed.getPromptTokens()).isEqualTo(258736);
+        assertThat(completed.getCompletionTokens()).isEqualTo(3568);
+        assertThat(completed.getTotalTokens()).isEqualTo(262304);
+        assertThat(completed.getCacheReadTokens()).isEqualTo(253167);
+        assertThat(completed.getCacheWriteTokens()).isEqualTo(5567);
         assertThat(new String(completed.getDebugLog().getReqBody()))
                 .contains("\"model\":\"upstream-model\"");
         assertThat(new String(completed.getDebugLog().getRespBody()))

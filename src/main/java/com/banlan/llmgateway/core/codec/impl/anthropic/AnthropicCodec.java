@@ -129,11 +129,15 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
         JsonNode u = root.path("usage");
         if (!u.isMissingNode() && !u.isNull()) {
             int inputTokens = u.path("input_tokens").asInt(0);
+            int cacheReadTokens = u.path("cache_read_input_tokens").asInt(0);
+            int cacheWriteTokens = u.path("cache_creation_input_tokens").asInt(0);
             int outputTokens = u.path("output_tokens").asInt(0);
             usage = UnifiedUsage.builder()
-                    .promptTokens(inputTokens)
+                    .promptTokens(inputTokens + cacheReadTokens + cacheWriteTokens)
                     .completionTokens(outputTokens)
-                    .totalTokens(inputTokens + outputTokens)
+                    .totalTokens(inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens)
+                    .cacheReadTokens(cacheReadTokens)
+                    .cacheWriteTokens(cacheWriteTokens)
                     .build();
         }
         return UnifiedChatResponse.builder()
@@ -256,7 +260,12 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
         if (resp.getUsage() != null) {
             UnifiedUsage u = resp.getUsage();
             Map<String, Object> usage = new LinkedHashMap<>();
-            usage.put("input_tokens", u.getPromptTokens() == null ? 0 : u.getPromptTokens());
+            int cacheReadTokens = u.getCacheReadTokens() == null ? 0 : u.getCacheReadTokens();
+            int cacheWriteTokens = u.getCacheWriteTokens() == null ? 0 : u.getCacheWriteTokens();
+            int promptTokens = u.getPromptTokens() == null ? 0 : u.getPromptTokens();
+            usage.put("input_tokens", Math.max(0, promptTokens - cacheReadTokens - cacheWriteTokens));
+            usage.put("cache_read_input_tokens", cacheReadTokens);
+            usage.put("cache_creation_input_tokens", cacheWriteTokens);
             usage.put("output_tokens", u.getCompletionTokens() == null ? 0 : u.getCompletionTokens());
             body.put("usage", usage);
         }
@@ -269,6 +278,8 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
     public Flux<UnifiedStreamChunk> decodeUpstreamStream(Flux<ServerSentEvent<String>> upstream) {
         Map<Integer, ToolStreamState> tools = new HashMap<>();
         AtomicReference<Integer> inputTokens = new AtomicReference<>(0);
+        AtomicReference<Integer> cacheReadTokens = new AtomicReference<>(0);
+        AtomicReference<Integer> cacheWriteTokens = new AtomicReference<>(0);
         return upstream.mapNotNull(sse -> {
             String data = sse.data();
             if (data == null || data.isBlank()) {
@@ -278,7 +289,10 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
             String type = root.path("type").asText(sse.event());
             switch (type) {
                 case "message_start":
-                    inputTokens.set(root.path("message").path("usage").path("input_tokens").asInt(0));
+                    JsonNode startUsage = root.path("message").path("usage");
+                    inputTokens.set(startUsage.path("input_tokens").asInt(0));
+                    cacheReadTokens.set(startUsage.path("cache_read_input_tokens").asInt(0));
+                    cacheWriteTokens.set(startUsage.path("cache_creation_input_tokens").asInt(0));
                     return null;
                 case "content_block_start":
                     JsonNode block = root.path("content_block");
@@ -315,9 +329,11 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                     return UnifiedStreamChunk.builder()
                             .finishReason(mapStopReason(root.path("delta").path("stop_reason").asText(null)))
                             .usage(UnifiedUsage.builder()
-                                    .promptTokens(inputTokens.get())
+                                    .promptTokens(inputTokens.get() + cacheReadTokens.get() + cacheWriteTokens.get())
                                     .completionTokens(outputTokens)
-                                    .totalTokens(inputTokens.get() + outputTokens)
+                                    .totalTokens(inputTokens.get() + cacheReadTokens.get() + cacheWriteTokens.get() + outputTokens)
+                                    .cacheReadTokens(cacheReadTokens.get())
+                                    .cacheWriteTokens(cacheWriteTokens.get())
                                     .build())
                             .build();
                 default:
@@ -429,8 +445,12 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
         delta.put("stop_reason", mapFinishReasonToAnthropic(finishReason));
         delta.put("stop_sequence", null);
         int outputTokens = usage == null || usage.getCompletionTokens() == null ? 0 : usage.getCompletionTokens();
+        int cacheReadTokens = usage == null || usage.getCacheReadTokens() == null ? 0 : usage.getCacheReadTokens();
+        int cacheWriteTokens = usage == null || usage.getCacheWriteTokens() == null ? 0 : usage.getCacheWriteTokens();
         return Map.of("type", "message_delta", "delta", delta,
-                "usage", Map.of("output_tokens", outputTokens));
+                "usage", Map.of("output_tokens", outputTokens,
+                        "cache_read_input_tokens", cacheReadTokens,
+                        "cache_creation_input_tokens", cacheWriteTokens));
     }
 
     private Object parseStreamToolInput(String input) {

@@ -137,6 +137,19 @@ class OpenAIChatCodecTest {
     }
 
     @Test
+    void decodeUpstream_mapsCachedPromptTokens() {
+        String upstream = """
+                {"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":258736,"completion_tokens":3568,"total_tokens":262304,
+                 "prompt_tokens_details":{"cached_tokens":253167}}}
+                """;
+        UnifiedUsage usage = codec.decodeUpstream(upstream).getUsage();
+
+        assertThat(usage.getCacheReadTokens()).isEqualTo(253167);
+        assertThat(usage.getCacheWriteTokens()).isZero();
+    }
+
+    @Test
     void decode_toolCalls_argumentsStringParsed() {
         // OpenAI tool_calls.arguments 是 JSON 字符串, decode 时二次解析成对象
         String body = "{\"model\":\"m\",\"messages\":[{\"role\":\"assistant\",\"tool_calls\":"

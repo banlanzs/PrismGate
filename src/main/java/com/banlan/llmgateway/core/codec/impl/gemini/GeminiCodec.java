@@ -220,6 +220,8 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                     .promptTokens(u.path("promptTokenCount").asInt(0))
                     .completionTokens(u.path("candidatesTokenCount").asInt(0))
                     .totalTokens(u.path("totalTokenCount").asInt(0))
+                    .cacheReadTokens(u.path("cachedContentTokenCount").asInt(0))
+                    .cacheWriteTokens(0)
                     .build();
         }
         return UnifiedChatResponse.builder()
@@ -245,6 +247,7 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
             usage.put("promptTokenCount", u.getPromptTokens() == null ? 0 : u.getPromptTokens());
             usage.put("candidatesTokenCount", u.getCompletionTokens() == null ? 0 : u.getCompletionTokens());
             usage.put("totalTokenCount", u.getTotalTokens() == null ? 0 : u.getTotalTokens());
+            usage.put("cachedContentTokenCount", u.getCacheReadTokens() == null ? 0 : u.getCacheReadTokens());
             body.put("usageMetadata", usage);
         }
         return body;
@@ -279,12 +282,21 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
             JsonNode candidate = root.path("candidates").path(0);
             String text = extractPartsText(candidate.path("content").path("parts"));
             String finishReason = mapFinishReasonFromGemini(candidate.path("finishReason").asText(null));
-            if ((text == null || text.isEmpty()) && finishReason == null) {
+            JsonNode u = root.path("usageMetadata");
+            UnifiedUsage usage = u.isMissingNode() || u.isNull() ? null : UnifiedUsage.builder()
+                    .promptTokens(u.path("promptTokenCount").asInt(0))
+                    .completionTokens(u.path("candidatesTokenCount").asInt(0))
+                    .totalTokens(u.path("totalTokenCount").asInt(0))
+                    .cacheReadTokens(u.path("cachedContentTokenCount").asInt(0))
+                    .cacheWriteTokens(0)
+                    .build();
+            if ((text == null || text.isEmpty()) && finishReason == null && usage == null) {
                 return null;
             }
             return UnifiedStreamChunk.builder()
                     .deltaText(text == null || text.isEmpty() ? null : text)
                     .finishReason(finishReason)
+                    .usage(usage)
                     .build();
         });
     }

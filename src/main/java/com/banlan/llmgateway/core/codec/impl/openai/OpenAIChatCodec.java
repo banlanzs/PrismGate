@@ -235,6 +235,8 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
                     .promptTokens(u.path("prompt_tokens").asInt(0))
                     .completionTokens(u.path("completion_tokens").asInt(0))
                     .totalTokens(u.path("total_tokens").asInt(0))
+                    .cacheReadTokens(u.path("prompt_tokens_details").path("cached_tokens").asInt(0))
+                    .cacheWriteTokens(0)
                     .build();
         }
         return UnifiedChatResponse.builder()
@@ -286,6 +288,7 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
             usage.put("prompt_tokens", u.getPromptTokens() == null ? 0 : u.getPromptTokens());
             usage.put("completion_tokens", u.getCompletionTokens() == null ? 0 : u.getCompletionTokens());
             usage.put("total_tokens", u.getTotalTokens() == null ? 0 : u.getTotalTokens());
+            usage.put("prompt_tokens_details", Map.of("cached_tokens", u.getCacheReadTokens() == null ? 0 : u.getCacheReadTokens()));
             body.put("usage", usage);
         }
         return body;
@@ -331,16 +334,25 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
                 return null; // [DONE] 终止标记由网关统一补, 上游的不传
             }
             JsonNode root = readTree(data);
+            JsonNode usageNode = root.path("usage");
+            UnifiedUsage usage = usageNode.isMissingNode() || usageNode.isNull() ? null : UnifiedUsage.builder()
+                    .promptTokens(usageNode.path("prompt_tokens").asInt(0))
+                    .completionTokens(usageNode.path("completion_tokens").asInt(0))
+                    .totalTokens(usageNode.path("total_tokens").asInt(0))
+                    .cacheReadTokens(usageNode.path("prompt_tokens_details").path("cached_tokens").asInt(0))
+                    .cacheWriteTokens(0)
+                    .build();
             JsonNode choice = root.path("choices").path(0);
             JsonNode delta = choice.path("delta");
             String text = delta.path("content").asText("");
             String finishReason = choice.path("finish_reason").asText(null);
-            if ((text == null || text.isEmpty()) && finishReason == null) {
+            if ((text == null || text.isEmpty()) && finishReason == null && usage == null) {
                 return null; // 空 chunk (如 role 声明) 跳过
             }
             return UnifiedStreamChunk.builder()
                     .deltaText(text == null || text.isEmpty() ? null : text)
                     .finishReason(finishReason)
+                    .usage(usage)
                     .build();
         });
     }

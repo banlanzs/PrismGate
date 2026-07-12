@@ -181,7 +181,7 @@ public class ChatService {
                                                         .doOnNext(sse -> {
                                                             firstByteNano.compareAndSet(null, System.nanoTime());
                                                             UnifiedUsage u = parseUsageFromStreamSse(sse, egress);
-                                                            if (u != null) usageRef.set(u);
+                                                            if (u != null) usageRef.updateAndGet(current -> mergeUsage(current, u));
                                                             appendDebugSse(debugResponse, sse);
                                                         })
                                                         .doOnComplete(() -> {
@@ -809,6 +809,8 @@ public class ChatService {
             log.setPromptTokens(usage.getPromptTokens());
             log.setCompletionTokens(usage.getCompletionTokens());
             log.setTotalTokens(usage.getTotalTokens());
+            log.setCacheReadTokens(usage.getCacheReadTokens());
+            log.setCacheWriteTokens(usage.getCacheWriteTokens());
         }
         return log;
     }
@@ -887,27 +889,62 @@ public class ChatService {
                 // Responses 流式 response.completed 事件里 usage 嵌在 response.usage
                 u = root.path("response").path("usage");
             }
-            return buildUsage(u, "input_tokens", "output_tokens", "total_tokens", null);
+            return buildUsage(u, "input_tokens", "output_tokens", "total_tokens",
+                    "input_tokens_details", "cached_tokens", null);
         }
         if (AnthropicCodec.PROTOCOL.equals(egressProto)) {
-            return buildUsage(root.path("usage"), "input_tokens", "output_tokens", null, null);
+            JsonNode u = root.path("usage");
+            if (u.isMissingNode() || u.isNull()) {
+                u = root.path("message").path("usage");
+            }
+            return buildUsage(u, "input_tokens", "output_tokens", null,
+                    "cache_read_input_tokens", null, "cache_creation_input_tokens");
         }
         if (GeminiCodec.PROTOCOL.equals(egressProto)) {
-            return buildUsage(root.path("usageMetadata"), "promptTokenCount", "candidatesTokenCount", "totalTokenCount", null);
+            return buildUsage(root.path("usageMetadata"), "promptTokenCount", "candidatesTokenCount", "totalTokenCount",
+                    "cachedContentTokenCount", null, null);
         }
         // OpenAI Chat 默认
-        return buildUsage(root.path("usage"), "prompt_tokens", "completion_tokens", "total_tokens", null);
+        return buildUsage(root.path("usage"), "prompt_tokens", "completion_tokens", "total_tokens",
+                "prompt_tokens_details", "cached_tokens", null);
     }
 
     /** 从 usage 节点按字段名提取；totalField 为 null 时 total = prompt + completion（Anthropic）. */
-    private UnifiedUsage buildUsage(JsonNode u, String promptField, String completionField, String totalField, Object ignore) {
+    private UnifiedUsage buildUsage(JsonNode u, String promptField, String completionField, String totalField,
+                                    String cacheReadField, String cacheReadChildField, String cacheWriteField) {
         if (u == null || u.isMissingNode() || u.isNull()) return null;
         int p = u.path(promptField).asInt(0);
+        int cacheRead = cacheReadChildField == null
+                ? u.path(cacheReadField).asInt(0)
+                : u.path(cacheReadField).path(cacheReadChildField).asInt(0);
+        int cacheWrite = cacheWriteField == null ? 0 : u.path(cacheWriteField).asInt(0);
         int c = u.path(completionField).asInt(0);
         int t = totalField != null ? u.path(totalField).asInt(0) : p + c;
         if (p == 0 && c == 0 && t == 0) return null;
+        boolean promptExcludesCache = cacheWriteField != null;
         return UnifiedUsage.builder()
-                .promptTokens(p).completionTokens(c).totalTokens(t)
+                .promptTokens(promptExcludesCache ? p + cacheRead + cacheWrite : p)
+                .completionTokens(c).totalTokens(promptExcludesCache ? p + cacheRead + cacheWrite + c : t)
+                .cacheReadTokens(cacheRead).cacheWriteTokens(cacheWrite)
+                .build();
+    }
+
+    private static UnifiedUsage mergeUsage(UnifiedUsage current, UnifiedUsage next) {
+        if (current == null) return next;
+        int prompt = next.getPromptTokens() != null && next.getPromptTokens() > 0
+                ? next.getPromptTokens() : Objects.requireNonNullElse(current.getPromptTokens(), 0);
+        int completion = next.getCompletionTokens() != null && next.getCompletionTokens() > 0
+                ? next.getCompletionTokens() : Objects.requireNonNullElse(current.getCompletionTokens(), 0);
+        int cacheRead = next.getCacheReadTokens() != null && next.getCacheReadTokens() > 0
+                ? next.getCacheReadTokens() : Objects.requireNonNullElse(current.getCacheReadTokens(), 0);
+        int cacheWrite = next.getCacheWriteTokens() != null && next.getCacheWriteTokens() > 0
+                ? next.getCacheWriteTokens() : Objects.requireNonNullElse(current.getCacheWriteTokens(), 0);
+        return UnifiedUsage.builder()
+                .promptTokens(prompt)
+                .completionTokens(completion)
+                .totalTokens(prompt + completion)
+                .cacheReadTokens(cacheRead)
+                .cacheWriteTokens(cacheWrite)
                 .build();
     }
 

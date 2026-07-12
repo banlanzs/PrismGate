@@ -16,4 +16,6 @@ public class UnifiedUsage {
     private Integer promptTokens;
     private Integer completionTokens;
     private Integer totalTokens;
+    private Integer cacheReadTokens;
+    private Integer cacheWriteTokens;
 }
