@@ -275,6 +275,9 @@
         form.protocol.value = ch.protocol || 'OPENAI_CHAT';
         form.baseUrl.value = ch.baseUrl || '';
         form.apiKey.value = '';
+        form.apiKey.placeholder = ch.apiKey
+            ? ch.apiKey + '（留空不修改）'
+            : '已保存，留空不修改';
         form.weight.value = ch.weight || 1;
         form.status.value = ch.status ?? 1;
         form.priority.value = ch.priority || 0;

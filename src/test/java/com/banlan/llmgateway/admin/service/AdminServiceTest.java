@@ -1,5 +1,7 @@
 package com.banlan.llmgateway.admin.service;
 
+import com.banlan.llmgateway.infra.entity.Channel;
+import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.AppUserMapper;
 import com.banlan.llmgateway.infra.mapper.ChannelMapper;
@@ -8,6 +10,7 @@ import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.LocalDateTime;
@@ -15,6 +18,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -41,5 +45,48 @@ class AdminServiceTest {
         assertThat(result).singleElement()
                 .extracting(UsageLog::getCreatedAt)
                 .isEqualTo(LocalDateTime.of(2026, 7, 11, 8, 30));
+    }
+
+    @Test
+    void listChannels_backfillsModelsFromMappingsAndMasksApiKey() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        ModelMappingMapper mappingMapper = mock(ModelMappingMapper.class);
+        Channel channel = new Channel();
+        channel.setId(12L);
+        channel.setApiKey("ak_2lu98F86K7SX50X3MA9c53r842c3u");
+        ModelMapping mapping = new ModelMapping();
+        mapping.setChannelId(12L);
+        mapping.setUpstreamModel("LongCat-2.0");
+        when(channelMapper.selectList(null)).thenReturn(List.of(channel));
+        when(mappingMapper.selectList(null)).thenReturn(List.of(mapping));
+
+        AdminService service = new AdminService(
+                channelMapper, mappingMapper, mock(AppUserMapper.class), mock(UsageLogMapper.class),
+                mock(DebugLogMapper.class), mock(SettingService.class), mock(WebClient.class));
+
+        Channel result = service.listChannels().block().getFirst();
+
+        assertThat(result.getModels()).isEqualTo("[\"LongCat-2.0\"]");
+        assertThat(result.getApiKey()).startsWith("ak_2l").endsWith("2c3u").contains("******");
+        assertThat(result.getApiKey()).doesNotContain("K7SX50X3MA9c53r84");
+    }
+
+    @Test
+    void updateChannel_doesNotOverwriteSavedKeyOrModelsWithBlankFields() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        AdminService service = new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class));
+        Channel update = new Channel();
+        update.setApiKey("");
+        update.setModels("");
+
+        service.updateChannel(12L, update).block();
+
+        ArgumentCaptor<Channel> captor = ArgumentCaptor.forClass(Channel.class);
+        verify(channelMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getApiKey()).isNull();
+        assertThat(captor.getValue().getModels()).isNull();
     }
 }

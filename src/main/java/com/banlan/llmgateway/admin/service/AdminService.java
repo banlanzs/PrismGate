@@ -14,6 +14,7 @@ import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -40,6 +41,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AdminService {
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private final ChannelMapper channelMapper;
     private final ModelMappingMapper modelMappingMapper;
     private final AppUserMapper appUserMapper;
@@ -51,7 +54,29 @@ public class AdminService {
     // ===== Channel =====
 
     public Mono<List<Channel>> listChannels() {
-        return Mono.fromCallable(() -> channelMapper.selectList(null))
+        return Mono.fromCallable(() -> {
+                    List<Channel> channels = channelMapper.selectList(null);
+                    Map<Long, List<String>> mappedModels = modelMappingMapper.selectList(null).stream()
+                            .filter(m -> m.getChannelId() != null && m.getUpstreamModel() != null
+                                    && !m.getUpstreamModel().isBlank())
+                            .collect(Collectors.groupingBy(
+                                    ModelMapping::getChannelId,
+                                    Collectors.mapping(ModelMapping::getUpstreamModel,
+                                            Collectors.collectingAndThen(Collectors.toList(), values ->
+                                                    values.stream().distinct().toList()))));
+                    for (Channel channel : channels) {
+                        if ((channel.getModels() == null || channel.getModels().isBlank())
+                                && mappedModels.containsKey(channel.getId())) {
+                            channel.setModels(toJson(mappedModels.get(channel.getId())));
+                            Channel repair = new Channel();
+                            repair.setId(channel.getId());
+                            repair.setModels(channel.getModels());
+                            channelMapper.updateById(repair);
+                        }
+                        channel.setApiKey(maskSecret(channel.getApiKey()));
+                    }
+                    return channels;
+                })
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
@@ -65,6 +90,12 @@ public class AdminService {
     public Mono<Channel> updateChannel(Long id, Channel channel) {
         return Mono.fromCallable(() -> {
             channel.setId(id);
+            if (channel.getApiKey() != null && channel.getApiKey().isBlank()) {
+                channel.setApiKey(null);
+            }
+            if (channel.getModels() != null && channel.getModels().isBlank()) {
+                channel.setModels(null);
+            }
             channelMapper.updateById(channel);
             return channel;
         }).subscribeOn(Schedulers.boundedElastic());
@@ -168,7 +199,34 @@ public class AdminService {
                 }
                 modelMappingMapper.insert(m);
             }
+            List<String> models = mappings.stream()
+                    .map(ModelMapping::getUpstreamModel)
+                    .filter(value -> value != null && !value.isBlank())
+                    .distinct()
+                    .toList();
+            if (!models.isEmpty()) {
+                Channel channel = new Channel();
+                channel.setId(channelId);
+                channel.setModels(toJson(models));
+                channelMapper.updateById(channel);
+            }
         }).subscribeOn(Schedulers.boundedElastic()).then();
+    }
+
+    private static String toJson(List<String> values) {
+        try {
+            return JSON.writeValueAsString(values);
+        } catch (Exception e) {
+            throw new IllegalStateException("failed to serialize channel models", e);
+        }
+    }
+
+    private static String maskSecret(String value) {
+        if (value == null || value.isBlank()) return null;
+        String trimmed = value.trim();
+        if (trimmed.length() <= 8) return "******";
+        int prefix = Math.min(5, trimmed.length() - 4);
+        return trimmed.substring(0, prefix) + "******" + trimmed.substring(trimmed.length() - 4);
     }
 
     // ===== User =====
