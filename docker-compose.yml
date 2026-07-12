@@ -1,28 +1,58 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   mysql:
     image: mysql:8.0
     container_name: llm-gateway-mysql
+    command:
+      - --max-connections=50
+      - --performance-schema=OFF
+      - --innodb-buffer-pool-size=128M
+      - --innodb-redo-log-capacity=64M
+      - --binlog-expire-logs-seconds=604800
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: llm_gateway
       TZ: Asia/Shanghai
     # 宿主 3307 避免与本地 scoop mysql 9.6 的 3306 冲突
     ports:
-      - "3307:3306"
+      - "127.0.0.1:3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    logging: *default-logging
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
       interval: 5s
       timeout: 5s
       retries: 20
+      start_period: 20s
 
   redis:
     image: redis:7-alpine
     container_name: llm-gateway-redis
+    command: redis-server --save "" --appendonly no --maxmemory 64mb --maxmemory-policy volatile-lru
     # 宿主 6380 避免与本地 redis 冲突
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 16777216
+          mode: 1777
+    restart: unless-stopped
+    mem_limit: 96m
+    cpus: 0.5
+    pids_limit: 64
+    logging: *default-logging
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -48,12 +78,28 @@ services:
       SPRING_DATASOURCE_PASSWORD: root
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_THYMELEAF_CACHE: "true"
+      MYBATIS_PLUS_CONFIGURATION_LOG_IMPL: org.apache.ibatis.logging.nologging.NoLoggingImpl
+      LOGGING_LEVEL_COM_BANLAN_LLMGATEWAY: info
+      JAVA_TOOL_OPTIONS: >-
+        -XX:MaxRAMPercentage=60.0
+        -XX:InitialRAMPercentage=20.0
+        -XX:+ExitOnOutOfMemoryError
       # 容器调上游走宿主 Clash 代理（容器 DNS 被 fake-ip 劫持，需走代理才能连公网上游）
       HTTPS_PROXY: http://host.docker.internal:7890
       HTTP_PROXY: http://host.docker.internal:7890
       NO_PROXY: localhost,127.0.0.1,mysql,redis
     ports:
       - "8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,exec
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 2.0
+    pids_limit: 256
+    stop_grace_period: 30s
+    logging: *default-logging
 
 volumes:
   mysql_data:
