@@ -20,7 +20,7 @@ class AdminUiChannelSaveTest {
     @Test
     void updateChannel_savesFetchedModelsAndTheirMappings() {
         RecordingAdminService service = new RecordingAdminService();
-        AdminUiController controller = new AdminUiController(service);
+        AdminUiController controller = new AdminUiController(service, null);
         Channel channel = new Channel();
         // models 由 @ModelAttribute 直接绑定（前端 name="models"）
         channel.setModels("[\"LongCat-2.0\"]");

@@ -22,7 +22,7 @@ import static org.mockito.Mockito.mock;
 class AdminUiControllerTest {
 
     private final TestAdminService adminService = new TestAdminService();
-    private final AdminUiController controller = new AdminUiController(adminService);
+    private final AdminUiController controller = new AdminUiController(adminService, null);
 
     @Test
     void logs_returnsDedicatedPage() {
