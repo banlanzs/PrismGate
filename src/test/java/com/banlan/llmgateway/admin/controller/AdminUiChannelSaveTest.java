@@ -83,12 +83,30 @@ class AdminUiChannelSaveTest {
         assertThat(service.replacedMappings).isEmpty();
     }
 
+    @Test
+    void updateChannelStatus_readsStatusFromFormBody() {
+        RecordingAdminService service = new RecordingAdminService();
+        AdminUiController controller = new AdminUiController(service, null);
+        MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+        formData.add("status", "0");
+        ServerWebExchange exchange = mock(ServerWebExchange.class);
+        when(exchange.getFormData()).thenReturn(Mono.just(formData));
+
+        String view = controller.updateChannelStatus(12L, exchange).block();
+
+        assertThat(view).isEqualTo("redirect:/admin/ui/channels");
+        assertThat(service.updatedStatusId).isEqualTo(12L);
+        assertThat(service.updatedStatus).isZero();
+    }
+
     private static class RecordingAdminService extends AdminService {
         private Channel createdChannel;
         private Long createdMappingsChannelId;
         private List<ModelMapping> createdMappings;
         private Channel updatedChannel;
         private List<ModelMapping> replacedMappings;
+        private Long updatedStatusId;
+        private Integer updatedStatus;
 
         private RecordingAdminService() {
             super(null, null, null, null, null, null, null, null);
@@ -118,6 +136,13 @@ class AdminUiChannelSaveTest {
         public Mono<Void> replaceModelMappings(Long channelId, List<ModelMapping> mappings) {
             replacedMappings = mappings;
             return Mono.empty();
+        }
+
+        @Override
+        public Mono<Channel> updateChannelStatus(Long id, Integer status) {
+            updatedStatusId = id;
+            updatedStatus = status;
+            return Mono.just(new Channel());
         }
     }
 }

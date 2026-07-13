@@ -39,6 +39,35 @@ class AdminTemplateStructureTest {
         assertThat(html).contains("onclick=\"fetchModels('create')\"");
     }
 
+    @Test
+    void channelStatus_isManagedFromListInsteadOfEditForm() throws Exception {
+        String html = readChannels();
+
+        assertThat(html).contains("/status");
+        assertThat(html).contains("启用").contains("禁用");
+        assertThat(html).doesNotContain("id=\"editStatus\"");
+    }
+
+    @Test
+    void users_exposeQuotaRangeUnlimitedModeAndEditAction() throws Exception {
+        String html = readTemplate("/templates/admin/users.html");
+
+        assertThat(html).contains("max=\"1000000000000\"");
+        assertThat(html).contains("id=\"createUnlimitedQuota\"");
+        assertThat(html).contains("id=\"edit-user-modal\"");
+        assertThat(html).contains("编辑");
+    }
+
+    @Test
+    void logs_exposePersistentColumnSettings() throws Exception {
+        String html = readTemplate("/templates/admin/logs.html");
+
+        assertThat(html).contains("id=\"log-column-modal\"");
+        assertThat(html).contains("data-log-column=\"channel\"");
+        assertThat(html).contains("localStorage.setItem('gw-log-columns'");
+        assertThat(html).contains("localStorage.getItem('gw-log-columns'");
+    }
+
     private String readLayout() throws Exception {
         try (var stream = getClass().getResourceAsStream("/templates/fragments/layout.html")) {
             assertThat(stream).isNotNull();
@@ -47,7 +76,11 @@ class AdminTemplateStructureTest {
     }
 
     private String readChannels() throws Exception {
-        try (var stream = getClass().getResourceAsStream("/templates/admin/channels.html")) {
+        return readTemplate("/templates/admin/channels.html");
+    }
+
+    private String readTemplate(String path) throws Exception {
+        try (var stream = getClass().getResourceAsStream(path)) {
             assertThat(stream).isNotNull();
             return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }

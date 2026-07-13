@@ -201,9 +201,26 @@ public class AdminUiController {
         return adminService.deleteChannel(id).thenReturn("redirect:/admin/ui/channels");
     }
 
+    @PostMapping("/channels/{id}/status")
+    public Mono<String> updateChannelStatus(@PathVariable Long id,
+                                            ServerWebExchange exchange) {
+        return exchange.getFormData().flatMap(formData -> {
+            String value = formData.getFirst("status");
+            Integer status = "1".equals(value) ? 1 : "0".equals(value) ? 0 : null;
+            return adminService.updateChannelStatus(id, status)
+                    .thenReturn("redirect:/admin/ui/channels");
+        });
+    }
+
     @PostMapping("/users")
     public Mono<String> saveUser(@ModelAttribute com.banlan.llmgateway.infra.entity.AppUser user) {
         return adminService.createUser(user).thenReturn("redirect:/admin/ui/users");
+    }
+
+    @PostMapping("/users/{id}")
+    public Mono<String> updateUser(@PathVariable Long id,
+                                   @ModelAttribute com.banlan.llmgateway.infra.entity.AppUser user) {
+        return adminService.updateUser(id, user).thenReturn("redirect:/admin/ui/users");
     }
 
     @GetMapping("/users/{id}/delete")

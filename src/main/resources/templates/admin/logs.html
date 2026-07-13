@@ -22,6 +22,9 @@
     .token-stat-main { font-weight:600; color:var(--text); }
     .token-stat-sub { margin-top:3px; color:var(--muted); font-size:11px; }
     .cache-stat { min-width:96px; font-family:var(--font-mono); font-size:12px; white-space:nowrap; }
+    .log-column-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 18px; }
+    .log-column-option { display:flex; align-items:center; gap:8px; font-size:13px; }
+    .log-column-option input { width:16px; height:16px; accent-color:var(--accent); }
 </style>
 
 <div class="app-shell">
@@ -106,6 +109,8 @@
                         <option value="200">200 条</option>
                         <option value="500">500 条</option>
                     </select>
+                    <button type="button" class="btn btn-ghost btn-sm" id="columnSettingsBtn"
+                            data-toggle="modal" data-target="#log-column-modal">列设置</button>
                 </div>
                 <span id="lastUpdated" style="font-size:12px;color:var(--muted);margin-left:auto">等待首次同步</span>
             </div>
@@ -117,22 +122,22 @@
                         <table class="data-table" style="min-width:1300px" id="logs-tbl">
                             <thead>
                                 <tr>
-                                    <th>时间</th>
-                                    <th>状态</th>
-                                    <th>Code</th>
-                                    <th>用户</th>
-                                    <th>渠道</th>
-                                    <th>模型</th>
-                                    <th>协议</th>
-                                    <th>耗时</th>
-                                    <th>首字节</th>
-                                    <th>流式</th>
-                                    <th>Token</th>
-                                    <th>读缓存</th>
-                                    <th>写缓存</th>
-                                    <th>消息</th>
-                                    <th>IP</th>
-                                    <th>成本</th>
+                                    <th data-log-column="time">时间</th>
+                                    <th data-log-column="status">状态</th>
+                                    <th data-log-column="code">Code</th>
+                                    <th data-log-column="user">用户</th>
+                                    <th data-log-column="channel">渠道</th>
+                                    <th data-log-column="model">模型</th>
+                                    <th data-log-column="protocol">协议</th>
+                                    <th data-log-column="latency">耗时</th>
+                                    <th data-log-column="firstByte">首字节</th>
+                                    <th data-log-column="streaming">流式</th>
+                                    <th data-log-column="tokens">Token</th>
+                                    <th data-log-column="cacheRead">读缓存</th>
+                                    <th data-log-column="cacheWrite">写缓存</th>
+                                    <th data-log-column="message">消息</th>
+                                    <th data-log-column="ip">IP</th>
+                                    <th data-log-column="cost">成本</th>
                                 </tr>
                             </thead>
                             <tbody id="logsBody"></tbody>
@@ -154,6 +159,40 @@
 
         </main>
     </div>
+</div>
+
+<!-- Log column settings -->
+<div class="modal-overlay" id="log-column-modal">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="log-column-title">
+        <div class="modal-header">
+            <h3 id="log-column-title">日志列设置</h3>
+            <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+            <div class="log-column-options">
+                <label class="log-column-option"><input type="checkbox" value="time" data-column-toggle disabled>时间（固定）</label>
+                <label class="log-column-option"><input type="checkbox" value="status" data-column-toggle disabled>状态（固定）</label>
+                <label class="log-column-option"><input type="checkbox" value="code" data-column-toggle>Code</label>
+                <label class="log-column-option"><input type="checkbox" value="user" data-column-toggle>用户</label>
+                <label class="log-column-option"><input type="checkbox" value="channel" data-column-toggle>渠道</label>
+                <label class="log-column-option"><input type="checkbox" value="model" data-column-toggle>模型</label>
+                <label class="log-column-option"><input type="checkbox" value="protocol" data-column-toggle>协议</label>
+                <label class="log-column-option"><input type="checkbox" value="latency" data-column-toggle>耗时</label>
+                <label class="log-column-option"><input type="checkbox" value="firstByte" data-column-toggle>首字节</label>
+                <label class="log-column-option"><input type="checkbox" value="streaming" data-column-toggle>流式</label>
+                <label class="log-column-option"><input type="checkbox" value="tokens" data-column-toggle>Token</label>
+                <label class="log-column-option"><input type="checkbox" value="cacheRead" data-column-toggle>读缓存</label>
+                <label class="log-column-option"><input type="checkbox" value="cacheWrite" data-column-toggle>写缓存</label>
+                <label class="log-column-option"><input type="checkbox" value="message" data-column-toggle>消息</label>
+                <label class="log-column-option"><input type="checkbox" value="ip" data-column-toggle>IP</label>
+                <label class="log-column-option"><input type="checkbox" value="cost" data-column-toggle>成本</label>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" id="resetColumnsBtn">全部显示</button>
+            <button type="button" class="btn btn-primary" id="saveColumnsBtn">应用</button>
+        </div>
+    </section>
 </div>
 
 <!-- Log detail modal -->
@@ -181,6 +220,27 @@
     let loading = false;
     let offset = 0;
     let total = 0;
+    const LOG_COLUMNS = ['time', 'status', 'code', 'user', 'channel', 'model', 'protocol',
+        'latency', 'firstByte', 'streaming', 'tokens', 'cacheRead', 'cacheWrite', 'message', 'ip', 'cost'];
+    const REQUIRED_LOG_COLUMNS = ['time', 'status'];
+
+    function loadVisibleColumns() {
+        try {
+            const stored = localStorage.getItem('gw-log-columns');
+            if (stored) {
+                const values = JSON.parse(stored).filter(column => LOG_COLUMNS.includes(column));
+                REQUIRED_LOG_COLUMNS.forEach(column => {
+                    if (!values.includes(column)) values.push(column);
+                });
+                return new Set(values);
+            }
+        } catch (e) {
+            // Ignore unavailable or invalid browser storage and use defaults.
+        }
+        return new Set(LOG_COLUMNS);
+    }
+
+    let visibleColumns = loadVisibleColumns();
 
     const tableBody = document.getElementById('logsBody');
     const emptyState = document.getElementById('logsEmpty');
@@ -195,6 +255,20 @@
     const refreshBtn = document.getElementById('refreshBtn');
     const prevPage = document.getElementById('prevPage');
     const nextPage = document.getElementById('nextPage');
+
+    function applyColumnVisibility() {
+        LOG_COLUMNS.forEach(column => {
+            document.querySelectorAll('[data-log-column="' + column + '"]').forEach(element => {
+                element.hidden = !visibleColumns.has(column);
+            });
+        });
+    }
+
+    function syncColumnSettings() {
+        document.querySelectorAll('[data-column-toggle]').forEach(input => {
+            input.checked = visibleColumns.has(input.value);
+        });
+    }
 
     function escapeHtml(v) {
         return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
@@ -293,40 +367,41 @@
             const cacheReadTokens = Number(log.cacheReadTokens) || 0;
             const cacheWriteTokens = Number(log.cacheWriteTokens) || 0;
             return `<tr class="${isNew ? 'log-new' : ''}" style="cursor:pointer" onclick="openDetail(${JSON.stringify(log).replace(/"/g,'&quot;')})">
-                <td style="font-family:var(--font-mono);font-size:12px;white-space:nowrap">${fmtTime(log.createdAt)}</td>
-                <td><span class="badge ${st.cls}"><span class="dot"></span>${st.text}</span></td>
-                <td>${codeBadge(log.statusCode)}</td>
-                <td style="font-family:var(--font-mono);font-size:12px">${escapeHtml(log.userId ?? '-')}</td>
-                <td style="font-size:12px">${escapeHtml(ch)}</td>
-                <td style="max-width:160px">
+                <td data-log-column="time" style="font-family:var(--font-mono);font-size:12px;white-space:nowrap">${fmtTime(log.createdAt)}</td>
+                <td data-log-column="status"><span class="badge ${st.cls}"><span class="dot"></span>${st.text}</span></td>
+                <td data-log-column="code">${codeBadge(log.statusCode)}</td>
+                <td data-log-column="user" style="font-family:var(--font-mono);font-size:12px">${escapeHtml(log.userId ?? '-')}</td>
+                <td data-log-column="channel" style="font-size:12px">${escapeHtml(ch)}</td>
+                <td data-log-column="model" style="max-width:160px">
                     <div class="log-model-main" title="${escapeHtml(log.gatewayModel)}">${escapeHtml(log.gatewayModel || '-')}</div>
                     ${modelChanged ? `<div class="log-model-upstream" title="${escapeHtml(log.upstreamModel)}">→ ${escapeHtml(log.upstreamModel)}</div>` : ''}
                 </td>
-                <td style="font-size:12px">
+                <td data-log-column="protocol" style="font-size:12px">
                     <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.ingressProtocol || '-')}</span>
                     <span style="color:var(--muted);font-size:10px">→</span>
                     <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.egressProtocol || '-')}</span>
                 </td>
-                <td style="font-family:var(--font-mono);font-size:12px;color:${latencyColor(log.latencyMs)}">${fmtSeconds(log.latencyMs)}</td>
-                <td style="font-family:var(--font-mono);font-size:12px">${fmtSeconds(log.firstByteMs)}</td>
-                <td style="font-size:11px">${log.isStreaming === 1 ? '<span class="badge healthy" style="font-size:10px;padding:1px 5px">stream</span>' : '<span style="color:var(--muted)">-</span>'}</td>
-                <td class="token-stat">
+                <td data-log-column="latency" style="font-family:var(--font-mono);font-size:12px;color:${latencyColor(log.latencyMs)}">${fmtSeconds(log.latencyMs)}</td>
+                <td data-log-column="firstByte" style="font-family:var(--font-mono);font-size:12px">${fmtSeconds(log.firstByteMs)}</td>
+                <td data-log-column="streaming" style="font-size:11px">${log.isStreaming === 1 ? '<span class="badge healthy" style="font-size:10px;padding:1px 5px">stream</span>' : '<span style="color:var(--muted)">-</span>'}</td>
+                <td data-log-column="tokens" class="token-stat">
                     <div class="token-stat-main">总计：${fmtTokens(totalTokens)}</div>
                     <div class="token-stat-sub">输入：${fmtTokens(promptTokens)} | 输出：${fmtTokens(completionTokens)}</div>
                 </td>
-                <td class="cache-stat">
+                <td data-log-column="cacheRead" class="cache-stat">
                     <div class="token-stat-main">${fmtTokens(cacheReadTokens)}</div>
                     <div class="token-stat-sub">${tokenRate(cacheReadTokens, promptTokens)}%命中</div>
                 </td>
-                <td class="cache-stat">
+                <td data-log-column="cacheWrite" class="cache-stat">
                     <div class="token-stat-main">${fmtTokens(cacheWriteTokens)}</div>
                     <div class="token-stat-sub">${tokenRate(cacheWriteTokens, promptTokens)}%写入</div>
                 </td>
-                <td class="msg-cell" title="${escapeHtml(msg)}">${escapeHtml(msg || '-')}</td>
-                <td style="font-size:11px;color:var(--muted)">${escapeHtml(log.clientIp || '-')}</td>
-                <td style="font-family:var(--font-mono);font-size:12px">${cost}</td>
+                <td data-log-column="message" class="msg-cell" title="${escapeHtml(msg)}">${escapeHtml(msg || '-')}</td>
+                <td data-log-column="ip" style="font-size:11px;color:var(--muted)">${escapeHtml(log.clientIp || '-')}</td>
+                <td data-log-column="cost" style="font-family:var(--font-mono);font-size:12px">${cost}</td>
             </tr>`;
         }).join('');
+        applyColumnVisibility();
     }
 
     function openDetail(log) {
@@ -507,6 +582,19 @@
         if (!paused) loadLogs(true);
     });
     refreshBtn.addEventListener('click', () => loadLogs(true));
+    document.getElementById('columnSettingsBtn').addEventListener('click', syncColumnSettings);
+    document.getElementById('resetColumnsBtn').addEventListener('click', () => {
+        document.querySelectorAll('[data-column-toggle]').forEach(input => input.checked = true);
+    });
+    document.getElementById('saveColumnsBtn').addEventListener('click', () => {
+        visibleColumns = new Set(
+            Array.from(document.querySelectorAll('[data-column-toggle]:checked')).map(input => input.value)
+        );
+        REQUIRED_LOG_COLUMNS.forEach(column => visibleColumns.add(column));
+        localStorage.setItem('gw-log-columns', JSON.stringify(Array.from(visibleColumns)));
+        applyColumnVisibility();
+        GW.closeOverlay(document.getElementById('log-column-modal'));
+    });
     searchInput.addEventListener('input', () => renderLogs(new Set()));
     statusFilter.addEventListener('change', resetAndLoad);
     streamFilter.addEventListener('change', resetAndLoad);
@@ -524,6 +612,7 @@
         loadLogs(true);
     });
 
+    applyColumnVisibility();
     loadLogs(true);
     setInterval(() => loadLogs(false), 3000);
 </script>

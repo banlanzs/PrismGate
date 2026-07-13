@@ -1,6 +1,7 @@
 package com.banlan.llmgateway.admin.service;
 
 import com.banlan.llmgateway.infra.entity.Channel;
+import com.banlan.llmgateway.infra.entity.AppUser;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.AppUserMapper;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
@@ -144,5 +146,73 @@ class AdminServiceTest {
 
         assertThat(result).containsExactly("LongCat-2.0");
         assertThat(usedKey.get()).isEqualTo("saved-key");
+    }
+
+    @Test
+    void updateChannelStatus_updatesOnlyStatus() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        AdminService service = serviceWith(channelMapper, mock(AppUserMapper.class));
+
+        service.updateChannelStatus(12L, 0).block();
+
+        ArgumentCaptor<Channel> captor = ArgumentCaptor.forClass(Channel.class);
+        verify(channelMapper).updateById(captor.capture());
+        assertThat(captor.getValue()).satisfies(channel -> {
+            assertThat(channel.getId()).isEqualTo(12L);
+            assertThat(channel.getStatus()).isZero();
+            assertThat(channel.getName()).isNull();
+            assertThat(channel.getApiKey()).isNull();
+        });
+    }
+
+    @Test
+    void createUser_acceptsZeroAsUnlimitedQuota() {
+        AppUserMapper userMapper = mock(AppUserMapper.class);
+        AdminService service = serviceWith(mock(ChannelMapper.class), userMapper);
+        AppUser user = new AppUser();
+        user.setQuotaToken(0L);
+
+        service.createUser(user).block();
+
+        ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
+        verify(userMapper).insert(captor.capture());
+        assertThat(captor.getValue().getQuotaToken()).isZero();
+    }
+
+    @Test
+    void createUser_rejectsQuotaAboveSupportedRange() {
+        AdminService service = serviceWith(mock(ChannelMapper.class), mock(AppUserMapper.class));
+        AppUser user = new AppUser();
+        user.setQuotaToken(AdminService.MAX_QUOTA_TOKEN + 1);
+
+        assertThatThrownBy(() -> service.createUser(user).block())
+                .hasMessageContaining("quotaToken");
+    }
+
+    @Test
+    void updateUser_doesNotOverwriteApiKeyWhenBlankAndRejectsNegativeQuota() {
+        AppUserMapper userMapper = mock(AppUserMapper.class);
+        AdminService service = serviceWith(mock(ChannelMapper.class), userMapper);
+        AppUser user = new AppUser();
+        user.setApiKey(" ");
+        user.setQuotaToken(10L);
+
+        service.updateUser(7L, user).block();
+
+        ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
+        verify(userMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getApiKey()).isNull();
+
+        AppUser invalid = new AppUser();
+        invalid.setQuotaToken(-1L);
+        assertThatThrownBy(() -> service.updateUser(7L, invalid).block())
+                .hasMessageContaining("quotaToken");
+    }
+
+    private static AdminService serviceWith(ChannelMapper channelMapper, AppUserMapper appUserMapper) {
+        return new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), appUserMapper,
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class), null);
     }
 }

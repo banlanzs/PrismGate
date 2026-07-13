@@ -12,6 +12,7 @@ import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
 import com.banlan.llmgateway.gateway.filter.AuthFilter;
+import com.banlan.llmgateway.gateway.exception.GatewayException;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -46,6 +47,7 @@ import java.util.stream.Collectors;
 public class AdminService {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    public static final long MAX_QUOTA_TOKEN = 1_000_000_000_000L;
 
     private final ChannelMapper channelMapper;
     private final ModelMappingMapper modelMappingMapper;
@@ -101,6 +103,21 @@ public class AdminService {
             if (channel.getModels() != null && channel.getModels().isBlank()) {
                 channel.setModels(null);
             }
+            channelMapper.updateById(channel);
+            return channel;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    public Mono<Channel> updateChannelStatus(Long id, Integer status) {
+        if (status == null || (status != 0 && status != 1)) {
+            return Mono.error(new GatewayException(
+                    400, "invalid_request_error", "invalid_channel_status",
+                    "status must be 0 or 1"));
+        }
+        return Mono.fromCallable(() -> {
+            Channel channel = new Channel();
+            channel.setId(id);
+            channel.setStatus(status);
             channelMapper.updateById(channel);
             return channel;
         }).subscribeOn(Schedulers.boundedElastic());
@@ -305,6 +322,7 @@ public class AdminService {
             if (user.getQuotaToken() == null) {
                 user.setQuotaToken(1_000_000L);
             }
+            validateQuota(user.getQuotaToken());
             if (user.getStatus() == null) {
                 user.setStatus(1);
             }
@@ -318,11 +336,23 @@ public class AdminService {
     public Mono<AppUser> updateUser(Long id, AppUser user) {
         return Mono.fromCallable(() -> {
             user.setId(id);
+            if (user.getApiKey() != null && user.getApiKey().isBlank()) {
+                user.setApiKey(null);
+            }
+            validateQuota(user.getQuotaToken());
             appUserMapper.updateById(user);
             // 更新可能改了 api_key/状态：立即失效 AuthFilter 缓存（Codex P1 修复）
             invalidateAuthCache();
             return user;
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private static void validateQuota(Long quotaToken) {
+        if (quotaToken != null && (quotaToken < 0 || quotaToken > MAX_QUOTA_TOKEN)) {
+            throw new GatewayException(
+                    400, "invalid_request_error", "invalid_quota",
+                    "quotaToken must be between 0 and " + MAX_QUOTA_TOKEN);
+        }
     }
 
     public Mono<Void> deleteUser(Long id) {

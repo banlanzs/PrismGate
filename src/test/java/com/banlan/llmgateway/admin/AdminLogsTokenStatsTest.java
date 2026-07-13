@@ -17,9 +17,9 @@ class AdminLogsTokenStatsTest {
         }
 
         assertThat(html)
-                .contains("<th>Token</th>")
-                .contains("<th>读缓存</th>")
-                .contains("<th>写缓存</th>")
+                .contains("<th data-log-column=\"tokens\">Token</th>")
+                .contains("<th data-log-column=\"cacheRead\">读缓存</th>")
+                .contains("<th data-log-column=\"cacheWrite\">写缓存</th>")
                 .contains("cacheReadTokens")
                 .contains("cacheWriteTokens")
                 .contains("总计：")

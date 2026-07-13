@@ -51,13 +51,18 @@
                                             <button class="copy-btn" data-toggle="copy" th:data-copy="${u.apiKey}" title="复制完整密钥">⧉</button>
                                         </span>
                                     </td>
-                                    <td style="font-family:var(--font-mono);font-size:13px" th:text="${u.quotaToken != null ? #numbers.formatInteger(u.quotaToken, 0, 'COMMA') : '-'}">0</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px"
+                                        th:text="${u.quotaToken == null or u.quotaToken <= 0 ? '无限' : #numbers.formatInteger(u.quotaToken, 0, 'COMMA')}">0</td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${u.usedToken != null ? #numbers.formatInteger(u.usedToken, 0, 'COMMA') : '0'}">0</td>
                                     <td>
                                         <span class="badge healthy" th:if="${u.status == 1}"><span class="dot"></span>启用</span>
                                         <span class="badge disabled" th:if="${u.status != 1}"><span class="dot"></span>禁用</span>
                                     </td>
                                     <td>
+                                        <button type="button" class="btn btn-ghost btn-sm"
+                                                th:data-id="${u.id}" th:data-username="${u.username}"
+                                                th:data-quota="${u.quotaToken}" th:data-status="${u.status}"
+                                                onclick="openEditUser(this)">编辑</button>
                                         <form th:action="@{/admin/ui/users/{id}/delete(id=${u.id})}" method="get" style="display:inline"
                                               onsubmit="return confirm('确定删除此用户？')">
                                             <button class="btn btn-ghost btn-sm" style="color:var(--danger)" type="submit">删除</button>
@@ -80,7 +85,7 @@
                         <h3>新建用户</h3>
                         <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
                     </div>
-                    <form method="post" action="/admin/ui/users">
+                    <form method="post" action="/admin/ui/users" onsubmit="prepareQuota('create')">
                         <div class="modal-body">
                             <div class="form-field">
                                 <label>用户名 <span style="color:var(--danger)">*</span></label>
@@ -94,7 +99,15 @@
                             <div class="grid-2">
                                 <div class="form-field">
                                     <label>配额 (Token)</label>
-                                    <input type="number" name="quotaToken" value="1000000">
+                                    <input type="number" name="quotaToken" id="createQuotaToken"
+                                           value="1000000" min="1" max="1000000000000" required>
+                                    <div class="help">可分配范围：1 ~ 1,000,000,000,000 Token</div>
+                                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500">
+                                        <input type="checkbox" id="createUnlimitedQuota"
+                                               onchange="toggleUnlimitedQuota('create')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        无限额度
+                                    </label>
                                 </div>
                                 <div class="form-field">
                                     <label>状态</label>
@@ -113,9 +126,91 @@
                 </div>
             </div>
 
+            <!-- Edit user modal -->
+            <div class="modal-overlay" id="edit-user-modal">
+                <div class="modal">
+                    <div class="modal-header">
+                        <h3>编辑用户</h3>
+                        <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
+                    </div>
+                    <form method="post" id="editUserForm" onsubmit="prepareQuota('edit')">
+                        <div class="modal-body">
+                            <div class="form-field">
+                                <label>用户名 <span style="color:var(--danger)">*</span></label>
+                                <input type="text" name="username" id="editUsername" required>
+                            </div>
+                            <div class="grid-2">
+                                <div class="form-field">
+                                    <label>配额 (Token)</label>
+                                    <input type="number" name="quotaToken" id="editQuotaToken"
+                                           min="1" max="1000000000000" required>
+                                    <div class="help">可分配范围：1 ~ 1,000,000,000,000 Token</div>
+                                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500">
+                                        <input type="checkbox" id="editUnlimitedQuota"
+                                               onchange="toggleUnlimitedQuota('edit')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        无限额度
+                                    </label>
+                                </div>
+                                <div class="form-field">
+                                    <label>状态</label>
+                                    <select name="status" id="editUserStatus">
+                                        <option value="1">启用</option>
+                                        <option value="0">禁用</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-ghost" data-toggle="close">取消</button>
+                            <button type="submit" class="btn btn-primary">保存修改</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
         </main>
     </div>
 </div>
 <script th:src="@{/js/app.js}"></script>
+<script>
+    function toggleUnlimitedQuota(mode) {
+        const input = document.getElementById(mode + 'QuotaToken');
+        const unlimited = document.getElementById(mode + 'UnlimitedQuota').checked;
+        if (unlimited) {
+            input.dataset.previousValue = input.value || '1000000';
+            input.value = '0';
+            input.readOnly = true;
+            input.removeAttribute('min');
+        } else {
+            input.value = input.dataset.previousValue || '1000000';
+            input.readOnly = false;
+            input.min = '1';
+        }
+    }
+
+    function prepareQuota(mode) {
+        if (document.getElementById(mode + 'UnlimitedQuota').checked) {
+            document.getElementById(mode + 'QuotaToken').value = '0';
+        }
+    }
+
+    function openEditUser(button) {
+        const quota = Number(button.dataset.quota || 0);
+        const form = document.getElementById('editUserForm');
+        form.action = '/admin/ui/users/' + button.dataset.id;
+        document.getElementById('editUsername').value = button.dataset.username || '';
+        document.getElementById('editUserStatus').value = button.dataset.status || '1';
+        const quotaInput = document.getElementById('editQuotaToken');
+        const unlimited = document.getElementById('editUnlimitedQuota');
+        unlimited.checked = quota <= 0;
+        quotaInput.value = quota <= 0 ? '0' : String(quota);
+        quotaInput.dataset.previousValue = quota > 0 ? String(quota) : '1000000';
+        quotaInput.readOnly = quota <= 0;
+        if (quota <= 0) quotaInput.removeAttribute('min');
+        else quotaInput.min = '1';
+        GW.openOverlay('#edit-user-modal');
+    }
+</script>
 </body>
 </html>
