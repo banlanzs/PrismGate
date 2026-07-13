@@ -64,7 +64,7 @@ class AdminUiChannelSaveTest {
         private List<ModelMapping> replacedMappings;
 
         private RecordingAdminService() {
-            super(null, null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, null);
         }
 
         @Override

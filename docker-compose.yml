@@ -89,6 +89,9 @@ services:
       HTTPS_PROXY: http://host.docker.internal:7890
       HTTP_PROXY: http://host.docker.internal:7890
       NO_PROXY: localhost,127.0.0.1,mysql,redis
+      # Admin UI Basic Auth（未设则 UI 无保护，仅本地演示用）
+      ADMIN_UI_USER: admin
+      ADMIN_UI_PASSWORD: changeme
     ports:
       - "8080:8080"
     read_only: true

@@ -11,11 +11,16 @@ import reactor.core.scheduler.Schedulers;
 /**
  * 用户 token 配额：检查 quota_token 是否耗尽 + 累加 used_token。
  *
- * 语义约定：
+ * <p>语义约定：
  *   - quota_token &lt;= 0（或 null）视为不限额；
  *   - quota_token &gt; 0 时，used_token &gt;= quota_token 即耗尽，拒绝新请求。
  * 累加走原子 SQL（used_token = used_token + n），fire-and-forget，不阻塞主链路。
  * DB 异常降级放行（与 RateLimiter 一致，不因治理组件故障阻断业务）。
+ *
+ * <p><b>已知限制 — 软配额（TOCTOU）</b>：{@code hasQuota} 先查再由 {@code addUsedTokens} 后扣，
+ * 并发高峰下可能短暂超额（两个请求同时通过检查，都完成后 used 超 quota）。
+ * 生产环境需改为原子预扣：{@code UPDATE app_user SET used_token = used_token + ? WHERE id = ? AND used_token + ? <= quota_token}，
+ * 单条 SQL 保证一致性。当前 MVP 单机部署，软限制可接受。
  */
 @Slf4j
 @Service

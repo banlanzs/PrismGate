@@ -37,6 +37,8 @@ public class RateLimiter {
 
     private DefaultRedisScript<Long> script;
     private final AtomicLong memberCounter = new AtomicLong(0);
+    /** Redis 降级放行累计次数 (P1-4: 监控告警用, 首次抬到 ERROR)。 */
+    private final AtomicLong degradeCount = new AtomicLong(0);
 
     @PostConstruct
     public void init() {
@@ -63,7 +65,13 @@ public class RateLimiter {
                 .map(result -> result != null && result == 1L)
                 .defaultIfEmpty(true)  // Redis 异常时放行 (降级, 不阻断业务)
                 .onErrorResume(e -> {
-                    log.warn("rate limit check failed, allow: {}", e.getMessage());
+                    // P1-4: 首次降级抬到 ERROR (触发告警), 后续走 warn 降噪
+                    long count = degradeCount.incrementAndGet();
+                    if (count == 1L) {
+                        log.error("rate limit degraded (REDIS DOWN): {}", e.toString());
+                    } else {
+                        log.warn("rate limit degrade #{}: {}", count, e.getMessage());
+                    }
                     return Mono.just(true);
                 });
     }

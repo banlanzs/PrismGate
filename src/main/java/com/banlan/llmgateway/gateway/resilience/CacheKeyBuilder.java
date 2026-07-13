@@ -17,10 +17,11 @@ import java.util.List;
 @Component
 public class CacheKeyBuilder {
 
-    /** 构造缓存 key: model + messages + config + tools 的 SHA-256. */
-    public String build(UnifiedChatRequest req) {
+    /** 构造缓存 key: channelId + model + messages + config + tools 内容的 SHA-256. */
+    public String build(UnifiedChatRequest req, Long channelId) {
         StringBuilder sb = new StringBuilder();
-        sb.append("v1:");             // 版本前缀, 缓存格式变更时换
+        sb.append("v2:");             // 版本前缀, v2 加 channelId + tools 内容
+        sb.append(channelId != null ? channelId : "null").append("|");
         sb.append(nullToEmpty(req.getModel())).append("|");
 
         if (req.getMessages() != null) {
@@ -30,6 +31,7 @@ public class CacheKeyBuilder {
                     for (UnifiedContent c : m.getContents()) {
                         sb.append(nullToEmpty(c.getType())).append(",");
                         sb.append(nullToEmpty(c.getText())).append(",");
+                        sb.append(nullToEmpty(c.getToolName())).append(",");
                     }
                 }
                 sb.append("|");
@@ -44,8 +46,11 @@ public class CacheKeyBuilder {
             }
         }
         if (req.getTools() != null && !req.getTools().isEmpty()) {
-            // 工具调用响应含 tool_use 不缓存, 但 key 仍含 tools 区分
-            sb.append("tools=").append(req.getTools().size()).append("|");
+            for (var tool : req.getTools()) {
+                sb.append("tool:").append(nullToEmpty(tool.getName())).append(",");
+                sb.append(nullToEmpty(tool.getDescription())).append(",");
+                sb.append(tool.getInputSchema() != null ? tool.getInputSchema().toString() : "").append("|");
+            }
         }
         return sha256(sb.toString());
     }

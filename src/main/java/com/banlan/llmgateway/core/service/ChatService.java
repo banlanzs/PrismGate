@@ -1,7 +1,6 @@
 package com.banlan.llmgateway.core.service;
 
 import com.banlan.llmgateway.gateway.resilience.CacheKeyBuilder;
-import com.banlan.llmgateway.gateway.resilience.ResponseCache;
 import com.banlan.llmgateway.core.codec.CodecRegistry;
 import com.banlan.llmgateway.core.codec.RequestCodec;
 import com.banlan.llmgateway.core.codec.ResponseCodec;
@@ -21,7 +20,6 @@ import com.banlan.llmgateway.gateway.resilience.ResponseCache;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
 import com.banlan.llmgateway.core.ir.UnifiedChatRequest;
 import com.banlan.llmgateway.core.ir.UnifiedUsage;
-import com.banlan.llmgateway.gateway.resilience.RateLimiter;
 import com.banlan.llmgateway.core.ir.UnifiedChatResponse;
 import com.banlan.llmgateway.core.ir.UnifiedStreamChunk;
 import com.banlan.llmgateway.infra.entity.UsageLog;
@@ -451,7 +449,8 @@ public class ChatService {
         }
 
         // W8: 查 IR 响应缓存 (仅转换链路, 透传/流式不缓存)
-        String cacheKey = cacheKeyBuilder.build(ir);
+        // key 含 channelId：不同上游渠道同请求不共享缓存（P1-3）
+        String cacheKey = cacheKeyBuilder.build(ir, ctx.channel().getId());
         UnifiedChatResponse cached = responseCache.get(cacheKey);
         if (cached != null) {
             log.debug("cache hit, skip upstream: gateway={}", ctx.gatewayModel());
@@ -806,13 +805,17 @@ public class ChatService {
         log.setLatencyMs(latencyMs);
         log.setFirstByteMs(firstByteMs);
         if (usage != null) {
-            log.setPromptTokens(usage.getPromptTokens());
-            log.setCompletionTokens(usage.getCompletionTokens());
-            log.setTotalTokens(usage.getTotalTokens());
-            log.setCacheReadTokens(usage.getCacheReadTokens());
-            log.setCacheWriteTokens(usage.getCacheWriteTokens());
+            log.setPromptTokens(toLong(usage.getPromptTokens()));
+            log.setCompletionTokens(toLong(usage.getCompletionTokens()));
+            log.setTotalTokens(toLong(usage.getTotalTokens()));
+            log.setCacheReadTokens(toLong(usage.getCacheReadTokens()));
+            log.setCacheWriteTokens(toLong(usage.getCacheWriteTokens()));
         }
         return log;
+    }
+
+    private static Long toLong(Integer v) {
+        return v == null ? null : v.longValue();
     }
 
     /** 构造完成更新条目 — 失败 (status=0). */

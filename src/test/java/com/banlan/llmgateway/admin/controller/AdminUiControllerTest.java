@@ -75,7 +75,7 @@ class AdminUiControllerTest {
         TestAdminService() {
             super(mock(ChannelMapper.class), mock(ModelMappingMapper.class),
                     mock(AppUserMapper.class), mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                    mock(SettingService.class), mock(WebClient.class));
+                    mock(SettingService.class), mock(WebClient.class), null);
         }
 
         @Override

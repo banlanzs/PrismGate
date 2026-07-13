@@ -11,6 +11,7 @@ import com.banlan.llmgateway.infra.mapper.ChannelMapper;
 import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
+import com.banlan.llmgateway.gateway.filter.AuthFilter;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -53,6 +54,7 @@ public class AdminService {
     private final DebugLogMapper debugLogMapper;
     private final SettingService settingService;
     private final WebClient webClient;
+    private final AuthFilter authFilter; // 缓存失效通知；测试中可为 null
 
     // ===== Channel =====
 
@@ -128,56 +130,63 @@ public class AdminService {
      *   - Gemini: /v1beta/models
      */
     public Mono<List<String>> fetchUpstreamModels(String baseUrl, String apiKey, String protocol) {
-        String cleanBase = baseUrl.replaceAll("/+$", "");
-        String modelsUrl;
-        if ("GEMINI".equals(protocol)) {
-            modelsUrl = cleanBase + "/v1beta/models";
-        } else if ("ANTHROPIC".equals(protocol)) {
-            // Anthropic Messages 同样使用 /v1/models 拉取模型列表
-            if (cleanBase.endsWith("/v1")) {
-                modelsUrl = cleanBase + "/models";
-            } else {
-                modelsUrl = cleanBase + "/v1/models";
-            }
-        } else {
-            // OPENAI_CHAT / OPENAI_RESPONSES
-            if (cleanBase.endsWith("/v1")) {
-                modelsUrl = cleanBase + "/models";
-            } else {
-                modelsUrl = cleanBase + "/v1/models";
-            }
-        }
-        String requestUrl = "GEMINI".equals(protocol)
-                ? modelsUrl + "?key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8)
-                : modelsUrl;
-        log.info("fetchUpstreamModels: GET {} (protocol={})", modelsUrl, protocol);
-        return webClient.get()
-                .uri(URI.create(requestUrl))
-                .headers(headers -> {
-                    if ("ANTHROPIC".equals(protocol)) {
-                        headers.set("x-api-key", apiKey);
-                        headers.setBearerAuth(apiKey);
-                        headers.set("anthropic-version", "2023-06-01");
-                    } else if (!"GEMINI".equals(protocol)) {
-                        headers.setBearerAuth(apiKey);
-                    }
-                })
-                .retrieve()
-                .bodyToMono(JsonNode.class)
-                .map(json -> {
-                    List<String> models = new ArrayList<>();
-                    JsonNode entries = "GEMINI".equals(protocol) ? json.get("models") : json.get("data");
-                    if (entries != null && entries.isArray()) {
-                        for (JsonNode entry : entries) {
-                            String model = extractModelName(entry);
-                            if (model != null && !model.isBlank() && !models.contains(model)) {
-                                models.add(model);
-                            }
+        // SSRF 防护移入 Mono 链内，保证异常走调用方的 onErrorResume（Codex P2 修复）
+        // DNS 解析是阻塞的，必须放 boundedElastic
+        return Mono.fromRunnable(() ->
+                        com.banlan.llmgateway.gateway.security.UrlSafetyValidator.validate(baseUrl))
+                .subscribeOn(Schedulers.boundedElastic())
+                .then(Mono.defer(() -> {
+                    String cleanBase = baseUrl.replaceAll("/+$", "");
+                    String modelsUrl;
+                    if ("GEMINI".equals(protocol)) {
+                        modelsUrl = cleanBase + "/v1beta/models";
+                    } else if ("ANTHROPIC".equals(protocol)) {
+                        // Anthropic Messages 同样使用 /v1/models 拉取模型列表
+                        if (cleanBase.endsWith("/v1")) {
+                            modelsUrl = cleanBase + "/models";
+                        } else {
+                            modelsUrl = cleanBase + "/v1/models";
+                        }
+                    } else {
+                        // OPENAI_CHAT / OPENAI_RESPONSES
+                        if (cleanBase.endsWith("/v1")) {
+                            modelsUrl = cleanBase + "/models";
+                        } else {
+                            modelsUrl = cleanBase + "/v1/models";
                         }
                     }
-                    log.info("fetchUpstreamModels: 拉取到 {} 个模型", models.size());
-                    return (List<String>) models;
-                });
+                    String requestUrl = "GEMINI".equals(protocol)
+                            ? modelsUrl + "?key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8)
+                            : modelsUrl;
+                    log.info("fetchUpstreamModels: GET {} (protocol={})", modelsUrl, protocol);
+                    return webClient.get()
+                            .uri(URI.create(requestUrl))
+                            .headers(headers -> {
+                                if ("ANTHROPIC".equals(protocol)) {
+                                    headers.set("x-api-key", apiKey);
+                                    headers.setBearerAuth(apiKey);
+                                    headers.set("anthropic-version", "2023-06-01");
+                                } else if (!"GEMINI".equals(protocol)) {
+                                    headers.setBearerAuth(apiKey);
+                                }
+                            })
+                            .retrieve()
+                            .bodyToMono(JsonNode.class)
+                            .map(json -> {
+                                List<String> models = new ArrayList<>();
+                                JsonNode entries = "GEMINI".equals(protocol) ? json.get("models") : json.get("data");
+                                if (entries != null && entries.isArray()) {
+                                    for (JsonNode entry : entries) {
+                                        String model = extractModelName(entry);
+                                        if (model != null && !model.isBlank() && !models.contains(model)) {
+                                            models.add(model);
+                                        }
+                                    }
+                                }
+                                log.info("fetchUpstreamModels: 拉取到 {} 个模型", models.size());
+                                return (List<String>) models;
+                            });
+                }));
     }
 
     private static String extractModelName(JsonNode entry) {
@@ -300,6 +309,8 @@ public class AdminService {
                 user.setStatus(1);
             }
             appUserMapper.insert(user);
+            // 新增用户可能复用旧 key：立即失效 AuthFilter 缓存
+            invalidateAuthCache();
             return user;
         }).subscribeOn(Schedulers.boundedElastic());
     }
@@ -308,13 +319,23 @@ public class AdminService {
         return Mono.fromCallable(() -> {
             user.setId(id);
             appUserMapper.updateById(user);
+            // 更新可能改了 api_key/状态：立即失效 AuthFilter 缓存（Codex P1 修复）
+            invalidateAuthCache();
             return user;
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
     public Mono<Void> deleteUser(Long id) {
         return Mono.fromRunnable(() -> appUserMapper.deleteById(id))
-                .subscribeOn(Schedulers.boundedElastic()).then();
+                .subscribeOn(Schedulers.boundedElastic())
+                .doFinally(signal -> invalidateAuthCache()) // 删除后缓存立即失效（Codex P1 修复）
+                .then();
+    }
+
+    private void invalidateAuthCache() {
+        if (authFilter != null) {
+            authFilter.invalidateUserCache();
+        }
     }
 
     // ===== Usage =====

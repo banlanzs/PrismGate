@@ -21,11 +21,12 @@ class AdminServiceFetchModelsTest {
         AdminService service = serviceRespondingWith(requestRef,
                 "{\"data\":[{\"id\":\"claude-sonnet-4-20250514\"}]}");
 
+        // 使用 IP 字面量，离线/CI 环境下无需真实 DNS 解析（Codex P2 修复）
         List<String> models = service.fetchUpstreamModels(
-                "https://api.anthropic.com", "test-key", "ANTHROPIC").block();
+                "https://1.0.0.1", "test-key", "ANTHROPIC").block();
 
         ClientRequest request = requestRef.get();
-        assertThat(request.url().toString()).isEqualTo("https://api.anthropic.com/v1/models");
+        assertThat(request.url().toString()).isEqualTo("https://1.0.0.1/v1/models");
         assertThat(request.headers().getFirst("x-api-key")).isEqualTo("test-key");
         assertThat(request.headers().getFirst("Authorization")).isEqualTo("Bearer test-key");
         assertThat(request.headers().getFirst("anthropic-version")).isEqualTo("2023-06-01");
@@ -38,8 +39,9 @@ class AdminServiceFetchModelsTest {
         AdminService service = serviceRespondingWith(requestRef,
                 "{\"models\":[{\"name\":\"models/gemini-2.5-pro\"},{\"name\":\"gemini-2.5-flash\"}]}");
 
+        // 使用 IP 字面量（Codex P2 修复）：离线可用
         List<String> models = service.fetchUpstreamModels(
-                "https://generativelanguage.googleapis.com", "key+with&chars", "GEMINI").block();
+                "https://1.0.0.1", "key+with&chars", "GEMINI").block();
 
         ClientRequest request = requestRef.get();
         assertThat(request.url().getPath()).isEqualTo("/v1beta/models");
@@ -55,10 +57,10 @@ class AdminServiceFetchModelsTest {
                         .body("{\"error\":{\"message\":\"invalid api key\"}}")
                         .build()))
                 .build();
-        AdminService service = new AdminService(null, null, null, null, null, null, webClient);
+        AdminService service = new AdminService(null, null, null, null, null, null, webClient, null);
 
         assertThatThrownBy(() -> service.fetchUpstreamModels(
-                "https://api.example.com", "bad-key", "OPENAI_CHAT").block())
+                "https://1.0.0.1", "bad-key", "OPENAI_CHAT").block())
                 .hasMessageContaining("401");
     }
 
@@ -73,6 +75,6 @@ class AdminServiceFetchModelsTest {
                             .build());
                 })
                 .build();
-        return new AdminService(null, null, null, null, null, null, webClient);
+        return new AdminService(null, null, null, null, null, null, webClient, null);
     }
 }

@@ -5,6 +5,7 @@ import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.admin.service.AdminService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -29,6 +30,7 @@ import java.util.stream.Collectors;
  * 页面: channels / users / usage.
  * 表单提交: /admin/ui/channels (POST 新增) 等, 复用看板路径 (已在 AuthFilter 白名单).
  */
+@Slf4j
 @Controller
 @RequestMapping("/admin/ui")
 @RequiredArgsConstructor
@@ -237,7 +239,8 @@ public class AdminUiController {
                 return mappings;
             }
         } catch (Exception e) {
-            // 解析失败不影响渠道保存, 只 log
+            // P2-5: 解析失败不影响渠道保存, 但抬到 warn 以便前端报错时有据可查
+            log.warn("parseMappings failed (json={}): {}", json, e.toString());
         }
         return null;
     }

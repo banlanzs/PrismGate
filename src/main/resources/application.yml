@@ -19,11 +19,23 @@ spring:
       host: localhost
       port: 6379
       timeout: 2000ms
+  # Thymeleaf（原本错缩进为 springdoc 子键导致未生效，已提回 spring 顶层）
+  thymeleaf:
+    prefix: classpath:/templates/
+    suffix: .html
+    cache: false
 
 # 限流配置
 ratelimit:
   max-requests: 60        # 每用户每分钟最大请求数
   window-seconds: 60
+
+# Admin UI Basic Auth：两者均设置时启用，留空则本地演示放行
+# 生产部署请注入环境变量 ADMIN_USER / ADMIN_PASSWORD
+admin:
+  ui:
+    user: ${ADMIN_USER:}
+    password: ${ADMIN_PASSWORD:}
 
 # MyBatis-Plus
 mybatis-plus:
@@ -46,11 +58,6 @@ springdoc:
     path: /swagger-ui.html
   api-docs:
     path: /v3/api-docs
-
-  thymeleaf:
-    prefix: classpath:/templates/
-    suffix: .html
-    cache: false
 
 # 负载均衡策略：round_robin | weighted
 gateway:

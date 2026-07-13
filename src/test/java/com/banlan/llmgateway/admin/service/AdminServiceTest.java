@@ -40,7 +40,8 @@ class AdminServiceTest {
                 usageLogMapper,
                 mock(DebugLogMapper.class),
                 mock(SettingService.class),
-                mock(WebClient.class));
+                mock(WebClient.class),
+                null);
 
         List<UsageLog> result = service.listUsage(null, null, 100).block();
 
@@ -64,7 +65,7 @@ class AdminServiceTest {
 
         AdminService service = new AdminService(
                 channelMapper, mappingMapper, mock(AppUserMapper.class), mock(UsageLogMapper.class),
-                mock(DebugLogMapper.class), mock(SettingService.class), mock(WebClient.class));
+                mock(DebugLogMapper.class), mock(SettingService.class), mock(WebClient.class), null);
 
         Channel result = service.listChannels().block().getFirst();
 
@@ -89,7 +90,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 mock(ChannelMapper.class), mappingMapper, mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class));
+                mock(SettingService.class), mock(WebClient.class), null);
 
         Map<Long, List<ModelMapping>> result = service.mappingsByChannel().block();
 
@@ -106,7 +107,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class));
+                mock(SettingService.class), mock(WebClient.class), null);
         Channel update = new Channel();
         update.setApiKey("");
         update.setModels("");
@@ -129,7 +130,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class)) {
+                mock(SettingService.class), mock(WebClient.class), null) {
             @Override
             public reactor.core.publisher.Mono<List<String>> fetchUpstreamModels(
                     String baseUrl, String apiKey, String protocol) {

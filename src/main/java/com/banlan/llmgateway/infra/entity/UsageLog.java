@@ -30,11 +30,11 @@ public class UsageLog {
     private String egressProtocol;
     private String gatewayModel;
     private String upstreamModel;
-    private Integer promptTokens;
-    private Integer completionTokens;
-    private Integer totalTokens;
-    private Integer cacheReadTokens;
-    private Integer cacheWriteTokens;
+    private Long promptTokens;
+    private Long completionTokens;
+    private Long totalTokens;
+    private Long cacheReadTokens;
+    private Long cacheWriteTokens;
     private java.math.BigDecimal cost;        // W7 留 null, W8 接 model_price 算
     /** 渠道成本倍率快照 (默认 1)。 */
     private BigDecimal costMultiplier;
