@@ -29,8 +29,25 @@ class AdminTemplateStructureTest {
         assertThat(countOccurrences(html, ">项目导航<")).isZero();
     }
 
+    @Test
+    void createChannelModal_exposesModelConfigurationEntry() throws Exception {
+        String html = readChannels();
+
+        assertThat(html).contains("id=\"createModelSelection\"");
+        assertThat(html).contains("id=\"createModelTableBody\"");
+        assertThat(html).contains("onclick=\"addManualModelRow('create')\"");
+        assertThat(html).contains("onclick=\"fetchModels('create')\"");
+    }
+
     private String readLayout() throws Exception {
         try (var stream = getClass().getResourceAsStream("/templates/fragments/layout.html")) {
+            assertThat(stream).isNotNull();
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private String readChannels() throws Exception {
+        try (var stream = getClass().getResourceAsStream("/templates/admin/channels.html")) {
             assertThat(stream).isNotNull();
             return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }

@@ -26,7 +26,7 @@
                 <div class="card-header">
                     <h3>全部渠道</h3>
                     <div class="filter-group">
-                        <button class="btn btn-primary" data-toggle="modal" data-target="#create-channel-modal">+ 新建渠道</button>
+                        <button type="button" class="btn btn-primary" onclick="openCreateChannel()">+ 新建渠道</button>
                     </div>
                 </div>
                 <!-- Filter bar: 提供商 / 协议 / 状态 / 模型 / 渠道名  参考 ccLoad channels-filters -->
@@ -164,15 +164,16 @@
 
 <!-- Create channel modal -->
 <div class="modal-overlay" id="create-channel-modal">
-    <div class="modal" style="max-width:640px">
+    <div class="modal" style="max-width:860px;width:min(860px,92vw);max-height:90vh;display:flex;flex-direction:column">
         <div class="modal-header">
             <h3>新建渠道</h3>
             <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
         </div>
-        <form method="post" action="/admin/ui/channels" onsubmit="return submitChannel('create')">
+        <form id="createForm" method="post" action="/admin/ui/channels" onsubmit="return submitChannel('create')"
+              style="display:flex;flex-direction:column;flex:1;min-height:0">
             <input type="hidden" name="models" id="createModels"/>
             <input type="hidden" name="modelMappingsJson" id="createModelMappingsJson"/>
-            <div class="modal-body">
+            <div class="modal-body" style="flex:1;overflow-y:auto">
                 <div class="grid-2">
                     <div class="form-field">
                         <label>渠道名称 <span style="color:var(--danger)">*</span></label>
@@ -221,6 +222,24 @@
                     <div class="form-field">
                         <label>优先级</label>
                         <input type="number" name="priority" value="0">
+                    </div>
+                </div>
+
+                <hr class="section-sep"/>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+                    <h4 style="font-size:14px;font-weight:600">模型配置</h4>
+                    <div style="display:flex;gap:8px">
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="addManualModelRow('create')">+ 手动添加</button>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="fetchModels('create')">从上游拉取</button>
+                    </div>
+                </div>
+                <div id="createFetchModelsStatus" style="font-size:12px;display:none;margin-bottom:8px"></div>
+                <div id="createModelSelection" style="display:none">
+                    <div class="table-wrap" style="max-height:280px;overflow-y:auto">
+                        <table class="data-table" style="font-size:12px">
+                            <thead><tr><th style="width:30px"></th><th>上游模型</th><th>对外模型名</th></tr></thead>
+                            <tbody id="createModelTableBody"></tbody>
+                        </table>
                     </div>
                 </div>
             </div>
@@ -300,11 +319,11 @@
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
                     <h4 style="font-size:14px;font-weight:600">模型配置</h4>
                     <div style="display:flex;gap:8px">
-                        <button type="button" class="btn btn-ghost btn-sm" onclick="addManualModelRow()">+ 手动添加</button>
-                        <button type="button" class="btn btn-ghost btn-sm" onclick="fetchModels()">从上游拉取</button>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="addManualModelRow('edit')">+ 手动添加</button>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="fetchModels('edit')">从上游拉取</button>
                     </div>
                 </div>
-                <div id="fetchModelsStatus" style="font-size:12px;display:none;margin-bottom:8px"></div>
+                <div id="editFetchModelsStatus" style="font-size:12px;display:none;margin-bottom:8px"></div>
                 <div id="editModelSelection" style="display:none">
                     <div class="table-wrap" style="max-height:280px;overflow-y:auto">
                         <table class="data-table" style="font-size:12px">
@@ -354,11 +373,47 @@
     const channels = /*[[${channels}]]*/ [];
     const channelMappings = /*[[${channelMappingsMap}]]*/ {};
 
+    function channelForm(mode) {
+        return {
+            form: mode === 'edit' ? document.getElementById('editForm') : document.getElementById('createForm'),
+            status: document.getElementById(mode + 'FetchModelsStatus'),
+            selection: document.getElementById(mode + 'ModelSelection'),
+            tbody: document.getElementById(mode + 'ModelTableBody'),
+            modelsEl: document.getElementById(mode + 'Models'),
+            mappingsJsonEl: document.getElementById(mode + 'ModelMappingsJson')
+        };
+    }
+
+    function setModelRows(mode, mappings) {
+        const ui = channelForm(mode);
+        if (mappings.length > 0) {
+            ui.tbody.innerHTML = mappings.map(m => modelRow(m.upstreamModel, m.gatewayModel)).join('');
+            ui.selection.style.display = 'block';
+        } else {
+            ui.tbody.innerHTML = '';
+            ui.selection.style.display = 'none';
+        }
+    }
+
+    function openCreateChannel() {
+        const ui = channelForm('create');
+        ui.form.reset();
+        ui.form.action = '/admin/ui/channels';
+        delete ui.form.dataset.channelId;
+        ui.modelsEl.value = '';
+        ui.mappingsJsonEl.value = '';
+        ui.status.style.display = 'none';
+        ui.status.textContent = '';
+        setModelRows('create', []);
+        GW.openOverlay('#create-channel-modal');
+    }
+
     function editChannel(id) {
         const ch = channels.find(c => c.id === id);
         if (!ch) return;
         document.getElementById('editDrawerTitle').textContent = '编辑 · ' + (ch.name || '');
-        const form = document.getElementById('editForm');
+        const ui = channelForm('edit');
+        const form = ui.form;
         form.action = '/admin/ui/channels/' + id;
         form.dataset.channelId = id;
         form.name.value = ch.name || '';
@@ -372,34 +427,23 @@
         form.weight.value = ch.weight || 1;
         form.status.value = ch.status ?? 1;
         form.priority.value = ch.priority || 0;
-        // models：以 model_mapping 为准（完整对外名↔上游名，支持一个上游对多个对外名，回显不丢失）
-        const selection = document.getElementById('editModelSelection');
-        const tbody = document.getElementById('editModelTableBody');
-        document.getElementById('fetchModelsStatus').style.display = 'none';
-        const maps = channelMappings[id] || [];
-        if (maps.length > 0) {
-            tbody.innerHTML = maps.map(m => modelRow(m.upstreamModel, m.gatewayModel)).join('');
-            selection.style.display = 'block';
-        } else {
-            tbody.innerHTML = '';
-            selection.style.display = 'none';
-        }
+        ui.status.style.display = 'none';
+        ui.status.textContent = '';
+        setModelRows('edit', channelMappings[id] || []);
         GW.openOverlay('#channel-edit-modal');
     }
 
-    async function fetchModels() {
-        const form = document.getElementById('editForm');
+    async function fetchModels(mode = 'edit') {
+        const ui = channelForm(mode);
+        const form = ui.form;
         const baseUrl = form.baseUrl.value.trim();
         const apiKey = form.apiKey.value.trim();
         const channelId = form.dataset.channelId || '';
         const protocol = form.protocol.value;
         if (!baseUrl || (!apiKey && !channelId)) { alert('请先填写 Base URL 和 API Key'); return; }
-        const status = document.getElementById('fetchModelsStatus');
-        const selection = document.getElementById('editModelSelection');
-        const tbody = document.getElementById('editModelTableBody');
-        status.style.display = 'block';
-        status.style.color = 'var(--muted)';
-        status.textContent = '正在拉取…';
+        ui.status.style.display = 'block';
+        ui.status.style.color = 'var(--muted)';
+        ui.status.textContent = '正在拉取…';
         try {
             const params = new URLSearchParams({ baseUrl, protocol });
             if (apiKey) params.set('apiKey', apiKey);
@@ -410,18 +454,17 @@
             if (!result.success) throw new Error(result.error || '获取模型失败');
             const models = result.models || [];
             if (models.length === 0) {
-                status.style.color = 'var(--warn)';
-                status.textContent = '上游未返回模型列表';
-                selection.style.display = 'none';
+                ui.status.style.color = 'var(--warn)';
+                ui.status.textContent = '上游未返回模型列表';
+                setModelRows(mode, []);
             } else {
-                status.style.color = 'var(--success)';
-                status.innerHTML = '拉取到 <strong>' + models.length + '</strong> 个模型：';
-                tbody.innerHTML = models.map(m => modelRow(m, m)).join('');
-                selection.style.display = 'block';
+                ui.status.style.color = 'var(--success)';
+                ui.status.innerHTML = '拉取到 <strong>' + models.length + '</strong> 个模型：';
+                setModelRows(mode, models.map(model => ({ upstreamModel: model, gatewayModel: model })));
             }
-        } catch(e) {
-            status.style.color = 'var(--danger)';
-            status.textContent = '拉取失败: ' + e.message;
+        } catch (e) {
+            ui.status.style.color = 'var(--danger)';
+            ui.status.textContent = '拉取失败: ' + e.message;
         }
     }
 
@@ -437,12 +480,11 @@
         </tr>`;
     }
 
-    function addManualModelRow() {
-        const tbody = document.getElementById('editModelTableBody');
-        tbody.insertAdjacentHTML('beforeend', modelRow('', ''));
-        document.getElementById('editModelSelection').style.display = 'block';
-        // 聚焦到新行的上游模型 input
-        const rows = tbody.querySelectorAll('tr');
+    function addManualModelRow(mode = 'edit') {
+        const ui = channelForm(mode);
+        ui.tbody.insertAdjacentHTML('beforeend', modelRow('', ''));
+        ui.selection.style.display = 'block';
+        const rows = ui.tbody.querySelectorAll('tr');
         const lastRow = rows[rows.length - 1];
         lastRow.querySelector('.upstream-model-input').focus();
     }
@@ -456,12 +498,9 @@
     }
 
     function submitChannel(mode) {
-        // models 直接绑到 Channel.models（@ModelAttribute）；modelMappingsJson 由 controller 从 form body 读取
-        const formId = mode === 'edit' ? 'edit' : 'create';
-        const container = mode === 'edit' ? document.getElementById('editForm') : document.querySelector('#create-channel-modal form');
-        const checked = container.querySelectorAll('input[type=checkbox]:checked');
-        const modelsEl = document.getElementById(formId + 'Models');
-        const mappingsJsonEl = document.getElementById(formId + 'ModelMappingsJson');
+        const ui = channelForm(mode);
+        const checked = ui.tbody.querySelectorAll('input[type=checkbox]:checked');
+        const rows = ui.tbody.querySelectorAll('tr');
         if (checked.length > 0) {
             const mappings = [], modelsList = [];
             checked.forEach(cb => {
@@ -470,24 +509,21 @@
                 const gwInput = row.querySelector('.gateway-model-input');
                 const upstream = upstreamInput ? upstreamInput.value.trim() : '';
                 const gw = gwInput ? (gwInput.value.trim() || upstream) : upstream;
-                if (!upstream) return; // 跳过空行
+                if (!upstream) return;
                 modelsList.push(upstream);
                 mappings.push({ gatewayModel: gw, upstreamModel: upstream, enabled: 1 });
             });
-            modelsEl.value = JSON.stringify(modelsList);
-            mappingsJsonEl.value = JSON.stringify(mappings);
-        } else if (mode === 'edit') {
-            // 编辑时删光/取消所有模型 = 清空：发空数组，后端据此删除全部映射并清空 channel.models
-            modelsEl.value = '[]';
-            mappingsJsonEl.value = '[]';
+            ui.modelsEl.value = JSON.stringify(modelsList);
+            ui.mappingsJsonEl.value = JSON.stringify(mappings);
+        } else if (rows.length > 0 || mode === 'edit') {
+            ui.modelsEl.value = '[]';
+            ui.mappingsJsonEl.value = '[]';
         } else {
-            // 新建渠道无模型配置区，留空不处理
-            modelsEl.value = '';
-            mappingsJsonEl.value = '';
+            ui.modelsEl.value = '';
+            ui.mappingsJsonEl.value = '';
         }
         return true;
     }
-
     let testChannelId = null;
 
     function testChannel(id) {

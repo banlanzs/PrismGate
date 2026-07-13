@@ -10,6 +10,10 @@ spring:
     username: root
     password: root
     driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      # Docker/MySQL 会话若回落到非 UTF-8 客户端字符集，中文渠道名会在 insert/update 时触发
+      # Incorrect string value。这里在每个新连接建好后强制 SET NAMES utf8mb4，避免依赖驱动协商。
+      connection-init-sql: SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -72,3 +76,4 @@ logging:
   level:
     com.banlan.llmgateway: debug
     org.springframework.web.reactive: info
+

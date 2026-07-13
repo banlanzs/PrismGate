@@ -18,6 +18,30 @@ import static org.mockito.Mockito.when;
 class AdminUiChannelSaveTest {
 
     @Test
+    void createChannel_savesSubmittedModelsAndTheirMappings() {
+        RecordingAdminService service = new RecordingAdminService();
+        AdminUiController controller = new AdminUiController(service, null);
+        Channel channel = new Channel();
+        channel.setModels("[\"LongCat-2.0\"]");
+
+        MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+        formData.add("modelMappingsJson",
+                "[{\"gatewayModel\":\"LongCat-2.0\",\"upstreamModel\":\"LongCat-2.0\",\"enabled\":1}]");
+        ServerWebExchange exchange = mock(ServerWebExchange.class);
+        when(exchange.getFormData()).thenReturn(Mono.just(formData));
+
+        String view = controller.saveChannel(channel, exchange).block();
+
+        assertThat(view).isEqualTo("redirect:/admin/ui/channels");
+        assertThat(service.createdChannel.getModels()).isEqualTo("[\"LongCat-2.0\"]");
+        assertThat(service.createdMappingsChannelId).isEqualTo(99L);
+        assertThat(service.createdMappings).singleElement().satisfies(mapping -> {
+            assertThat(mapping.getGatewayModel()).isEqualTo("LongCat-2.0");
+            assertThat(mapping.getUpstreamModel()).isEqualTo("LongCat-2.0");
+        });
+    }
+
+    @Test
     void updateChannel_savesFetchedModelsAndTheirMappings() {
         RecordingAdminService service = new RecordingAdminService();
         AdminUiController controller = new AdminUiController(service, null);
@@ -60,11 +84,28 @@ class AdminUiChannelSaveTest {
     }
 
     private static class RecordingAdminService extends AdminService {
+        private Channel createdChannel;
+        private Long createdMappingsChannelId;
+        private List<ModelMapping> createdMappings;
         private Channel updatedChannel;
         private List<ModelMapping> replacedMappings;
 
         private RecordingAdminService() {
             super(null, null, null, null, null, null, null, null);
+        }
+
+        @Override
+        public Mono<Channel> createChannel(Channel channel) {
+            createdChannel = channel;
+            channel.setId(99L);
+            return Mono.just(channel);
+        }
+
+        @Override
+        public Mono<Void> batchCreateModelMappings(Long channelId, List<ModelMapping> mappings) {
+            createdMappingsChannelId = channelId;
+            createdMappings = mappings;
+            return Mono.empty();
         }
 
         @Override
