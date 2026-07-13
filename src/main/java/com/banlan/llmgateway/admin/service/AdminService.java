@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import com.banlan.llmgateway.infra.config.WebClientProvider;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -57,6 +58,10 @@ public class AdminService {
     private final SettingService settingService;
     private final WebClient webClient;
     private final AuthFilter authFilter; // 缓存失效通知；测试中可为 null
+
+    // 代理配置持有者；Spring 注入，测试可为 null（此时按“未启用代理”处理）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WebClientProvider webClientProvider;
 
     // ===== Channel =====
 
@@ -149,8 +154,13 @@ public class AdminService {
     public Mono<List<String>> fetchUpstreamModels(String baseUrl, String apiKey, String protocol) {
         // SSRF 防护移入 Mono 链内，保证异常走调用方的 onErrorResume（Codex P2 修复）
         // DNS 解析是阻塞的，必须放 boundedElastic
-        return Mono.fromRunnable(() ->
-                        com.banlan.llmgateway.gateway.security.UrlSafetyValidator.validate(baseUrl))
+        return Mono.fromRunnable(() -> {
+                    // 启用代理后流量经用户代理出口，目标 IP 由代理解析（Clash fake-ip 等场景），
+                    // 此处不再做内网 IP 段校验，避免把经代理可达的公网地址误杀。
+                    if (webClientProvider == null || !webClientProvider.isProxyEnabled()) {
+                        com.banlan.llmgateway.gateway.security.UrlSafetyValidator.validate(baseUrl);
+                    }
+                })
                 .subscribeOn(Schedulers.boundedElastic())
                 .then(Mono.defer(() -> {
                     String cleanBase = baseUrl.replaceAll("/+$", "");
@@ -568,12 +578,22 @@ public class AdminService {
             // 白名单：只允许改这些 key
             java.util.Set<String> allowed = java.util.Set.of(
                     "debug_log_enabled",
-                    "debug_log_retention_minutes"
+                    "debug_log_retention_minutes",
+                    "proxy_mode",
+                    "proxy_url"
             );
+            boolean proxyChanged = false;
             for (Map.Entry<String, String> e : updates.entrySet()) {
                 if (allowed.contains(e.getKey()) && e.getValue() != null) {
                     settingService.set(e.getKey(), e.getValue());
+                    if ("proxy_mode".equals(e.getKey()) || "proxy_url".equals(e.getKey())) {
+                        proxyChanged = true;
+                    }
                 }
+            }
+            // 代理设置变更后重建 WebClient，使其立即生效（无需重启）
+            if (proxyChanged && webClientProvider != null) {
+                webClientProvider.refresh();
             }
             return settingService.getAll();
         }).subscribeOn(Schedulers.boundedElastic());

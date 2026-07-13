@@ -68,6 +68,12 @@ public class SettingService {
         return new HashMap<>(cache);
     }
 
+    /** 读取字符串设置, 缺省返回 def. */
+    public String get(String key, String def) {
+        String v = cache.get(key);
+        return (v == null || v.isBlank()) ? def : v;
+    }
+
     /** 写入一条设置 (upsert + 自动 reload 缓存). */
     public synchronized void set(String key, String value) {
         mapper.upsert(key, value);
