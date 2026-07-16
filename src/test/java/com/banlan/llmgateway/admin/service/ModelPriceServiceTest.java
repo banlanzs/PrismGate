@@ -1,7 +1,7 @@
 package com.banlan.llmgateway.admin.service;
 
-import com.banlan.llmgateway.core.service.OfficialModelPricing;
 import com.banlan.llmgateway.admin.dto.ModelPrice;
+import com.banlan.llmgateway.core.service.OfficialModelPricing;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +46,14 @@ class ModelPriceServiceTest {
 
         assertThat(prices).extracting(ModelPrice::modelId).containsExactly("priced", "unpriced");
         assertThat(prices.get(1).input()).isNull();
+    }
+
+    @Test
+    void loadsOfficialProviderPricesFromOutputCatalog() {
+        assertThat(OfficialModelPricing.find("qwen3.6-35b-a3b").orElseThrow().providerName()).isEqualTo("Alibaba");
+        assertThat(OfficialModelPricing.find("kimi-k2.7-code").orElseThrow().output()).isEqualTo(4.0);
+        assertThat(OfficialModelPricing.find("glm-5.2").orElseThrow().cacheRead()).isEqualTo(0.26);
+        assertThat(OfficialModelPricing.find("MiniMax-M2.5").orElseThrow().cacheWrite()).isEqualTo(0.375);
     }
 
     @Test
