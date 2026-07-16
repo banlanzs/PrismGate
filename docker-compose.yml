@@ -93,7 +93,7 @@ services:
       ADMIN_UI_USER: admin
       ADMIN_UI_PASSWORD: changeme
     ports:
-      - "8080:8080"
+      - "8899:8080"
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777,exec
