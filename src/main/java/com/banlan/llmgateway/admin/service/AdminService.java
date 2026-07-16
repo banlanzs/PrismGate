@@ -48,7 +48,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AdminService {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
     public static final long MAX_QUOTA_TOKEN = 1_000_000_000_000L;
 
     private final ChannelMapper channelMapper;
@@ -628,6 +628,164 @@ public class AdminService {
         return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
     }
 
+    // ===== Export =====
+
+    public Mono<Map<String, Object>> exportData(java.util.Set<String> sections, boolean maskSecrets) {
+        return Mono.fromCallable(() -> {
+            java.util.Set<String> selected = sections == null || sections.isEmpty()
+                    ? java.util.Set.of("channels")
+                    : sections;
+            Map<String, Object> data = new java.util.LinkedHashMap<>();
+            data.put("exportedAt", java.time.OffsetDateTime.now(ZoneOffset.ofHours(8)).toString());
+            data.put("sections", selected);
+            data.put("secretsMasked", maskSecrets);
+
+            if (selected.contains("channels")) {
+                Map<String, Object> channelData = new java.util.LinkedHashMap<>();
+                List<Channel> channels = channelMapper.selectList(null);
+                for (Channel channel : channels) {
+                    if (maskSecrets) channel.setApiKey(maskSecret(channel.getApiKey()));
+                }
+                channelData.put("items", channels);
+                channelData.put("modelMappings", modelMappingMapper.selectList(null));
+                data.put("channels", channelData);
+            }
+            if (selected.contains("logs")) {
+                data.put("logs", usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+                        .orderByDesc(UsageLog::getCreatedAt)));
+            }
+            if (selected.contains("settings")) {
+                Map<String, String> settings = settingService.getAll();
+                settings.remove("admin_ui_username");
+                settings.remove("admin_ui_password_hash");
+                data.put("settings", settings);
+            }
+            if (selected.contains("tokens")) {
+                List<AppUser> users = appUserMapper.selectList(null);
+                for (AppUser user : users) {
+                    if (maskSecrets) user.setApiKey(maskSecret(user.getApiKey()));
+                }
+                data.put("tokens", users);
+            }
+            return data;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    public Mono<Map<String, Object>> importData(Map<String, Object> backup) {
+        return Mono.fromCallable(() -> {
+            Map<String, Object> summary = new java.util.LinkedHashMap<>();
+            if (backup == null || backup.isEmpty()) {
+                summary.put("success", false);
+                summary.put("error", "empty_backup");
+                return summary;
+            }
+            Object channelsNode = backup.get("channels");
+            if (channelsNode instanceof Map<?, ?> channelData) {
+                int count = 0;
+                Object items = channelData.get("items");
+                if (items instanceof List<?> values) {
+                    for (Object value : values) {
+                        Channel channel = JSON.convertValue(value, Channel.class);
+                        upsertChannel(channel, isMaskedSecret(channel.getApiKey()));
+                        count++;
+                    }
+                }
+                Object mappings = channelData.get("modelMappings");
+                if (mappings instanceof List<?> values) {
+                    for (Object value : values) {
+                        ModelMapping mapping = JSON.convertValue(value, ModelMapping.class);
+                        upsertModelMapping(mapping);
+                    }
+                }
+                summary.put("channels", count);
+            }
+            Object logsNode = backup.get("logs");
+            if (logsNode instanceof List<?> values) {
+                int count = 0;
+                for (Object value : values) {
+                    UsageLog log = JSON.convertValue(value, UsageLog.class);
+                    upsertUsageLog(log);
+                    count++;
+                }
+                summary.put("logs", count);
+            }
+            Object settingsNode = backup.get("settings");
+            if (settingsNode instanceof Map<?, ?> values) {
+                int count = 0;
+                for (Map.Entry<?, ?> entry : values.entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null) continue;
+                    String key = String.valueOf(entry.getKey());
+                    if ("admin_ui_username".equals(key) || "admin_ui_password_hash".equals(key)) continue;
+                    settingService.set(key, String.valueOf(entry.getValue()));
+                    count++;
+                }
+                summary.put("settings", count);
+            }
+            Object tokensNode = backup.get("tokens");
+            if (tokensNode instanceof List<?> values) {
+                int count = 0;
+                for (Object value : values) {
+                    AppUser user = JSON.convertValue(value, AppUser.class);
+                    upsertUser(user, isMaskedSecret(user.getApiKey()));
+                    count++;
+                }
+                invalidateAuthCache();
+                summary.put("tokens", count);
+            }
+            summary.put("success", true);
+            return summary;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private void upsertChannel(Channel channel, boolean maskedSecret) {
+        Channel existing = channel.getId() == null ? null : channelMapper.selectById(channel.getId());
+        if (existing != null) {
+            if (maskedSecret) {
+                channel.setApiKey(existing.getApiKey());
+            }
+            channelMapper.updateById(channel);
+        } else {
+            if (maskedSecret) {
+                channel.setApiKey(null);
+            }
+            channelMapper.insert(channel);
+        }
+    }
+
+    private void upsertModelMapping(ModelMapping mapping) {
+        if (mapping.getId() != null && modelMappingMapper.selectById(mapping.getId()) != null) {
+            modelMappingMapper.updateById(mapping);
+        } else {
+            modelMappingMapper.insert(mapping);
+        }
+    }
+
+    private void upsertUsageLog(UsageLog log) {
+        if (log.getId() != null && usageLogMapper.selectById(log.getId()) != null) {
+            usageLogMapper.updateById(log);
+        } else {
+            usageLogMapper.insert(log);
+        }
+    }
+
+    private void upsertUser(AppUser user, boolean maskedSecret) {
+        AppUser existing = user.getId() == null ? null : appUserMapper.selectById(user.getId());
+        if (existing != null) {
+            if (maskedSecret) {
+                user.setApiKey(existing.getApiKey());
+            }
+            appUserMapper.updateById(user);
+        } else {
+            if (maskedSecret) {
+                user.setApiKey(null);
+            }
+            appUserMapper.insert(user);
+        }
+    }
+
+    private static boolean isMaskedSecret(String value) {
+        return value != null && value.contains("******");
+    }
     // ===== Settings =====
 
     /** 读全部设置 (前端设置页). */
@@ -651,7 +809,12 @@ public class AdminService {
                     "debug_log_enabled",
                     "debug_log_retention_minutes",
                     "proxy_mode",
-                    "proxy_url"
+                    "proxy_url",
+                    "backup_export_channels",
+                    "backup_export_logs",
+                    "backup_export_settings",
+                    "backup_export_tokens",
+                    "backup_mask_secrets"
             );
             boolean proxyChanged = false;
             for (Map.Entry<String, String> e : updates.entrySet()) {

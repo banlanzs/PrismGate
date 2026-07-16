@@ -79,6 +79,44 @@
                 </div>
             </div>
 
+            <div class="card" style="max-width:640px;margin-top:20px">
+                <div class="card-header">
+                    <h3>数据导出</h3>
+                    <span class="badge disabled"><span class="dot"></span>JSON</span>
+                </div>
+                <div style="padding:20px">
+                    <div style="display:grid;gap:12px">
+                        <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer">
+                            <input type="checkbox" id="exportChannels" checked style="width:18px;height:18px;accent-color:var(--accent);margin-top:2px">
+                            <div><strong>渠道数据</strong><div style="font-size:12px;color:var(--muted);margin-top:2px">包含渠道配置与模型映射。</div></div>
+                        </label>
+                        <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer">
+                            <input type="checkbox" id="exportLogs" style="width:18px;height:18px;accent-color:var(--accent);margin-top:2px">
+                            <div><strong>请求日志</strong><div style="font-size:12px;color:var(--muted);margin-top:2px">包含 usage_log 中的请求统计、状态、耗时、Token 与成本字段。</div></div>
+                        </label>
+                        <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer">
+                            <input type="checkbox" id="exportSettings" style="width:18px;height:18px;accent-color:var(--accent);margin-top:2px">
+                            <div><strong>系统设置偏好</strong><div style="font-size:12px;color:var(--muted);margin-top:2px">包含调试日志与代理偏好，管理员账号凭据不会导出。</div></div>
+                        </label>
+                        <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer">
+                            <input type="checkbox" id="exportTokens" style="width:18px;height:18px;accent-color:var(--accent);margin-top:2px">
+                            <div><strong>令牌数据</strong><div style="font-size:12px;color:var(--muted);margin-top:2px">包含令牌用户、配额与授权范围。</div></div>
+                        </label>
+                        <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer">
+                            <input type="checkbox" id="exportMaskSecrets" checked style="width:18px;height:18px;accent-color:var(--accent);margin-top:2px">
+                            <div><strong>脱敏密钥</strong><div style="font-size:12px;color:var(--muted);margin-top:2px">开启后导出的渠道 Key 和令牌 Key 会脱敏；关闭可用于完整备份恢复，请妥善保管文件。</div></div>
+                        </label>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:12px;margin-top:18px;flex-wrap:wrap">
+                        <button class="btn btn-ghost btn-sm" id="exportBtn">导出数据</button>
+                        <input type="file" id="importFile" accept="application/json,.json" style="display:none">
+                        <button class="btn btn-ghost btn-sm" id="chooseImportBtn">选择备份</button>
+                        <button class="btn btn-primary btn-sm" id="importBtn" disabled>导入恢复</button>
+                    </div>
+                    <div id="exportMsg" style="font-size:12px;color:var(--muted);margin-top:10px"></div>
+                </div>
+            </div>
+
             <div style="display:flex;align-items:center;gap:12px;max-width:640px;margin-top:20px">
                 <button class="btn btn-primary btn-sm" id="saveBtn">保存设置</button>
                 <span id="saveMsg" style="font-size:12px;color:var(--muted)"></span>
@@ -96,6 +134,11 @@
     const proxyUrlField = document.getElementById('proxyUrlField');
     const saveBtn = document.getElementById('saveBtn');
     const saveMsg = document.getElementById('saveMsg');
+    const exportBtn = document.getElementById('exportBtn');
+    const exportMsg = document.getElementById('exportMsg');
+    const importFile = document.getElementById('importFile');
+    const chooseImportBtn = document.getElementById('chooseImportBtn');
+    const importBtn = document.getElementById('importBtn');
     const debugStatusText = document.getElementById('debugStatusText');
     const debugStatusBadge = document.getElementById('debugStatusBadge');
     const proxyStatusText = document.getElementById('proxyStatusText');
@@ -117,6 +160,62 @@
 
     proxyMode.addEventListener('change', syncProxyUrlVisibility);
 
+    exportBtn.addEventListener('click', () => {
+        const params = new URLSearchParams({
+            channels: String(document.getElementById('exportChannels').checked),
+            logs: String(document.getElementById('exportLogs').checked),
+            settings: String(document.getElementById('exportSettings').checked),
+            tokens: String(document.getElementById('exportTokens').checked),
+            maskSecrets: String(document.getElementById('exportMaskSecrets').checked)
+        });
+        if (!['channels', 'logs', 'settings', 'tokens'].some(key => params.get(key) === 'true')) {
+            exportMsg.textContent = '请至少选择一类数据';
+            exportMsg.style.color = 'var(--danger)';
+            return;
+        }
+        exportMsg.textContent = '正在生成下载…';
+        exportMsg.style.color = 'var(--muted)';
+        window.location.href = '/api/export?' + params.toString();
+        setTimeout(() => {
+            exportMsg.textContent = '导出请求已发起';
+            exportMsg.style.color = 'var(--success)';
+        }, 300);
+    });
+
+    chooseImportBtn.addEventListener('click', () => importFile.click());
+    importFile.addEventListener('change', () => {
+        importBtn.disabled = !importFile.files || importFile.files.length === 0;
+        exportMsg.textContent = importBtn.disabled ? '' : '已选择：' + importFile.files[0].name;
+        exportMsg.style.color = 'var(--muted)';
+    });
+    importBtn.addEventListener('click', async () => {
+        if (!importFile.files || importFile.files.length === 0) return;
+        if (!confirm('导入会按备份文件恢复所含数据。脱敏密钥不会覆盖现有密钥，确定继续？')) return;
+        importBtn.disabled = true;
+        exportMsg.textContent = '正在导入…';
+        exportMsg.style.color = 'var(--muted)';
+        try {
+            const text = await importFile.files[0].text();
+            const backup = JSON.parse(text);
+            const resp = await fetch('/api/import', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(backup)
+            });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const result = await resp.json();
+            if (result.success === false) throw new Error(result.error || '导入失败');
+            exportMsg.textContent = '导入完成：渠道 ' + (result.channels || 0) + '，日志 ' + (result.logs || 0) + '，设置 ' + (result.settings || 0) + '，令牌 ' + (result.tokens || 0);
+            exportMsg.style.color = 'var(--success)';
+            importFile.value = '';
+        } catch (e) {
+            exportMsg.textContent = '导入失败：' + e.message;
+            exportMsg.style.color = 'var(--danger)';
+        } finally {
+            importBtn.disabled = true;
+        }
+    });
+
     async function loadSettings() {
         try {
             const resp = await fetch('/api/settings', { cache: 'no-store' });
@@ -132,6 +231,11 @@
             proxyUrl.value = data.proxy_url || '';
             updateProxyBadge(mode !== 'none');
             syncProxyUrlVisibility();
+            document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
+            document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';
+            document.getElementById('exportSettings').checked = data.backup_export_settings === 'true';
+            document.getElementById('exportTokens').checked = data.backup_export_tokens === 'true';
+            document.getElementById('exportMaskSecrets').checked = data.backup_mask_secrets !== 'false';
         } catch(e) {
             saveMsg.textContent = '加载失败: ' + e.message;
             saveMsg.style.color = 'var(--danger)';
@@ -147,7 +251,12 @@
                 debug_log_enabled: debugEnabled.checked ? 'true' : 'false',
                 debug_log_retention_minutes: String(Math.min(1440, Math.max(1, parseInt(debugRetention.value, 10) || 30))),
                 proxy_mode: proxyMode.value,
-                proxy_url: proxyUrl.value.trim()
+                proxy_url: proxyUrl.value.trim(),
+                backup_export_channels: String(document.getElementById('exportChannels').checked),
+                backup_export_logs: String(document.getElementById('exportLogs').checked),
+                backup_export_settings: String(document.getElementById('exportSettings').checked),
+                backup_export_tokens: String(document.getElementById('exportTokens').checked),
+                backup_mask_secrets: String(document.getElementById('exportMaskSecrets').checked)
             };
             const resp = await fetch('/api/settings', {
                 method: 'POST',
@@ -165,6 +274,11 @@
             proxyUrl.value = data.proxy_url || '';
             updateProxyBadge(mode !== 'none');
             syncProxyUrlVisibility();
+            document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
+            document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';
+            document.getElementById('exportSettings').checked = data.backup_export_settings === 'true';
+            document.getElementById('exportTokens').checked = data.backup_export_tokens === 'true';
+            document.getElementById('exportMaskSecrets').checked = data.backup_mask_secrets !== 'false';
             saveMsg.textContent = '✓ 已保存，立即生效';
             saveMsg.style.color = 'var(--success)';
         } catch(e) {

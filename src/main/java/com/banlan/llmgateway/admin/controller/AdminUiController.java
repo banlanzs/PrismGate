@@ -5,7 +5,9 @@ import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.admin.service.AdminService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import com.banlan.llmgateway.gateway.filter.AdminBasicAuthFilter;
 import com.banlan.llmgateway.gateway.resilience.SettingService;
 import org.springframework.stereotype.Controller;
@@ -504,6 +506,33 @@ public class AdminUiController {
         return "admin/settings";
     }
 
+    @GetMapping(value = "/api/export", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<ResponseEntity<Map<String, Object>>> exportData(@RequestParam(defaultValue = "true") boolean channels,
+                                                                 @RequestParam(defaultValue = "false") boolean logs,
+                                                                 @RequestParam(defaultValue = "false") boolean settings,
+                                                                 @RequestParam(defaultValue = "false") boolean tokens,
+                                                                 @RequestParam(defaultValue = "true") boolean maskSecrets) {
+        java.util.Set<String> sections = new java.util.LinkedHashSet<>();
+        if (channels) sections.add("channels");
+        if (logs) sections.add("logs");
+        if (settings) sections.add("settings");
+        if (tokens) sections.add("tokens");
+        if (sections.isEmpty()) sections.add("channels");
+        String filename = "llm-gateway-export-"
+                + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+                + ".json";
+        return adminService.exportData(sections, maskSecrets)
+                .map(body -> ResponseEntity.ok()
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                        .body(body));
+    }
+
+    @PostMapping(value = "/api/import", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> importData(@RequestBody Map<String, Object> backup) {
+        return adminService.importData(backup);
+    }
     @GetMapping(value = "/api/settings", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
     public Mono<Map<String, String>> getSettings() {

@@ -69,6 +69,21 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void settings_exposesDataExportOptions() throws Exception {
+        String html = readTemplate("/templates/admin/settings.html");
+
+        assertThat(html).contains("数据导出");
+        assertThat(html).contains("id=\"exportChannels\"");
+        assertThat(html).contains("id=\"exportLogs\"");
+        assertThat(html).contains("id=\"exportSettings\"");
+        assertThat(html).contains("id=\"exportTokens\"");
+        assertThat(html).contains("id=\"exportMaskSecrets\"");
+        assertThat(html).contains("id=\"importFile\"");
+        assertThat(html).contains("/api/export?");
+        assertThat(html).contains("/api/import");
+    }
+
+    @Test
     void sidebarFooter_exposesLogoutMenu() throws Exception {
         String html = readLayout();
 

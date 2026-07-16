@@ -77,6 +77,104 @@ class AdminServiceTest {
     }
 
     @Test
+    void exportData_masksSecretsAndFiltersAdminSettings() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        AppUserMapper userMapper = mock(AppUserMapper.class);
+        SettingService settingService = mock(SettingService.class);
+        Channel channel = new Channel();
+        channel.setApiKey("sk-channel-secret-value");
+        AppUser user = new AppUser();
+        user.setApiKey("sk-user-secret-value");
+        when(channelMapper.selectList(null)).thenReturn(List.of(channel));
+        when(userMapper.selectList(null)).thenReturn(List.of(user));
+        when(settingService.getAll()).thenReturn(new java.util.HashMap<>(Map.of(
+                "proxy_mode", "system",
+                "admin_ui_username", "admin",
+                "admin_ui_password_hash", "hash")));
+        AdminService service = new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), userMapper,
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                settingService, mock(WebClient.class), null);
+
+        Map<String, Object> result = service.exportData(java.util.Set.of("channels", "settings", "tokens"), true).block();
+
+        Map<String, Object> channels = (Map<String, Object>) result.get("channels");
+        Channel exportedChannel = ((List<Channel>) channels.get("items")).getFirst();
+        AppUser exportedUser = ((List<AppUser>) result.get("tokens")).getFirst();
+        Map<String, String> settings = (Map<String, String>) result.get("settings");
+        assertThat(exportedChannel.getApiKey()).contains("******").doesNotContain("secret-value");
+        assertThat(exportedUser.getApiKey()).contains("******").doesNotContain("secret-value");
+        assertThat(settings).containsEntry("proxy_mode", "system");
+        assertThat(settings).doesNotContainKeys("admin_ui_username", "admin_ui_password_hash");
+    }
+
+    @Test
+    void exportData_canKeepSecretsForRestorableBackup() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        AppUserMapper userMapper = mock(AppUserMapper.class);
+        Channel channel = new Channel();
+        channel.setApiKey("sk-channel-secret-value");
+        AppUser user = new AppUser();
+        user.setApiKey("sk-user-secret-value");
+        when(channelMapper.selectList(null)).thenReturn(List.of(channel));
+        when(userMapper.selectList(null)).thenReturn(List.of(user));
+
+        AdminService service = new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), userMapper,
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class), null);
+
+        Map<String, Object> result = service.exportData(java.util.Set.of("channels", "tokens"), false).block();
+
+        Map<String, Object> channels = (Map<String, Object>) result.get("channels");
+        Channel exportedChannel = ((List<Channel>) channels.get("items")).getFirst();
+        AppUser exportedUser = ((List<AppUser>) result.get("tokens")).getFirst();
+        assertThat(result).containsEntry("secretsMasked", false);
+        assertThat(exportedChannel.getApiKey()).isEqualTo("sk-channel-secret-value");
+        assertThat(exportedUser.getApiKey()).isEqualTo("sk-user-secret-value");
+    }
+
+    @Test
+    void importData_keepsExistingSecretsWhenBackupIsMasked() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        AppUserMapper userMapper = mock(AppUserMapper.class);
+        Channel existingChannel = new Channel();
+        existingChannel.setId(12L);
+        existingChannel.setApiKey("sk-existing-channel");
+        AppUser existingUser = new AppUser();
+        existingUser.setId(7L);
+        existingUser.setApiKey("sk-existing-user");
+        when(channelMapper.selectById(12L)).thenReturn(existingChannel);
+        when(userMapper.selectById(7L)).thenReturn(existingUser);
+
+        AdminService service = new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), userMapper,
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class), null);
+        Channel backupChannel = new Channel();
+        backupChannel.setId(12L);
+        backupChannel.setName("restored-channel");
+        backupChannel.setApiKey("sk-ab******wxyz");
+        AppUser backupUser = new AppUser();
+        backupUser.setId(7L);
+        backupUser.setUsername("restored-user");
+        backupUser.setApiKey("sk-us******wxyz");
+        Map<String, Object> backup = Map.of(
+                "channels", Map.of("items", List.of(backupChannel)),
+                "tokens", List.of(backupUser));
+
+        Map<String, Object> result = service.importData(backup).block();
+
+        ArgumentCaptor<Channel> channelCaptor = ArgumentCaptor.forClass(Channel.class);
+        ArgumentCaptor<AppUser> userCaptor = ArgumentCaptor.forClass(AppUser.class);
+        verify(channelMapper).updateById(channelCaptor.capture());
+        verify(userMapper).updateById(userCaptor.capture());
+        assertThat(result).containsEntry("success", true);
+        assertThat(channelCaptor.getValue().getApiKey()).isEqualTo("sk-existing-channel");
+        assertThat(userCaptor.getValue().getApiKey()).isEqualTo("sk-existing-user");
+    }
+
+    @Test
     void mappingsByChannel_preservesMultipleGatewayModelsForOneUpstreamModel() {
         ModelMappingMapper mappingMapper = mock(ModelMappingMapper.class);
         ModelMapping first = new ModelMapping();
