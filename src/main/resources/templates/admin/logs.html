@@ -460,7 +460,7 @@
             btn.textContent = '加载中…';
         }
         try {
-            const resp = await fetch('/admin/ui/api/debug-log/' + logId, { cache: 'no-store' });
+            const resp = await fetch('/api/debug-log/' + logId, { cache: 'no-store' });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const d = await resp.json();
             if (!d.available) {
@@ -545,7 +545,7 @@
         loading = true;
         refreshBtn.disabled = true;
         try {
-            const resp = await fetch('/admin/ui/api/logs?' + buildQuery(), { cache: 'no-store' });
+            const resp = await fetch('/api/logs?' + buildQuery(), { cache: 'no-store' });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const data = await resp.json();
             const nextLogs = Array.isArray(data.logs) ? data.logs : [];

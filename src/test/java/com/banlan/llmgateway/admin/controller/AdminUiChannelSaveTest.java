@@ -32,7 +32,7 @@ class AdminUiChannelSaveTest {
 
         String view = controller.saveChannel(channel, exchange).block();
 
-        assertThat(view).isEqualTo("redirect:/admin/ui/channels");
+        assertThat(view).isEqualTo("redirect:/channels");
         assertThat(service.createdChannel.getModels()).isEqualTo("[\"LongCat-2.0\"]");
         assertThat(service.createdMappingsChannelId).isEqualTo(99L);
         assertThat(service.createdMappings).singleElement().satisfies(mapping -> {
@@ -57,7 +57,7 @@ class AdminUiChannelSaveTest {
 
         String view = controller.updateChannel(12L, channel, exchange).block();
 
-        assertThat(view).isEqualTo("redirect:/admin/ui/channels");
+        assertThat(view).isEqualTo("redirect:/channels");
         assertThat(service.updatedChannel.getModels()).isEqualTo("[\"LongCat-2.0\"]");
         assertThat(service.replacedMappings).singleElement().satisfies(mapping -> {
             assertThat(mapping.getGatewayModel()).isEqualTo("LongCat-2.0");
@@ -94,7 +94,7 @@ class AdminUiChannelSaveTest {
 
         String view = controller.updateChannelStatus(12L, exchange).block();
 
-        assertThat(view).isEqualTo("redirect:/admin/ui/channels");
+        assertThat(view).isEqualTo("redirect:/channels");
         assertThat(service.updatedStatusId).isEqualTo(12L);
         assertThat(service.updatedStatus).isZero();
     }

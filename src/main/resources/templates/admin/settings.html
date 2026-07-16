@@ -119,7 +119,7 @@
 
     async function loadSettings() {
         try {
-            const resp = await fetch('/admin/ui/api/settings', { cache: 'no-store' });
+            const resp = await fetch('/api/settings', { cache: 'no-store' });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const data = await resp.json();
             const enabled = data.debug_log_enabled === 'true' || data.debug_log_enabled === '1';
@@ -149,7 +149,7 @@
                 proxy_mode: proxyMode.value,
                 proxy_url: proxyUrl.value.trim()
             };
-            const resp = await fetch('/admin/ui/api/settings', {
+            const resp = await fetch('/api/settings', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body)

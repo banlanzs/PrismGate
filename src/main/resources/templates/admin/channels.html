@@ -133,13 +133,13 @@
                                     <td>
                                         <div style="display:flex;gap:4px">
                                             <button class="btn btn-ghost btn-sm" th:onclick="'testChannel(' + ${ch.id} + ')'">测试</button>
-                                            <form th:action="@{/admin/ui/channels/{id}/status(id=${ch.id})}" method="post" style="display:inline">
+                                            <form th:action="@{/channels/{id}/status(id=${ch.id})}" method="post" style="display:inline">
                                                 <input type="hidden" name="status" th:value="${ch.status == 0 ? 1 : 0}">
                                                 <button class="btn btn-ghost btn-sm" type="submit"
                                                         th:text="${ch.status == 0 ? '启用' : '禁用'}">禁用</button>
                                             </form>
                                             <button class="btn btn-ghost btn-sm" th:onclick="'editChannel(' + ${ch.id} + ')'">编辑</button>
-                                            <form th:action="@{/admin/ui/channels/{id}/delete(id=${ch.id})}" method="get" style="display:inline"
+                                            <form th:action="@{/channels/{id}/delete(id=${ch.id})}" method="get" style="display:inline"
                                                   onsubmit="return confirm('确定删除此渠道？')">
                                                 <button class="btn btn-ghost btn-sm" style="color:var(--danger)" type="submit">删除</button>
                                             </form>
@@ -153,6 +153,7 @@
                         </table>
                     </div>
                 </div>
+                <div id="channel-pagination" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;align-items:center"><button type="button" class="btn btn-ghost btn-sm" id="channel-prev">上一页</button><span id="channel-page" style="font-size:12px;color:var(--muted)"></span><button type="button" class="btn btn-ghost btn-sm" id="channel-next">下一页</button></div>
             </div>
 
             <!-- Status legend -->
@@ -174,7 +175,7 @@
             <h3>新建渠道</h3>
             <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
         </div>
-        <form id="createForm" method="post" action="/admin/ui/channels" onsubmit="return submitChannel('create')"
+        <form id="createForm" method="post" action="/channels" onsubmit="return submitChannel('create')"
               style="display:flex;flex-direction:column;flex:1;min-height:0">
             <input type="hidden" name="models" id="createModels"/>
             <input type="hidden" name="modelMappingsJson" id="createModelMappingsJson"/>
@@ -263,7 +264,7 @@
             <h3 id="editDrawerTitle">编辑渠道</h3>
             <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
         </div>
-        <form id="editForm" method="post" action="/admin/ui/channels" onsubmit="return submitChannel('edit')"
+        <form id="editForm" method="post" action="/channels" onsubmit="return submitChannel('edit')"
               style="display:flex;flex-direction:column;flex:1;min-height:0">
             <input type="hidden" name="models" id="editModels"/>
             <input type="hidden" name="modelMappingsJson" id="editModelMappingsJson"/>
@@ -394,7 +395,7 @@
     function openCreateChannel() {
         const ui = channelForm('create');
         ui.form.reset();
-        ui.form.action = '/admin/ui/channels';
+        ui.form.action = '/channels';
         delete ui.form.dataset.channelId;
         ui.modelsEl.value = '';
         ui.mappingsJsonEl.value = '';
@@ -410,7 +411,7 @@
         document.getElementById('editDrawerTitle').textContent = '编辑 · ' + (ch.name || '');
         const ui = channelForm('edit');
         const form = ui.form;
-        form.action = '/admin/ui/channels/' + id;
+        form.action = '/channels/' + id;
         form.dataset.channelId = id;
         form.name.value = ch.name || '';
         form.providerType.value = ch.providerType || 'OPENAI';
@@ -443,7 +444,7 @@
             const params = new URLSearchParams({ baseUrl, protocol });
             if (apiKey) params.set('apiKey', apiKey);
             if (channelId) params.set('channelId', channelId);
-            const resp = await fetch('/admin/ui/api/fetch-models?' + params.toString());
+            const resp = await fetch('/api/fetch-models?' + params.toString());
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const result = await resp.json();
             if (!result.success) throw new Error(result.error || '获取模型失败');
@@ -560,7 +561,7 @@
         box.style.display = 'block';
         box.innerHTML = '<div style="color:var(--muted);font-size:13px">正在请求上游…</div>';
         try {
-            const resp = await fetch('/admin/ui/api/channels/' + testChannelId + '/test', {
+            const resp = await fetch('/api/channels/' + testChannelId + '/test', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ model, message })
@@ -655,23 +656,23 @@
             return true;
         }
 
+        let currentPage = 1; const pageSize = 10;
         function apply() {
-            const provider = providerEl.value;
-            const protocol = protocolEl.value;
-            const status = statusEl.value;
-            const model = modelSelect.value;
-            const search = searchEl.value.trim().toLowerCase();
-            let shown = 0;
-            rows.forEach(row => {
-                const ok = matches(row, provider, protocol, status, model, search);
-                row.style.display = ok ? '' : 'none';
-                if (ok) shown++;
-            });
-            shownEl.textContent = shown;
+            const filtered = rows.filter(row => matches(row, providerEl.value, protocolEl.value, statusEl.value, modelSelect.value, searchEl.value.trim().toLowerCase()));
+            const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            currentPage = Math.min(currentPage, pages);
+            rows.forEach(row => row.style.display = 'none');
+            filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize).forEach(row => row.style.display = '');
+            shownEl.textContent = filtered.length;
+            document.getElementById('channel-page').textContent = '第 ' + currentPage + ' / ' + pages + ' 页';
+            document.getElementById('channel-prev').disabled = currentPage <= 1;
+            document.getElementById('channel-next').disabled = currentPage >= pages;
         }
 
         [providerEl, protocolEl, statusEl, modelSelect].forEach(el => el.addEventListener('change', apply));
-        searchEl.addEventListener('input', apply);
+        searchEl.addEventListener('input', () => { currentPage = 1; apply(); });
+        document.getElementById('channel-prev').addEventListener('click', () => { if (currentPage > 1) { currentPage--; apply(); } });
+        document.getElementById('channel-next').addEventListener('click', () => { currentPage++; apply(); });
         clearEl.addEventListener('click', () => {
             providerEl.value = '';
             protocolEl.value = '';

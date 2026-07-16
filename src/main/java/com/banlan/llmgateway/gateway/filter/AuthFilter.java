@@ -45,11 +45,12 @@ public class AuthFilter implements WebFilter {
 
     private static final String BEARER = "Bearer ";
     public static final String USER_ID_ATTR = "userId";
+    public static final String USER_ATTR = "authenticatedUser";
 
     // Knife4j / springdoc / 管理后台 UI 白名单
     private static final Set<String> WHITELIST_PREFIX = Set.of(
             "/swagger-ui", "/v3/api-docs", "/doc.html", "/webjars/", "/favicon.ico",
-            "/admin/ui", "/css/", "/js/"
+            "/admin/ui", "/css/", "/js/", "/login", "/setup"
     );
 
     /** apiKey -> Optional<AppUser>；empty 表示确认无效（也缓存以防枚举打 DB）。 */
@@ -61,6 +62,9 @@ public class AuthFilter implements WebFilter {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String path = exchange.getRequest().getURI().getPath();
+        if (isConsolePath(path)) {
+            return chain.filter(exchange);
+        }
         for (String p : WHITELIST_PREFIX) {
             if (path.startsWith(p)) {
                 return chain.filter(exchange);
@@ -112,7 +116,14 @@ public class AuthFilter implements WebFilter {
                     "API key not found or disabled");
         }
         exchange.getAttributes().put(USER_ID_ATTR, user.get().getId());
+        exchange.getAttributes().put(USER_ATTR, user.get());
         return chain.filter(exchange);
+    }
+
+    private static boolean isConsolePath(String path) {
+        return "/".equals(path) || path.startsWith("/dashboard") || path.startsWith("/channels")
+                || path.startsWith("/tokens") || path.startsWith("/usage") || path.startsWith("/logs")
+                || path.startsWith("/settings") || path.startsWith("/api/");
     }
 
     private String extractApiKey(ServerWebExchange exchange) {

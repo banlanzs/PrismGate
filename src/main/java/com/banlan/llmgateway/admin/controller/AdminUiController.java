@@ -4,9 +4,10 @@ import com.banlan.llmgateway.admin.dto.UsageAggregate;
 import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.admin.service.AdminService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
+import com.banlan.llmgateway.gateway.filter.AdminBasicAuthFilter;
+import com.banlan.llmgateway.gateway.resilience.SettingService;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,6 +23,13 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.spec.KeySpec;
+import java.util.Base64;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -32,16 +40,94 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Controller
-@RequestMapping("/admin/ui")
-@RequiredArgsConstructor
+@RequestMapping
 public class AdminUiController {
 
+    private static final String ADMIN_USERNAME = "admin_ui_username";
+    private static final String ADMIN_PASSWORD_HASH = "admin_ui_password_hash";
     private final AdminService adminService;
     private final com.banlan.llmgateway.admin.service.ChannelTestService channelTestService;
+    private final SettingService settingService;
+    @org.springframework.beans.factory.annotation.Autowired
+    public AdminUiController(AdminService adminService, com.banlan.llmgateway.admin.service.ChannelTestService channelTestService,
+                             SettingService settingService) {
+        this.adminService = adminService;
+        this.channelTestService = channelTestService;
+        this.settingService = settingService;
+    }
+    /** 兼容不涉及认证流程的既有控制器单元测试。 */
+    public AdminUiController(AdminService adminService, com.banlan.llmgateway.admin.service.ChannelTestService channelTestService) {
+        this(adminService, channelTestService, null);
+    }
 
+    @GetMapping("/setup")
+    public String setup() {
+        return isAdminInitialized() ? "redirect:/login" : "admin/setup";
+    }
+
+    @PostMapping("/setup")
+    public Mono<String> setupSubmit(ServerWebExchange exchange) {
+        return exchange.getFormData().flatMap(form -> {
+            String username = form.getFirst("username");
+            String password = form.getFirst("password");
+            String confirmPassword = form.getFirst("confirmPassword");
+            if (isAdminInitialized()) return Mono.just("redirect:/login");
+            if (username == null || username.trim().length() < 3 || username.trim().length() > 64
+                    || password == null || password.length() < 8 || !password.equals(confirmPassword)) {
+                return Mono.just("redirect:/setup?error=1");
+            }
+            return Mono.fromCallable(() -> {
+                synchronized (this) {
+                    if (!isAdminInitialized()) {
+                        settingService.set(ADMIN_USERNAME, username.trim());
+                        settingService.set(ADMIN_PASSWORD_HASH, hashPassword(password));
+                    }
+                    return "redirect:/login";
+                }
+            }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+        });
+    }
+    @GetMapping("/login")
+    public String login() { return isAdminInitialized() ? "admin/login" : "redirect:/setup"; }
+
+    @PostMapping("/login")
+    public Mono<String> loginSubmit(ServerWebExchange exchange) {
+        return exchange.getFormData().flatMap(form -> {
+            String username = form.getFirst("username");
+            String password = form.getFirst("password");
+            if (!isAdminInitialized() || username == null || password == null
+                    || !username.equals(settingService.get(ADMIN_USERNAME, ""))
+                    || !verifyPassword(password, settingService.get(ADMIN_PASSWORD_HASH, ""))) {
+                return Mono.just("redirect:/login?error=1");
+            }
+            return exchange.getSession().map(session -> {
+                session.getAttributes().put(AdminBasicAuthFilter.SESSION_KEY, true);
+                return "redirect:/dashboard";
+            });
+        });
+    }    @PostMapping("/logout") public Mono<String> logout(ServerWebExchange exchange) { return exchange.getSession().flatMap(session -> session.invalidate()).thenReturn("redirect:/login"); }
+
+    private boolean isAdminInitialized() { return !settingService.get(ADMIN_PASSWORD_HASH, "").isBlank(); }
+    private static String hashPassword(String password) {
+        try {
+            byte[] salt = new byte[16]; new SecureRandom().nextBytes(salt);
+            byte[] hash = pbkdf2(password.toCharArray(), salt);
+            return Base64.getEncoder().encodeToString(salt) + ":" + Base64.getEncoder().encodeToString(hash);
+        } catch (Exception e) { throw new IllegalStateException("unable to hash administrator password", e); }
+    }
+    private static boolean verifyPassword(String password, String stored) {
+        try {
+            String[] parts = stored.split(":", 2); if (parts.length != 2) return false;
+            return MessageDigest.isEqual(pbkdf2(password.toCharArray(), Base64.getDecoder().decode(parts[0])), Base64.getDecoder().decode(parts[1]));
+        } catch (Exception e) { return false; }
+    }
+    private static byte[] pbkdf2(char[] password, byte[] salt) throws Exception {
+        KeySpec spec = new PBEKeySpec(password, salt, 210_000, 256);
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+    }
     @GetMapping("/landing")
     public String landing() {
-        return "redirect:/admin/ui";
+        return "redirect:/dashboard";
     }
 
     @GetMapping
@@ -112,20 +198,23 @@ public class AdminUiController {
                 }).thenReturn("admin/channels");
     }
 
-    @GetMapping("/users")
+    @GetMapping({"/tokens", "/users"})
     public Mono<String> users(Model model) {
-        return adminService.listUsers().doOnNext(users -> {
-            model.addAttribute("users", users);
-            model.addAttribute("active", "users");
-        }).thenReturn("admin/users");
+        return Mono.zip(adminService.listUsers(), adminService.listChannels(), adminService.mappingsByChannel())
+                .doOnNext(tuple -> {
+                    model.addAttribute("users", tuple.getT1());
+                    model.addAttribute("channels", tuple.getT2());
+                    model.addAttribute("gatewayModels", tuple.getT3().values().stream().flatMap(List::stream)
+                            .map(ModelMapping::getGatewayModel).filter(value -> value != null && !value.isBlank()).distinct().sorted().toList());
+                    model.addAttribute("active", "users");
+                }).thenReturn("admin/users");
     }
-
     @GetMapping("/usage")
-    public Mono<String> usage(Model model) {
+    public Mono<String> usage(Model model, @RequestParam(defaultValue = "today") String range) {
         return Mono.zip(
-                adminService.aggregateByModel(),
-                adminService.aggregateByChannel(),
-                adminService.aggregateByDay(),
+                adminService.aggregateByModel(range),
+                adminService.aggregateByChannel(range),
+                adminService.aggregateByDay(range),
                 adminService.listChannels()
         ).doOnNext(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
@@ -151,6 +240,7 @@ public class AdminUiController {
             model.addAttribute("totalRequests", totalRequests);
             model.addAttribute("totalTokens", totalTokens);
             model.addAttribute("successRate", String.format("%.1f%%", overallRate * 100));
+            model.addAttribute("range", range);
             model.addAttribute("active", "usage");
         }).thenReturn("admin/usage");
     }
@@ -176,7 +266,7 @@ public class AdminUiController {
                         }
                         return Mono.empty();
                     })
-                    .thenReturn("redirect:/admin/ui/channels");
+                    .thenReturn("redirect:/channels");
         });
     }
 
@@ -192,13 +282,13 @@ public class AdminUiController {
                         }
                         return Mono.empty();
                     })
-                    .thenReturn("redirect:/admin/ui/channels");
+                    .thenReturn("redirect:/channels");
         });
     }
 
     @GetMapping("/channels/{id}/delete")
     public Mono<String> deleteChannel(@PathVariable Long id) {
-        return adminService.deleteChannel(id).thenReturn("redirect:/admin/ui/channels");
+        return adminService.deleteChannel(id).thenReturn("redirect:/channels");
     }
 
     @PostMapping("/channels/{id}/status")
@@ -208,24 +298,24 @@ public class AdminUiController {
             String value = formData.getFirst("status");
             Integer status = "1".equals(value) ? 1 : "0".equals(value) ? 0 : null;
             return adminService.updateChannelStatus(id, status)
-                    .thenReturn("redirect:/admin/ui/channels");
+                    .thenReturn("redirect:/channels");
         });
     }
 
     @PostMapping("/users")
     public Mono<String> saveUser(@ModelAttribute com.banlan.llmgateway.infra.entity.AppUser user) {
-        return adminService.createUser(user).thenReturn("redirect:/admin/ui/users");
+        return adminService.createUser(user).thenReturn("redirect:/tokens");
     }
 
     @PostMapping("/users/{id}")
     public Mono<String> updateUser(@PathVariable Long id,
                                    @ModelAttribute com.banlan.llmgateway.infra.entity.AppUser user) {
-        return adminService.updateUser(id, user).thenReturn("redirect:/admin/ui/users");
+        return adminService.updateUser(id, user).thenReturn("redirect:/tokens");
     }
 
     @GetMapping("/users/{id}/delete")
     public Mono<String> deleteUser(@PathVariable Long id) {
-        return adminService.deleteUser(id).thenReturn("redirect:/admin/ui/users");
+        return adminService.deleteUser(id).thenReturn("redirect:/tokens");
     }
 
     /**

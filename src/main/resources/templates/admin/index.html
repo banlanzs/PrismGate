@@ -14,38 +14,38 @@
                 <h1>多协议 AI API <span class="accent">网关</span></h1>
                 <p>统一接入 OpenAI / Anthropic / Responses / Gemini 四种 SDK 协议，支持 16 种组合自动互转。集中治理渠道、令牌、用量、熔断与日志。</p>
                 <div class="hero-cta">
-                    <a th:href="@{/admin/ui/dashboard}" class="btn btn-primary">进入概览 →</a>
-                    <a th:href="@{/admin/ui/channels}" class="btn btn-ghost">管理渠道</a>
+                    <a th:href="@{/dashboard}" class="btn btn-primary">进入概览 →</a>
+                    <a th:href="@{/channels}" class="btn btn-ghost">管理渠道</a>
                 </div>
             </section>
 
             <!-- Screen grid -->
             <section class="screen-grid">
-                <a th:href="@{/admin/ui/dashboard}" class="screen-card">
+                <a th:href="@{/dashboard}" class="screen-card">
                     <div class="card-icon" style="font-size:20px;color:var(--accent)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="6" width="4" height="15" rx="1"/><rect x="17" y="9" width="4" height="12" rx="1"/></svg></div>
                     <h3>概览</h3>
                     <p>总请求、Token 消耗、成功率、请求趋势、按协议与渠道的实时分布。</p>
                     <div class="go">进入概览 →</div>
                 </a>
-                <a th:href="@{/admin/ui/channels}" class="screen-card">
+                <a th:href="@{/channels}" class="screen-card">
                     <div class="card-icon" style="font-size:20px;color:var(--accent)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7H17M17 7L14 4M17 7L14 10"/><path d="M17 17H7M7 17L10 14M7 17L10 20"/></svg></div>
                     <h3>渠道管理</h3>
                     <p>上游供应商与协议端点配置，权重优先级、熔断状态与健康检查。</p>
                     <div class="go">管理渠道 →</div>
                 </a>
-                <a th:href="@{/admin/ui/users}" class="screen-card">
+                <a th:href="@{/users}" class="screen-card">
                     <div class="card-icon" style="font-size:20px;color:var(--accent)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="14" r="4"/><path d="M11 11L20 2M16 6L18 8"/></svg></div>
-                    <h3>用户管理</h3>
+                    <h3>令牌管理</h3>
                     <p>颁发下游密钥、配额与速率限制、IP 白名单、用量追踪与吊销。</p>
                     <div class="go">管理用户 →</div>
                 </a>
-                <a th:href="@{/admin/ui/usage}" class="screen-card">
+                <a th:href="@{/usage}" class="screen-card">
                     <div class="card-icon" style="font-size:20px;color:var(--accent)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div>
                     <h3>调用统计</h3>
                     <p>按时间范围细分请求、Token、成本与延迟，按模型/渠道聚合。</p>
                     <div class="go">查看统计 →</div>
                 </a>
-                <a th:href="@{/admin/ui/logs}" class="screen-card">
+                <a th:href="@{/logs}" class="screen-card">
                     <div class="card-icon" style="font-size:20px;color:var(--accent)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div>
                     <h3>请求日志</h3>
                     <p>实时请求流，按状态码、渠道、延迟筛选，展开查看完整请求体。</p>

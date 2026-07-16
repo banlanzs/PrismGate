@@ -14,6 +14,11 @@
                 <p>按模型与渠道维度聚合请求量、Token 消耗、成功率与延迟分布。</p>
             </div>
 
+            <div class="tabs" style="margin:0 0 16px">
+                <a class="tab" th:classappend="${range == 'today'} ? 'active' : ''" th:href="@{/usage(range='today')}">今日</a>
+                <a class="tab" th:classappend="${range == 'this_week'} ? 'active' : ''" th:href="@{/usage(range='this_week')}">本周</a>
+                <a class="tab" th:classappend="${range == 'this_month'} ? 'active' : ''" th:href="@{/usage(range='this_month')}">本月</a>
+            </div>
             <!-- KPI row -->
             <section class="kpi-grid">
                 <div class="kpi-card">
@@ -57,7 +62,7 @@
                 <div class="card">
                     <div class="card-header"><h3>按模型聚合</h3></div>
                     <div class="no-pad">
-                        <div class="table-wrap">
+                        <div class="table-wrap" style="height:340px;overflow:auto">
                             <table class="data-table">
                                 <thead><tr><th>模型</th><th>请求</th><th>Token</th><th>成功率</th><th>平均延迟</th></tr></thead>
                                 <tbody>
@@ -88,12 +93,12 @@
                 <div class="card">
                     <div class="card-header"><h3>按渠道聚合</h3></div>
                     <div class="no-pad">
-                        <div class="table-wrap">
+                        <div class="table-wrap" style="height:340px;overflow:auto">
                             <table class="data-table">
                                 <thead><tr><th>渠道</th><th>请求</th><th>Token</th><th>成功率</th><th>平均延迟</th></tr></thead>
                                 <tbody>
                                     <tr th:each="a : ${byChannel}">
-                                        <td><strong th:text="${channelNameByGroupKey.get(a.groupKey) ?: ('渠道#' + a.groupKey)}">channel</strong></td>
+                                        <td><strong th:text="${channelNameByGroupKey.get(a.groupKey) ?: ('已删除渠道#' + a.groupKey)}">channel</strong></td>
                                         <td th:text="${#numbers.formatInteger(a.requestCount, 0, 'COMMA')}">0</td>
                                         <td th:text="${a.totalTokens != null ? #numbers.formatInteger(a.totalTokens, 0, 'COMMA') : '-'}">0</td>
                                         <td>

@@ -94,6 +94,7 @@ public class AdminService {
 
     public Mono<Channel> createChannel(Channel channel) {
         return Mono.fromCallable(() -> {
+            channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
             channelMapper.insert(channel);
             return channel;
         }).subscribeOn(Schedulers.boundedElastic());
@@ -102,6 +103,7 @@ public class AdminService {
     public Mono<Channel> updateChannel(Long id, Channel channel) {
         return Mono.fromCallable(() -> {
             channel.setId(id);
+            channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
             if (channel.getApiKey() != null && channel.getApiKey().isBlank()) {
                 channel.setApiKey(null);
             }
@@ -131,6 +133,12 @@ public class AdminService {
     public Mono<Void> deleteChannel(Long id) {
         return Mono.fromRunnable(() -> channelMapper.deleteById(id))
                 .subscribeOn(Schedulers.boundedElastic()).then();
+    }
+
+    private static String normalizeBaseUrl(String baseUrl) {
+        if (baseUrl == null) return null;
+        String value = baseUrl.trim().replaceAll("(?<!:)/{2,}", "/").replaceAll("/+$", "");
+        return value.replaceAll("(?i)(/v1)+$", "/v1");
     }
 
     // ===== Model Mapping =====
@@ -408,6 +416,38 @@ public class AdminService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    public Mono<List<UsageAggregate>> aggregateByModel(String range) { return aggregate(range, UsageLog::getGatewayModel); }
+    public Mono<List<UsageAggregate>> aggregateByChannel(String range) { return aggregate(range, log -> String.valueOf(log.getChannelId())); }
+
+    private Mono<List<UsageAggregate>> aggregate(String range, java.util.function.Function<UsageLog, String> groupKey) {
+        return Mono.fromCallable(() -> {
+            LocalDateTime since = parseRangeSince(range);
+            List<UsageLog> logs = usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>().ge(UsageLog::getCreatedAt, since));
+            return logs.stream().collect(Collectors.groupingBy(log -> java.util.Objects.requireNonNullElse(groupKey.apply(log), "未知"))).entrySet().stream().map(entry -> {
+                List<UsageLog> values = entry.getValue();
+                long count = values.size();
+                long prompt = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getPromptTokens(), 0L)).sum();
+                long completion = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getCompletionTokens(), 0L)).sum();
+                long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
+                long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
+                long latency = Math.round(values.stream().filter(log -> log.getLatencyMs() != null).mapToLong(UsageLog::getLatencyMs).average().orElse(0));
+                return new UsageAggregate(entry.getKey(), count, prompt, completion, tokens, success, latency);
+            }).sorted(java.util.Comparator.comparing(UsageAggregate::getRequestCount).reversed()).toList();
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+    public Mono<List<UsageAggregate>> aggregateByDay(String range) {
+        return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+                        .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
+                .filter(log -> log.getCreatedAt() != null)
+                .collect(Collectors.groupingBy(log -> log.getCreatedAt().atOffset(ZoneOffset.UTC)
+                        .withOffsetSameInstant(ZoneOffset.ofHours(8)).toLocalDate().toString())).entrySet().stream().map(entry -> {
+                    List<UsageLog> values = entry.getValue();
+                    long count = values.size();
+                    long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
+                    long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
+                    return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
+                }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList()).subscribeOn(Schedulers.boundedElastic());
+    }
     public Mono<List<UsageAggregate>> aggregateByModel() {
         return Mono.fromCallable(usageLogMapper::aggregateByModel)
                 .subscribeOn(Schedulers.boundedElastic());
@@ -565,8 +605,12 @@ public class AdminService {
 
     /** 读全部设置 (前端设置页). */
     public Mono<Map<String, String>> getSettings() {
-        return Mono.fromCallable(settingService::getAll)
-                .subscribeOn(Schedulers.boundedElastic());
+        return Mono.fromCallable(() -> {
+                    Map<String, String> settings = settingService.getAll();
+                    settings.remove("admin_ui_username");
+                    settings.remove("admin_ui_password_hash");
+                    return settings;
+                }).subscribeOn(Schedulers.boundedElastic());
     }
 
     /**

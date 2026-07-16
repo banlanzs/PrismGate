@@ -84,7 +84,7 @@ public class ChatService {
                                       String userAgent, String clientIp, HttpHeaders clientHeaders) {
         long startNano = System.nanoTime();
         return checkRateAndQuota(userId).then(
-                parseModelAndSelect(rawBody, clientHeaders)
+                parseModelAndSelect(rawBody, clientHeaders, userId)
                         .flatMap(ctx -> {
                                 String egress = ctx.channel().getProtocol();
                                 UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
@@ -158,7 +158,7 @@ public class ChatService {
                                                      String userAgent, String clientIp, HttpHeaders clientHeaders) {
         long startNano = System.nanoTime();
         return checkRateAndQuota(userId).thenMany(
-                parseModelAndSelect(rawBody, clientHeaders)
+                parseModelAndSelect(rawBody, clientHeaders, userId)
                         .flatMapMany(ctx -> {
                                 String egress = ctx.channel().getProtocol();
                                 UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
@@ -638,7 +638,7 @@ public class ChatService {
      * 公共前置: 解析 model -> 选渠道. 解析/路由失败抛 GatewayException.
      * 返回 SelectedContext (含 rawBody, 透传/IR 各自构造 upstreamBody).
      */
-    private Mono<SelectedContext> parseModelAndSelect(String rawBody, HttpHeaders clientHeaders) {
+    private Mono<SelectedContext> parseModelAndSelect(String rawBody, HttpHeaders clientHeaders, Long userId) {
         JsonNode root;
         try {
             root = objectMapper.readTree(rawBody);
@@ -650,7 +650,7 @@ public class ChatService {
             return Mono.error(new GatewayException(400, "invalid_request_error", "missing_model", "field 'model' is required"));
         }
         String gatewayModel = modelNode.asText();
-        return channelService.selectByModel(gatewayModel)
+        return channelService.selectByModel(gatewayModel, userId)
                 .map(selected -> new SelectedContext(selected.channel(), selected.upstreamModel(), gatewayModel,
                         rawBody, clientHeaders != null ? clientHeaders : HttpHeaders.EMPTY));
     }

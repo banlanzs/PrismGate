@@ -12,35 +12,35 @@
 
 <!-- ═══ Sidebar fragment ═══ -->
 <aside th:fragment="sidebar(activePage)" class="sidebar">
-    <a th:href="@{/admin/ui}" class="sidebar-brand"
+    <a th:href="@{/}" class="sidebar-brand"
        th:classappend="${activePage == 'index'} ? ' active' : ''" aria-label="项目导航">
         <span class="logo-icon">G</span>
         <div><h1>Gateway</h1><small>多协议 AI 网关</small></div>
     </a>
     <nav>
         <div class="sidebar-section-title">工作区</div>
-        <a th:href="@{/admin/ui/dashboard}" class="nav-link" th:classappend="${activePage == 'dashboard'} ? ' active' : ''">
+        <a th:href="@{/dashboard}" class="nav-link" th:classappend="${activePage == 'dashboard'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="6" width="4" height="15" rx="1"/><rect x="17" y="9" width="4" height="12" rx="1"/></svg></span>
             <span>概览</span>
         </a>
-        <a th:href="@{/admin/ui/channels}" class="nav-link" th:classappend="${activePage == 'channels'} ? ' active' : ''">
+        <a th:href="@{/channels}" class="nav-link" th:classappend="${activePage == 'channels'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7H17M17 7L14 4M17 7L14 10"/><path d="M17 17H7M7 17L10 14M7 17L10 20"/></svg></span>
             <span>渠道管理</span>
         </a>
-        <a th:href="@{/admin/ui/users}" class="nav-link" th:classappend="${activePage == 'users'} ? ' active' : ''">
+        <a th:href="@{/tokens}" class="nav-link" th:classappend="${activePage == 'users'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="14" r="4"/><path d="M11 11L20 2M16 6L18 8"/></svg></span>
-            <span>用户管理</span>
+            <span>令牌管理</span>
         </a>
-        <a th:href="@{/admin/ui/usage}" class="nav-link" th:classappend="${activePage == 'usage'} ? ' active' : ''">
+        <a th:href="@{/usage}" class="nav-link" th:classappend="${activePage == 'usage'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="6" width="4" height="15" rx="1"/><rect x="17" y="9" width="4" height="12" rx="1"/></svg></span>
             <span>调用统计</span>
         </a>
-        <a th:href="@{/admin/ui/logs}" class="nav-link" th:classappend="${activePage == 'logs'} ? ' active' : ''">
+        <a th:href="@{/logs}" class="nav-link" th:classappend="${activePage == 'logs'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
             <span>请求日志</span>
         </a>
         <div class="sidebar-section-title">系统</div>
-        <a th:href="@{/admin/ui/settings}" class="nav-link" th:classappend="${activePage == 'settings'} ? ' active' : ''">
+        <a th:href="@{/settings}" class="nav-link" th:classappend="${activePage == 'settings'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
             <span>系统设置</span>
         </a>

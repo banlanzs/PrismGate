@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>初始化控制台 · Gateway</title><link rel="stylesheet" href="/css/app.css"></head>
+<body style="min-height:100vh;display:grid;place-items:center;background:var(--bg);padding:24px">
+<main class="card" style="width:min(440px,100%);padding:32px">
+  <div style="margin-bottom:28px"><div class="logo-icon" style="display:inline-grid;place-items:center">G</div><h1 style="margin:14px 0 6px;font-size:24px">初始化管理员</h1><p style="margin:0;color:var(--muted)">首次使用，请创建控制台管理员账号。</p></div>
+  <p th:if="${param.error != null and #lists.contains(param.error, '1')}" style="color:var(--danger);font-size:13px">用户名至少 3 个字符，密码至少 8 个字符，且两次密码必须一致。</p>
+  <form method="post" action="/setup"><div class="form-field"><label>管理员用户名</label><input name="username" autocomplete="username" minlength="3" maxlength="64" required autofocus></div><div class="form-field"><label>密码</label><input type="password" name="password" autocomplete="new-password" minlength="8" required></div><div class="form-field"><label>确认密码</label><input type="password" name="confirmPassword" autocomplete="new-password" minlength="8" required></div><button class="btn btn-primary" type="submit" style="width:100%;justify-content:center">创建管理员</button></form>
+</main>
+</body></html>

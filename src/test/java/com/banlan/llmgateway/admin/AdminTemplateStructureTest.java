@@ -13,7 +13,7 @@ class AdminTemplateStructureTest {
         String html = readLayout();
 
         char quote = '"';
-        String logsLink = "th:href=" + quote + "@{/admin/ui/logs}" + quote;
+        String logsLink = "th:href=" + quote + "@{/logs}" + quote;
         assertThat(countOccurrences(html, logsLink)).isEqualTo(1);
     }
 
@@ -21,7 +21,7 @@ class AdminTemplateStructureTest {
     void sidebarBrandOwnsProjectNavigationLink() throws Exception {
         String html = readLayout();
         char quote = '"';
-        String brandLink = "<a th:href=" + quote + "@{/admin/ui}" + quote
+        String brandLink = "<a th:href=" + quote + "@{/}" + quote
                 + " class=" + quote + "sidebar-brand" + quote;
 
         assertThat(html).contains(brandLink);
