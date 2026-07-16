@@ -5,6 +5,8 @@ DESIGN.md
 RESUME.md
 Java-learning/
 reference/
+.agents/
+output.json
 
 # Maven / Java
 target/

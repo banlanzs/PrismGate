@@ -10,31 +10,44 @@
         <main class="page content-body">
 
             <!-- KPI row -->
-            <section class="kpi-grid" style="grid-template-columns:repeat(5,minmax(0,1fr))">
-                <div class="kpi-card">
-                    <div class="kpi-icon accent">⇢</div>
-                    <div class="kpi-label">总请求数</div>
-                    <div class="kpi-value" id="kpi-requests" th:text="${#numbers.formatInteger(totalRequests, 0, 'COMMA')}">0</div>
+            <section class="kpi-section">
+                <div class="kpi-section-header">
+                    <div>
+                        <h2>核心指标</h2>
+                        <p th:text="${range == 'this_week' ? '本周统计' : (range == 'this_month' ? '本月统计' : '今日统计')}">今日统计</p>
+                    </div>
+                    <div class="tabs kpi-range-tabs">
+                        <a class="tab" th:classappend="${range == 'today'} ? 'active' : ''" th:href="@{/dashboard(range='today')}">今日</a>
+                        <a class="tab" th:classappend="${range == 'this_week'} ? 'active' : ''" th:href="@{/dashboard(range='this_week')}">本周</a>
+                        <a class="tab" th:classappend="${range == 'this_month'} ? 'active' : ''" th:href="@{/dashboard(range='this_month')}">本月</a>
+                    </div>
                 </div>
-                <div class="kpi-card">
-                    <div class="kpi-icon success">✓</div>
-                    <div class="kpi-label">成功率</div>
-                    <div class="kpi-value" id="kpi-success" th:text="${#numbers.formatDecimal(successRate * 100, 1, 1)} + '%'">0%</div>
-                </div>
-                <div class="kpi-card">
-                    <div class="kpi-icon warn">⤳</div>
-                    <div class="kpi-label">Token 消费</div>
-                    <div class="kpi-value" id="kpi-tokens" th:text="${#numbers.formatInteger(totalTokens, 0, 'COMMA')}">0</div>
-                </div>
-                <div class="kpi-card">
-                    <div class="kpi-icon warn">$</div>
-                    <div class="kpi-label">消费额度</div>
-                    <div class="kpi-value" th:text="${'$' + #numbers.formatDecimal(totalCost, 1, 6)}">$0.000000</div>
-                </div>
-                <div class="kpi-card">
-                    <div class="kpi-icon accent">⟳</div>
-                    <div class="kpi-label">活跃渠道</div>
-                    <div class="kpi-value" th:text="${#lists.size(channels)}">0</div>
+                <div class="kpi-grid dashboard-kpi-grid">
+                    <div class="kpi-card">
+                        <div class="kpi-icon accent">⇢</div>
+                        <div class="kpi-label">总请求数</div>
+                        <div class="kpi-value" id="kpi-requests" th:text="${#numbers.formatInteger(totalRequests, 0, 'COMMA')}">0</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon success">✓</div>
+                        <div class="kpi-label">成功率</div>
+                        <div class="kpi-value" id="kpi-success" th:text="${#numbers.formatDecimal(successRate * 100, 1, 1)} + '%'">0%</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon warn">⤳</div>
+                        <div class="kpi-label">Token 消费</div>
+                        <div class="kpi-value" id="kpi-tokens" th:text="${#numbers.formatInteger(totalTokens, 0, 'COMMA')}">0</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon warn">$</div>
+                        <div class="kpi-label">消费额度</div>
+                        <div class="kpi-value" th:text="${'$' + #numbers.formatDecimal(totalCost, 1, 6)}">$0.000000</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon accent">⟳</div>
+                        <div class="kpi-label">活跃渠道</div>
+                        <div class="kpi-value" th:text="${#lists.size(channels)}">0</div>
+                    </div>
                 </div>
             </section>
 

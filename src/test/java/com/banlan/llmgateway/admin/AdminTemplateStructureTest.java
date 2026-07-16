@@ -68,6 +68,17 @@ class AdminTemplateStructureTest {
         assertThat(html).contains("localStorage.getItem('gw-log-columns'");
     }
 
+    @Test
+    void dashboardKpis_exposeTimeRangeTabs() throws Exception {
+        String html = readTemplate("/templates/admin/dashboard.html");
+
+        assertThat(html).contains("class=\"kpi-section\"");
+        assertThat(html).contains("class=\"kpi-grid dashboard-kpi-grid\"");
+        assertThat(html).contains("@{/dashboard(range='today')}");
+        assertThat(html).contains("@{/dashboard(range='this_week')}");
+        assertThat(html).contains("@{/dashboard(range='this_month')}");
+    }
+
     private String readLayout() throws Exception {
         try (var stream = getClass().getResourceAsStream("/templates/fragments/layout.html")) {
             assertThat(stream).isNotNull();

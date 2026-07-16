@@ -145,13 +145,13 @@ public class AdminUiController {
     }
 
     @GetMapping("/dashboard")
-    public Mono<String> dashboard(Model model) {
+    public Mono<String> dashboard(Model model, @RequestParam(defaultValue = "today") String range) {
         return Mono.zip(
-                adminService.aggregateByModel(),
-                adminService.aggregateByChannel(),
-                adminService.aggregateByDay(),
+                adminService.aggregateByModel(range),
+                adminService.aggregateByChannel(range),
+                adminService.aggregateByDay(range),
                 adminService.listChannels(),
-                adminService.totalCost(null)
+                adminService.totalCost(range)
         ).doOnNext(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
             List<UsageAggregate> byChannel = tuple.getT2();
@@ -179,6 +179,7 @@ public class AdminUiController {
             model.addAttribute("totalRequests", totalRequests);
             model.addAttribute("totalTokens", totalTokens);
             model.addAttribute("totalCost", totalCost);
+            model.addAttribute("range", range);
             model.addAttribute("successRate", overallRate);
             model.addAttribute("active", "dashboard");
         }).thenReturn("admin/dashboard");

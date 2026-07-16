@@ -249,6 +249,36 @@ input, select, textarea { font: inherit; color: inherit; }
   gap: 16px;
   margin-bottom: 24px;
 }
+.kpi-section {
+  margin-bottom: 24px;
+}
+.dashboard-kpi-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.kpi-section .kpi-grid {
+  margin-bottom: 0;
+}
+.kpi-section-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.kpi-section-header h2 {
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+.kpi-section-header p {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin-top: 4px;
+}
+.kpi-range-tabs {
+  border-bottom: none;
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
 .kpi-card {
   background: var(--card-bg);
   border: 1px solid var(--border);
@@ -748,6 +778,8 @@ input, select, textarea { font: inherit; color: inherit; }
 @media (max-width: 640px) {
   .kpi-grid { grid-template-columns: 1fr; }
   .kpi-card { padding: 16px; }
+  .kpi-section-header { align-items: flex-start; flex-direction: column; }
+  .kpi-range-tabs { width: 100%; overflow-x: auto; }
   .topbar .search-trigger { display: none; }
   .data-table thead th,
   .data-table tbody td { padding: 8px 12px; font-size: 12px; }
