@@ -179,6 +179,65 @@ input, select, textarea { font: inherit; color: inherit; }
   display: flex; align-items: center; justify-content: center;
   font-size: 12px; font-weight: 700; flex-shrink: 0;
 }
+.account-menu {
+  position: relative;
+  padding: 8px;
+}
+.account-trigger {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.account-trigger:hover,
+.account-trigger[aria-expanded="true"] {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--fg);
+}
+.account-copy {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.account-copy span {
+  opacity: .7;
+}
+.account-popover {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 8px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-card);
+  padding: 6px;
+  z-index: 260;
+}
+.account-action {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  text-align: left;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.account-action:hover {
+  background: var(--surface-2);
+}
+.account-action.danger {
+  color: var(--danger);
+}
 
 /* ─── Main Content ────────────────────────────────────────────── */
 .main-content {

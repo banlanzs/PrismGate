@@ -37,4 +37,18 @@ class AuthFilterTest {
         verify(chain).filter(exchange);
         assertThat((Long) exchange.getAttribute(AuthFilter.USER_ID_ATTR)).isEqualTo(7L);
     }
+
+    @Test
+    void logout_skipsApiKeyAuthentication() {
+        AppUserMapper mapper = mock(AppUserMapper.class);
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/logout").build());
+        WebFilterChain chain = mock(WebFilterChain.class);
+        when(chain.filter(exchange)).thenReturn(Mono.empty());
+
+        filter.filter(exchange, chain).block();
+
+        verify(chain).filter(exchange);
+    }
 }

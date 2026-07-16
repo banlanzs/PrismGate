@@ -36,4 +36,10 @@ class AdminBasicAuthFilterTest {
         WebFilterChain chain = mock(WebFilterChain.class); when(chain.filter(exchange)).thenReturn(Mono.empty());
         filter.filter(exchange, chain).block(); verify(chain).filter(exchange);
     }
+    @Test void passesAuthenticatedLogout() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/logout").build());
+        exchange.getSession().block().getAttributes().put(AdminBasicAuthFilter.SESSION_KEY, true);
+        WebFilterChain chain = mock(WebFilterChain.class); when(chain.filter(exchange)).thenReturn(Mono.empty());
+        filter.filter(exchange, chain).block(); verify(chain).filter(exchange);
+    }
 }

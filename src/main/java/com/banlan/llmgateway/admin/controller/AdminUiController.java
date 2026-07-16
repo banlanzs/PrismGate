@@ -107,7 +107,14 @@ public class AdminUiController {
                 return "redirect:/dashboard";
             });
         });
-    }    @PostMapping("/logout") public Mono<String> logout(ServerWebExchange exchange) { return exchange.getSession().flatMap(session -> session.invalidate()).thenReturn("redirect:/login"); }
+    }
+
+    @PostMapping("/logout")
+    public Mono<String> logout(ServerWebExchange exchange) {
+        return exchange.getSession()
+                .flatMap(session -> session.invalidate())
+                .thenReturn("redirect:/login");
+    }
 
     private boolean isAdminInitialized() { return !settingService.get(ADMIN_PASSWORD_HASH, "").isBlank(); }
     private static String hashPassword(String password) {

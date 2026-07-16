@@ -32,6 +32,25 @@
     document.querySelector('.sidebar')?.classList.toggle('mobile-open');
   }
 
+  /* ─── Account menu ──────────────────────────────────────────── */
+  function closeAccountMenus() {
+    document.querySelectorAll('.account-menu').forEach(menu => {
+      const trigger = menu.querySelector('.account-trigger');
+      const popover = menu.querySelector('.account-popover');
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+      if (popover) popover.hidden = true;
+    });
+  }
+  function toggleAccountMenu(trigger) {
+    const menu = trigger.closest('.account-menu');
+    const popover = menu?.querySelector('.account-popover');
+    if (!popover) return;
+    const isOpen = trigger.getAttribute('aria-expanded') === 'true';
+    closeAccountMenus();
+    trigger.setAttribute('aria-expanded', String(!isOpen));
+    popover.hidden = isOpen;
+  }
+
   /* ─── Toast ─────────────────────────────────────────────────── */
   function toast(msg) {
     let c = document.querySelector('.toast-container');
@@ -312,10 +331,14 @@
   /* ─── Global event wiring ────────────────────────────────────── */
   document.addEventListener('click', (e) => {
     const t = e.target.closest('[data-toggle]');
-    if (!t) return;
+    if (!t) {
+      if (!e.target.closest('.account-menu')) closeAccountMenus();
+      return;
+    }
     const kind = t.dataset.toggle;
     if (kind === 'theme') return toggleTheme();
     if (kind === 'sidebar') return toggleSidebar();
+    if (kind === 'account-menu') return toggleAccountMenu(t);
     if (kind === 'drawer' || kind === 'modal') return openOverlay(t.dataset.target);
     if (kind === 'close') {
       // 优先找 overlay（modal 是嵌套结构，close 按钮在 .modal 内层）
@@ -328,6 +351,7 @@
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      closeAccountMenus();
       document.querySelectorAll('.drawer.open, .modal.open, .modal-overlay.open').forEach(closeOverlay);
     }
   });

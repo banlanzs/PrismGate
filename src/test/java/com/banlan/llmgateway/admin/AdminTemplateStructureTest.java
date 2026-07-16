@@ -69,6 +69,16 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void sidebarFooter_exposesLogoutMenu() throws Exception {
+        String html = readLayout();
+
+        assertThat(html).contains("class=\"sidebar-footer account-menu\"");
+        assertThat(html).contains("data-toggle=\"account-menu\"");
+        assertThat(html).contains("th:action=\"@{/logout}\"");
+        assertThat(html).contains("退出登录");
+    }
+
+    @Test
     void dashboardKpis_exposeTimeRangeTabs() throws Exception {
         String html = readTemplate("/templates/admin/dashboard.html");
 

@@ -49,9 +49,16 @@
             <span>系统设置</span>
         </a>
     </nav>
-    <div class="sidebar-footer">
-        <span class="avatar">BL</span>
-        <div>banlan<br/><span style="opacity:.7">Owner</span></div>
+    <div class="sidebar-footer account-menu">
+        <button type="button" class="account-trigger" data-toggle="account-menu" aria-expanded="false" aria-controls="account-menu">
+            <span class="avatar">BL</span>
+            <span class="account-copy">banlan<br/><span>Owner</span></span>
+        </button>
+        <div class="account-popover" id="account-menu" hidden>
+            <form method="post" th:action="@{/logout}">
+                <button type="submit" class="account-action danger">退出登录</button>
+            </form>
+        </div>
     </div>
 </aside>
 
