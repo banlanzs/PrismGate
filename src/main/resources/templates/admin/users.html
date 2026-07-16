@@ -54,6 +54,7 @@
                                     <td style="font-family:var(--font-mono);font-size:13px"
                                         th:text="${u.quotaToken == null or u.quotaToken <= 0 ? '无限' : #numbers.formatInteger(u.quotaToken, 0, 'COMMA')}">0</td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${u.usedToken != null ? #numbers.formatInteger(u.usedToken, 0, 'COMMA') : '0'}">0</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px" th:text="${'$' + #numbers.formatDecimal(userCostMap.get(u.id) ?: 0, 1, 6)}">$0.000000</td>
                                     <td>
                                         <span class="badge healthy" th:if="${u.status == 1}"><span class="dot"></span>启用</span>
                                         <span class="badge disabled" th:if="${u.status != 1}"><span class="dot"></span>禁用</span>
@@ -70,7 +71,7 @@
                                     </td>
                                 </tr>
                                 <tr th:if="${#lists.isEmpty(users)}">
-                                    <td colspan="6" style="text-align:center;color:var(--muted);padding:32px">暂无用户</td>
+                                    <td colspan="7" style="text-align:center;color:var(--muted);padding:32px">暂无用户</td>
                                 </tr>
                             </tbody>
                         </table>

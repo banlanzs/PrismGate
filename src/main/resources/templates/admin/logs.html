@@ -74,6 +74,10 @@
                     <div class="logs-summary-label">平均耗时</div>
                     <div class="logs-summary-value" id="averageLatency">-</div>
                 </div>
+                <div class="logs-summary-item">
+                    <div class="logs-summary-label">消费额度</div>
+                    <div class="logs-summary-value" id="totalCost">$0.000000</div>
+                </div>
             </div>
 
             <!-- Filters -->
@@ -137,7 +141,7 @@
                                     <th data-log-column="cacheWrite">写缓存</th>
                                     <th data-log-column="message">消息</th>
                                     <th data-log-column="ip">IP</th>
-                                    <th data-log-column="cost">成本</th>
+                                    <th data-log-column="cost">官方费用 (USD)</th>
                                 </tr>
                             </thead>
                             <tbody id="logsBody"></tbody>
@@ -185,7 +189,7 @@
                 <label class="log-column-option"><input type="checkbox" value="cacheWrite" data-column-toggle>写缓存</label>
                 <label class="log-column-option"><input type="checkbox" value="message" data-column-toggle>消息</label>
                 <label class="log-column-option"><input type="checkbox" value="ip" data-column-toggle>IP</label>
-                <label class="log-column-option"><input type="checkbox" value="cost" data-column-toggle>成本</label>
+                <label class="log-column-option"><input type="checkbox" value="cost" data-column-toggle>官方费用 (USD)</label>
             </div>
         </div>
         <div class="modal-footer">
@@ -351,13 +355,14 @@
         document.getElementById('successCount').textContent = success.toLocaleString('zh-CN');
         document.getElementById('failedCount').textContent = failed.toLocaleString('zh-CN');
         document.getElementById('averageLatency').textContent = avg == null ? '-' : fmtSeconds(avg);
+        document.getElementById('totalCost').textContent = '$' + Number(window.currentTotalCost || 0).toFixed(6);
         updatePager();
 
         emptyState.style.display = logs.length ? 'none' : 'block';
         tableBody.innerHTML = logs.map(log => {
             const ch = channelNameMap[String(log.channelId)] || `#${log.channelId ?? '-'}`;
             const modelChanged = log.upstreamModel && log.gatewayModel !== log.upstreamModel;
-            const cost = log.cost == null ? '-' : Number(log.cost).toFixed(6);
+            const cost = log.cost == null ? '-' : '$' + Number(log.cost).toFixed(6);
             const isNew = newIds && newIds.has(String(log.id));
             const msg = log.message || '';
             const st = statusBadge(log.status);
@@ -550,6 +555,7 @@
             const data = await resp.json();
             const nextLogs = Array.isArray(data.logs) ? data.logs : [];
             total = Number(data.total) || 0;
+            window.currentTotalCost = Number(data.totalCost) || 0;
             const newIds = initialized
                 ? new Set(nextLogs.filter(l => !knownIds.has(String(l.id))).map(l => String(l.id)))
                 : new Set();

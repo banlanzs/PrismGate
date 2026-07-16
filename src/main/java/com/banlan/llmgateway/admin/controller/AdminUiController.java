@@ -48,16 +48,18 @@ public class AdminUiController {
     private final AdminService adminService;
     private final com.banlan.llmgateway.admin.service.ChannelTestService channelTestService;
     private final SettingService settingService;
+    private final com.banlan.llmgateway.admin.service.ModelPriceService modelPriceService;
     @org.springframework.beans.factory.annotation.Autowired
     public AdminUiController(AdminService adminService, com.banlan.llmgateway.admin.service.ChannelTestService channelTestService,
-                             SettingService settingService) {
+                             SettingService settingService, com.banlan.llmgateway.admin.service.ModelPriceService modelPriceService) {
         this.adminService = adminService;
         this.channelTestService = channelTestService;
         this.settingService = settingService;
+        this.modelPriceService = modelPriceService;
     }
     /** 兼容不涉及认证流程的既有控制器单元测试。 */
     public AdminUiController(AdminService adminService, com.banlan.llmgateway.admin.service.ChannelTestService channelTestService) {
-        this(adminService, channelTestService, null);
+        this(adminService, channelTestService, null, null);
     }
 
     @GetMapping("/setup")
@@ -148,12 +150,14 @@ public class AdminUiController {
                 adminService.aggregateByModel(),
                 adminService.aggregateByChannel(),
                 adminService.aggregateByDay(),
-                adminService.listChannels()
+                adminService.listChannels(),
+                adminService.totalCost(null)
         ).doOnNext(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
             List<UsageAggregate> byChannel = tuple.getT2();
             List<UsageAggregate> byDay = tuple.getT3();
             List<Channel> channels = tuple.getT4();
+            java.math.BigDecimal totalCost = tuple.getT5();
 
             Map<Long, String> channelNameMap = channels.stream()
                     .collect(Collectors.toMap(Channel::getId, Channel::getName));
@@ -174,6 +178,7 @@ public class AdminUiController {
             model.addAttribute("channels", channels);
             model.addAttribute("totalRequests", totalRequests);
             model.addAttribute("totalTokens", totalTokens);
+            model.addAttribute("totalCost", totalCost);
             model.addAttribute("successRate", overallRate);
             model.addAttribute("active", "dashboard");
         }).thenReturn("admin/dashboard");
@@ -200,10 +205,11 @@ public class AdminUiController {
 
     @GetMapping({"/tokens", "/users"})
     public Mono<String> users(Model model) {
-        return Mono.zip(adminService.listUsers(), adminService.listChannels(), adminService.mappingsByChannel())
+        return Mono.zip(adminService.listUsers(), adminService.listChannels(), adminService.mappingsByChannel(), adminService.totalCostByUser())
                 .doOnNext(tuple -> {
                     model.addAttribute("users", tuple.getT1());
                     model.addAttribute("channels", tuple.getT2());
+                    model.addAttribute("userCostMap", tuple.getT4());
                     model.addAttribute("gatewayModels", tuple.getT3().values().stream().flatMap(List::stream)
                             .map(ModelMapping::getGatewayModel).filter(value -> value != null && !value.isBlank()).distinct().sorted().toList());
                     model.addAttribute("active", "users");
@@ -215,12 +221,14 @@ public class AdminUiController {
                 adminService.aggregateByModel(range),
                 adminService.aggregateByChannel(range),
                 adminService.aggregateByDay(range),
-                adminService.listChannels()
+                adminService.listChannels(),
+                adminService.totalCost(range)
         ).doOnNext(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
             List<UsageAggregate> byChannel = tuple.getT2();
             List<UsageAggregate> byDay = tuple.getT3();
             List<Channel> channels = tuple.getT4();
+            java.math.BigDecimal totalCost = tuple.getT5();
 
             Map<Long, String> channelNameMap = channels.stream()
                     .collect(Collectors.toMap(Channel::getId, Channel::getName));
@@ -239,6 +247,7 @@ public class AdminUiController {
             model.addAttribute("channelNameByGroupKey", channelNameByGroupKey);
             model.addAttribute("totalRequests", totalRequests);
             model.addAttribute("totalTokens", totalTokens);
+            model.addAttribute("totalCost", totalCost);
             model.addAttribute("successRate", String.format("%.1f%%", overallRate * 100));
             model.addAttribute("range", range);
             model.addAttribute("active", "usage");
@@ -248,6 +257,12 @@ public class AdminUiController {
     @GetMapping("/logs")
     public String logs() {
         return "admin/logs";
+    }
+
+    @GetMapping("/prices")
+    public String prices(Model model) {
+        model.addAttribute("active", "prices");
+        return "admin/prices";
     }
 
     // ===== 表单提交 (不鉴权, /admin/ui 在白名单) =====
@@ -451,6 +466,13 @@ public class AdminUiController {
     @ResponseBody
     public Mono<Map<String, Object>> debugLogData(@PathVariable Long logId) {
         return adminService.getDebugLog(logId);
+    }
+
+    @GetMapping(value = "/api/model-prices", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> modelPrices(@RequestParam(defaultValue = "false") boolean refresh) {
+        boolean cached = !refresh && modelPriceService.hasCachedCatalog();
+        return modelPriceService.list(refresh).map(prices -> Map.<String, Object>of("prices", prices, "cached", cached));
     }
 
     /**

@@ -4,6 +4,7 @@ import com.banlan.llmgateway.infra.entity.DebugLog;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -12,6 +13,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 
 /**
  * 请求日志写入 — 对标 reference/ccLoad 的"请求开始即显示"模型.
@@ -70,6 +72,29 @@ public class LogService {
                 .then();
     }
 
+    /**
+     * 回填成功日志中可按官方价格表识别的模型费用。未定价模型保持 null，
+     * 因此方法可在每次启动时安全重试。
+     */
+    public Mono<Integer> backfillMissingCosts() {
+        return Mono.fromCallable(() -> {
+                    List<UsageLog> logs = usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+                            .eq(UsageLog::getStatus, 1));
+                    int updated = 0;
+                    for (UsageLog log : logs) {
+                        java.math.BigDecimal cost = OfficialModelPricing.calculate(log.getGatewayModel(), log.getUpstreamModel(),
+                                log.getPromptTokens(), log.getCompletionTokens(),
+                                log.getCacheReadTokens(), log.getCacheWriteTokens());
+                        if (cost != null && (log.getCost() == null || cost.compareTo(log.getCost()) != 0)) {
+                            log.setCost(cost);
+                            usageLogMapper.updateById(log);
+                            updated++;
+                        }
+                    }
+                    return updated;
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+    }
     /** 完成写入：先写 usage_log（UPDATE），再写 debug_log（INSERT，若有）. */
     private Mono<Void> doComplete(UsageLog entry) {
         return Mono.fromCallable(() -> {

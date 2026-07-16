@@ -10,7 +10,7 @@
         <main class="page content-body">
 
             <!-- KPI row -->
-            <section class="kpi-grid">
+            <section class="kpi-grid" style="grid-template-columns:repeat(5,minmax(0,1fr))">
                 <div class="kpi-card">
                     <div class="kpi-icon accent">⇢</div>
                     <div class="kpi-label">总请求数</div>
@@ -25,6 +25,11 @@
                     <div class="kpi-icon warn">⤳</div>
                     <div class="kpi-label">Token 消费</div>
                     <div class="kpi-value" id="kpi-tokens" th:text="${#numbers.formatInteger(totalTokens, 0, 'COMMA')}">0</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-icon warn">$</div>
+                    <div class="kpi-label">消费额度</div>
+                    <div class="kpi-value" th:text="${'$' + #numbers.formatDecimal(totalCost, 1, 6)}">$0.000000</div>
                 </div>
                 <div class="kpi-card">
                     <div class="kpi-icon accent">⟳</div>

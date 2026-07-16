@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head th:replace="~{fragments/layout :: head('模型价格')}"></head>
+<body>
+<div class="app-shell">
+    <th:block th:replace="~{fragments/layout :: sidebar('prices')}"></th:block>
+    <div class="main-content">
+        <th:block th:replace="~{fragments/layout :: topbar('模型价格')}"></th:block>
+        <main class="page content-body">
+            <div class="page-header price-header">
+                <div>
+                    <h2>模型价格</h2>
+                    <p>浏览 models.dev 的完整服务商模型目录与公开报价。该页面用于参考；请求日志计费仅使用源码内维护的官方模型价格。</p>
+                </div>
+                <button class="btn btn-ghost" id="price-refresh" type="button">重新加载</button>
+            </div>
+
+            <section class="card price-catalog">
+                <div class="price-toolbar">
+                    <label class="price-search">
+                        <span class="sr-only">搜索模型或服务商</span>
+                        <input id="price-search" type="search" placeholder="搜索模型或服务商" autocomplete="off"/>
+                    </label>
+                    <select id="price-provider" aria-label="筛选服务商"><option value="">全部服务商</option></select>
+                    <span class="price-count" id="price-count">正在加载目录…</span>
+                </div>
+                <div class="table-wrap price-table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>服务商</th><th>模型</th><th>输入</th><th>输出</th><th>缓存读取</th><th>缓存写入</th><th>上下文</th></tr></thead>
+                        <tbody id="price-table-body"></tbody>
+                    </table>
+                </div>
+                <div class="price-footer">
+                    <span id="price-updated"></span>
+                    <div class="price-pagination"><button class="btn btn-ghost btn-sm" id="price-prev" type="button">上一页</button><span id="price-page"></span><button class="btn btn-ghost btn-sm" id="price-next" type="button">下一页</button></div>
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+<script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/prices.js}"></script>
+</body>
+</html>

@@ -101,7 +101,7 @@ public class ChatService {
                                                         .doOnSuccess(r -> {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UnifiedUsage usage = parseUsageFromRaw(r, egress);
-                                                            UsageLog update = ok(logId, latency, latency, usage);
+                                                            UsageLog update = ok(logId, latency, latency, usage, ctx.gatewayModel(), ctx.upstreamModel());
                                                             if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                                                         reqBodyForDebug, debugHeaders.statusOr(200), r, debugHeaders));
@@ -187,7 +187,7 @@ public class ChatService {
                                                             Integer fbm = firstByteNano.get() != null
                                                                     ? (int) Math.min((firstByteNano.get() - startNano) / 1_000_000, Integer.MAX_VALUE)
                                                                     : null;
-                                                            UsageLog update = ok(logId, latency, fbm, usageRef.get());
+                                                            UsageLog update = ok(logId, latency, fbm, usageRef.get(), ctx.gatewayModel(), ctx.upstreamModel());
                                                             if (debugEnabled) {
                                                                 update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                                                         upstreamBody, debugHeaders.statusOr(200),
@@ -462,7 +462,7 @@ public class ChatService {
             }
             // 缓存命中 — 更新同一条日志（有 usage, latency 极低）
             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-            logService.logComplete(ok(logId, latency, null, cached.getUsage())).subscribe();
+            logService.logComplete(ok(logId, latency, null, cached.getUsage(), ctx.gatewayModel(), ctx.upstreamModel())).subscribe();
             recordQuotaUsage(userId, cached.getUsage());
             try {
                 return Mono.just(objectMapper.writeValueAsString(clientObj));
@@ -514,7 +514,7 @@ public class ChatService {
                     }
                     // 更新同一条日志 — 转换链路有 usage
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                    UsageLog update = ok(logId, latency, null, irResp.getUsage());
+                    UsageLog update = ok(logId, latency, null, irResp.getUsage(), ctx.gatewayModel(), ctx.upstreamModel());
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, debugHeaders.statusOr(200), raw, debugHeaders));
@@ -793,10 +793,14 @@ public class ChatService {
 
     /** 构造完成更新条目 — 成功 (status=1, statusCode=200). usage 可选（透传/流式无 usage）. */
     private static UsageLog ok(Long id, int latencyMs, Integer firstByteMs) {
-        return ok(id, latencyMs, firstByteMs, null);
+        return ok(id, latencyMs, firstByteMs, null, null, null);
     }
 
     private static UsageLog ok(Long id, int latencyMs, Integer firstByteMs, UnifiedUsage usage) {
+        return ok(id, latencyMs, firstByteMs, usage, null, null);
+    }
+
+    private static UsageLog ok(Long id, int latencyMs, Integer firstByteMs, UnifiedUsage usage, String gatewayModel, String upstreamModel) {
         UsageLog log = new UsageLog();
         log.setId(id);
         log.setStatus(1);
@@ -810,6 +814,8 @@ public class ChatService {
             log.setTotalTokens(toLong(usage.getTotalTokens()));
             log.setCacheReadTokens(toLong(usage.getCacheReadTokens()));
             log.setCacheWriteTokens(toLong(usage.getCacheWriteTokens()));
+            log.setCost(OfficialModelPricing.calculate(gatewayModel, upstreamModel, log.getPromptTokens(), log.getCompletionTokens(),
+                    log.getCacheReadTokens(), log.getCacheWriteTokens()));
         }
         return log;
     }

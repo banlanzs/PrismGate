@@ -32,6 +32,11 @@
                     <div class="kpi-value" th:text="${#numbers.formatInteger(totalTokens, 0, 'COMMA')}">0</div>
                 </div>
                 <div class="kpi-card">
+                    <div class="kpi-icon warn">$</div>
+                    <div class="kpi-label">消费额度</div>
+                    <div class="kpi-value" th:text="${'$' + #numbers.formatDecimal(totalCost, 1, 6)}">$0.000000</div>
+                </div>
+                <div class="kpi-card">
                     <div class="kpi-icon success">✓</div>
                     <div class="kpi-label">成功率</div>
                     <div class="kpi-value" th:text="${successRate}">0%</div>

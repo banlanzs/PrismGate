@@ -25,6 +25,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -416,6 +417,29 @@ public class AdminService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    /** 汇总已定价请求的官方费用；range 为 null 时统计全部历史。 */
+    public Mono<BigDecimal> totalCost(String range) {
+        return Mono.fromCallable(() -> {
+            LambdaQueryWrapper<UsageLog> wrapper = new LambdaQueryWrapper<>();
+            if (range != null) wrapper.ge(UsageLog::getCreatedAt, parseRangeSince(range));
+            return sumCosts(usageLogMapper.selectList(wrapper));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 按令牌用户汇总全部已定价请求的官方费用。 */
+    public Mono<Map<Long, BigDecimal>> totalCostByUser() {
+        return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+                        .isNotNull(UsageLog::getCost)).stream()
+                .filter(log -> log.getUserId() != null)
+                .collect(Collectors.groupingBy(UsageLog::getUserId,
+                        Collectors.reducing(BigDecimal.ZERO, log -> log.getCost(), BigDecimal::add))))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private static BigDecimal sumCosts(List<UsageLog> logs) {
+        return logs.stream().map(UsageLog::getCost).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
     public Mono<List<UsageAggregate>> aggregateByModel(String range) { return aggregate(range, UsageLog::getGatewayModel); }
     public Mono<List<UsageAggregate>> aggregateByChannel(String range) { return aggregate(range, log -> String.valueOf(log.getChannelId())); }
 
@@ -471,6 +495,9 @@ public class AdminService {
             LambdaQueryWrapper<UsageLog> countW = new LambdaQueryWrapper<>();
             applyLogFilters(countW, since, status, channelId, isStreaming, model, logSource);
             int total = Math.toIntExact(usageLogMapper.selectCount(countW));
+            LambdaQueryWrapper<UsageLog> costW = new LambdaQueryWrapper<>();
+            applyLogFilters(costW, since, status, channelId, isStreaming, model, logSource);
+            BigDecimal totalCost = sumCosts(usageLogMapper.selectList(costW));
 
             applyLogFilters(w, since, status, channelId, isStreaming, model, logSource);
             w.last("LIMIT " + Math.min(Math.max(limit, 1), 500) + " OFFSET " + Math.max(offset, 0));
@@ -498,7 +525,7 @@ public class AdminService {
                     channelNameMap.put(ch.getId(), ch.getName());
                 }
             }
-            return Map.of("logs", logs, "total", total, "channelNameMap", channelNameMap);
+            return Map.<String, Object>of("logs", logs, "total", total, "totalCost", totalCost, "channelNameMap", channelNameMap);
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
