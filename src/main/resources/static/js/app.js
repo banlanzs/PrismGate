@@ -143,6 +143,8 @@
     if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
     return String(n);
   }
+  /** 与 fmt 相同的 K/M/E 单位格式化（明确命名，供模板内联使用） */
+  function fmtTokens(n) { return fmt(n); }
   function fmtMoney(n) {
     return '$' + (n >= 1e3 ? (n / 1e3).toFixed(2) + 'K' : n.toFixed(2));
   }
@@ -370,13 +372,18 @@
       const tbody = document.querySelector(input.dataset.searchTable + ' tbody');
       if (tbody) initTableSearch(input, tbody);
     });
+    // 全局 token 格式化：将 .token-val 元素数值用 K/M/E 单位显示
+    document.querySelectorAll('.token-val').forEach(el => {
+      const raw = Number(el.textContent.replace(/,/g, '').replace(/[KM]$/gi, ''));
+      if (!isNaN(raw) && raw > 0) el.textContent = fmtTokens(raw);
+    });
     // signal page scripts that shell + DOM are ready
     document.dispatchEvent(new CustomEvent('app:ready'));
   }
 
   // Expose renderers + helpers globally for page scripts
   window.GW = {
-    tok, fmt, fmtMoney, toast, copyText, openOverlay, closeOverlay,
+    tok, fmt, fmtTokens, fmtMoney, toast, copyText, openOverlay, closeOverlay,
     renderLineChart, renderBarChart, renderDonut, renderSparkline,
   };
 

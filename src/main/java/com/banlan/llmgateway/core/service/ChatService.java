@@ -45,6 +45,7 @@ import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -81,70 +82,98 @@ public class ChatService {
         return chatNonStream(ingressProto, rawBody, userId, userAgent, clientIp, HttpHeaders.EMPTY);
     }
 
+    /**
+     * 非流式：列出候选渠道后按序 failover。
+     * <p>
+     * 失败处理（参考 ccLoad classifier）：
+     * <ul>
+     *   <li>5xx / 网络 / 401/402/403/429 → 记 health 失败 + 切下一个候选</li>
+     *   <li>其他 4xx → 客户端错误，不 failover，直接返回</li>
+     *   <li>全部候选失败 → 返 502 给 CLI（此时才透传错误）</li>
+     * </ul>
+     * 计费/日志：每个候选失败都更新同一条 usage_log（最后一条为最终结果），成功时记录 token。
+     */
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp, HttpHeaders clientHeaders) {
         long startNano = System.nanoTime();
+        String gatewayModel = parseGatewayModel(rawBody);
         return checkRateAndQuota(userId).then(
-                parseModelAndSelect(rawBody, clientHeaders, userId)
-                        .flatMap(ctx -> {
-                                String egress = ctx.channel().getProtocol();
-                                UsageLog seed = buildUsageLog(userId, ctx, ingressProto, egress,
-                                        null, false, ctx.channel().getApiKey(), userAgent, clientIp);
-                                return logService.logStart(seed)
-                                        .flatMap(logId -> {
-                                            AtomicInteger upstreamStatus = new AtomicInteger(0);
-                                            if (ingressProto.equals(egress)) {
-                                                boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
-                                                DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
-                                                String reqBodyForDebug = replaceModel(rawBody, ctx.upstreamModel());
-                                                String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
-                                                        + egressPath(egress, ctx.upstreamModel());
-                                                return proxyNonStreamPassthrough(ctx, debugHeaders, upstreamStatus)
-                                                        .doOnSuccess(r -> {
-                                                            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                                                            UnifiedUsage usage = parseUsageFromRaw(r, egress);
-                                                            UsageLog update = ok(logId, latency, latency, usage, ctx.gatewayModel(), ctx.upstreamModel());
-                                                            if (debugEnabled) {
-                                                                update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                                                        reqBodyForDebug, debugHeaders.statusOr(200), r, debugHeaders));
-                                                            }
-                                                            logService.logComplete(update).subscribe();
-                                                            healthService.recordSuccess(ctx.channel().getId());
-                                                            recordQuotaUsage(userId, usage);
-                                                        })
-                                                        .onErrorResume(WebClientResponseException.class, e -> {
-                                                            int code = e.getStatusCode().value();
-                                                            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                                                            UsageLog update = fail(logId, code, errSummary(e), latency);
-                                                            if (debugEnabled) {
-                                                                update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                                                        reqBodyForDebug, debugHeaders.statusOr(code),
-                                                                        e.getResponseBodyAsString(), debugHeaders));
-                                                            }
-                                                            logService.logComplete(update).subscribe();
-                                                            healthService.recordFailure(ctx.channel().getId(), code);
-                                                            return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
-                                                                    "upstream returned " + code));
-                                                        })
-                                                        .onErrorResume(e -> !(e instanceof GatewayException), e -> {
-                                                            int code = extractStatus(e) != null ? extractStatus(e) : 0;
-                                                            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                                                            UsageLog update = fail(logId, code, errSummary(e), latency);
-                                                            if (debugEnabled) {
-                                                                update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                                                        reqBodyForDebug, debugHeaders.statusOr(0), null, debugHeaders));
-                                                            }
-                                                            logService.logComplete(update).subscribe();
-                                                            healthService.recordFailure(ctx.channel().getId(), code);
-                                                            return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
-                                                        })
-                                                        .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, ctx.channel().getId()));
-                                            }
-                                            return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, logId,
-                                                    startNano, userId, userAgent, clientIp, upstreamStatus)
-                                                    .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, ctx.channel().getId()));
-                                        });
-                            }));
+                parseModelAndList(rawBody, userId)
+                        .flatMap(candidates -> {
+                            SelectedChannel first = candidates.get(0);
+                            SelectedContext seedCtx = toCtx(first, gatewayModel, rawBody, clientHeaders);
+                            UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto, first.channel().getProtocol(),
+                                    null, false, first.channel().getApiKey(), userAgent, clientIp);
+                            return logService.logStart(seed)
+                                    .flatMap(logId -> tryNonStreamChannels(
+                                            ingressProto, candidates, 0, logId, startNano, userId,
+                                            userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null));
+                        }));
+    }
+
+    private Mono<String> tryNonStreamChannels(String ingressProto, List<SelectedChannel> candidates, int idx,
+                                             Long logId, long startNano, Long userId,
+                                             String userAgent, String clientIp, HttpHeaders clientHeaders,
+                                             String gatewayModel, String rawBody, Throwable lastError) {
+        if (idx >= candidates.size()) {
+            int code = extractStatus(lastError) != null ? extractStatus(lastError) : 502;
+            String msg = lastError != null ? errSummary(lastError) : "all channels failed";
+            int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+            logService.logComplete(fail(logId, code, msg, latency)).subscribe();
+            return Mono.error(new GatewayException(502, "upstream_error", "all_channels_failed", msg));
+        }
+
+        SelectedContext ctx = toCtx(candidates.get(idx), gatewayModel, rawBody, clientHeaders);
+        String egress = ctx.channel().getProtocol();
+        boolean passthrough = ingressProto.equals(egress);
+        AtomicInteger upstreamStatus = new AtomicInteger(0);
+        boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
+        DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
+
+        Mono<String> attempt;
+        if (passthrough) {
+            attempt = proxyNonStreamPassthrough(ctx, debugHeaders, upstreamStatus);
+        } else {
+            attempt = proxyNonStreamCrossProtocol(ingressProto, egress, ctx, logId,
+                    startNano, userId, userAgent, clientIp, upstreamStatus);
+        }
+
+        final int currentIdx = idx;
+        return attempt
+                .doOnNext(r -> {
+                    int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                    UnifiedUsage usage = passthrough ? parseUsageFromRaw(r, egress) : null;
+                    UsageLog update = passthrough
+                            ? ok(logId, latency, latency, usage, gatewayModel, ctx.upstreamModel())
+                            : ok(logId, latency, null, null, gatewayModel, ctx.upstreamModel());
+                    logService.logComplete(update).subscribe();
+                    healthService.recordSuccess(ctx.channel().getId());
+                    if (usage != null) recordQuotaUsage(userId, usage);
+                })
+                .onErrorResume(e -> {
+                    if (currentIdx < candidates.size() - 1 && isFailoverable(e)) {
+                        log.debug("channel {} failed ({}), failover to next", ctx.channel().getId(), e.toString());
+                    }
+                    int code = extractStatus(e) != null ? extractStatus(e) : 0;
+                    if (code == 0 || code >= 500 || code == 401 || code == 402 || code == 403 || code == 429) {
+                        healthService.recordFailure(ctx.channel().getId(), code);
+                    }
+                    if (isFailoverable(e) && currentIdx < candidates.size() - 1) {
+                        return tryNonStreamChannels(ingressProto, candidates, currentIdx + 1, logId, startNano,
+                                userId, userAgent, clientIp, clientHeaders, gatewayModel, rawBody, e);
+                    }
+                    int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
+                    logService.logComplete(fail(logId, code != 0 ? code : 502, errSummary(e), latency)).subscribe();
+                    if (e instanceof WebClientResponseException wce) {
+                        return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
+                                "upstream returned " + wce.getStatusCode().value()));
+                    }
+                    if (e instanceof GatewayException) {
+                        return Mono.error(e);
+                    }
+                    return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
+                })
+                .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, ctx.channel().getId()));
     }
 
     /**
@@ -663,10 +692,10 @@ public class ChatService {
     }
 
     /**
-     * 公共前置: 解析 model -> 选渠道. 解析/路由失败抛 GatewayException.
-     * 返回 SelectedContext (含 rawBody, 透传/IR 各自构造 upstreamBody).
+     * 公共前置: 解析 model -> 列出候选渠道（按优先级+权重排序）. 解析/路由失败抛 GatewayException.
+     * 返回有序候选列表（ChatService 失败时按序 failover）.
      */
-    private Mono<SelectedContext> parseModelAndSelect(String rawBody, HttpHeaders clientHeaders, Long userId) {
+    private Mono<List<SelectedChannel>> parseModelAndList(String rawBody, Long userId) {
         JsonNode root;
         try {
             root = objectMapper.readTree(rawBody);
@@ -677,10 +706,71 @@ public class ChatService {
         if (modelNode == null || modelNode.isNull()) {
             return Mono.error(new GatewayException(400, "invalid_request_error", "missing_model", "field 'model' is required"));
         }
-        String gatewayModel = modelNode.asText();
+        return channelService.listCandidates(modelNode.asText(), userId);
+    }
+
+    private String parseGatewayModel(String rawBody) {
+        try {
+            JsonNode root = objectMapper.readTree(rawBody);
+            JsonNode modelNode = root.get("model");
+            return modelNode == null || modelNode.isNull() ? null : modelNode.asText();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 公共前置: 解析 model -> 选渠道. 解析/路由失败抛 GatewayException.
+     * 返回 SelectedContext (含 rawBody, 透传/IR 各自构造 upstreamBody).
+     * 保留向后兼容（单 channel 路径，内部调用 listCandidates 取第一个）.
+     */
+    private Mono<SelectedContext> parseModelAndSelect(String rawBody, HttpHeaders clientHeaders, Long userId) {
+        String gatewayModel = parseGatewayModel(rawBody);
+        if (gatewayModel == null) {
+            return Mono.error(new GatewayException(400, "invalid_request_error", "missing_model", "field 'model' is required"));
+        }
         return channelService.selectByModel(gatewayModel, userId)
                 .map(selected -> new SelectedContext(selected.channel(), selected.upstreamModel(), gatewayModel,
                         rawBody, clientHeaders != null ? clientHeaders : HttpHeaders.EMPTY));
+    }
+
+    /**
+     * 判断错误是否可 failover 到下一个渠道（参考 ccLoad classifier）。
+     * <ul>
+     *   <li>5xx / 网络错误 / 连接失败 → 可 failover</li>
+     *   <li>401/403/429/402 → 可 failover（Key/配额问题，换渠道）</li>
+     *   <li>其他 4xx（如 400/404/406）→ 客户端错误，不 failover</li>
+     *   <li>GatewayException 自身（限流/配额）→ 不 failover</li>
+     * </ul>
+     */
+    private boolean isFailoverable(Throwable e) {
+        if (e instanceof GatewayException ge) {
+            // 内部 GatewayException 通常已经是转换后的错误，检查 original code
+            Integer code = ge.getHttpStatus();
+            if (code == null) return true;
+            // 客户端错误（4xx 除 401/402/403/429）不 failover
+            if (code >= 400 && code < 500
+                    && code != 401 && code != 402 && code != 403 && code != 429) {
+                return false;
+            }
+            // 502 上游错误 → 可 failover
+            return code >= 500 || code == 401 || code == 402 || code == 403 || code == 429;
+        }
+        if (e instanceof WebClientResponseException wce) {
+            int code = wce.getStatusCode().value();
+            if (code >= 400 && code < 500
+                    && code != 401 && code != 402 && code != 403 && code != 429) {
+                return false;
+            }
+            return true;
+        }
+        // 网络错误 / 连接失败 → 可 failover
+        return true;
+    }
+
+    private SelectedContext toCtx(SelectedChannel selected, String gatewayModel, String rawBody, HttpHeaders clientHeaders) {
+        return new SelectedContext(selected.channel(), selected.upstreamModel(), gatewayModel,
+                rawBody, clientHeaders != null ? clientHeaders : HttpHeaders.EMPTY);
     }
 
     /** 提取上游 HTTP 状态码 (用于熔断错误分类). */

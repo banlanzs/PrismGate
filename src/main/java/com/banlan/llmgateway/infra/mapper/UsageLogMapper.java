@@ -43,6 +43,19 @@ public interface UsageLogMapper extends BaseMapper<UsageLog> {
             "GROUP BY DATE(created_at) ORDER BY groupKey ASC")
     List<UsageAggregate> aggregateByDay();
 
+    /** 按小时聚合请求量 + token (最近 48 小时). 用于单日内图表可视化. */
+    @Select("SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H:00') AS groupKey, " +
+            "COUNT(*) AS requestCount, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "COALESCE(SUM(prompt_tokens), 0) AS totalPromptTokens, " +
+            "COALESCE(SUM(completion_tokens), 0) AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "COALESCE(AVG(latency_ms), 0) AS avgLatencyMs " +
+            "FROM usage_log " +
+            "WHERE created_at >= DATE_SUB(NOW(), INTERVAL 48 HOUR) " +
+            "GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d %H:00') ORDER BY groupKey ASC")
+    List<UsageAggregate> aggregateByHour();
+
     /** 按 gateway_model 聚合. */
     @Select("SELECT gateway_model AS groupKey, " +
             "COUNT(*) AS requestCount, " +

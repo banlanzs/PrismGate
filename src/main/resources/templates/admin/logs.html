@@ -55,10 +55,6 @@
             <!-- Summary -->
             <div class="logs-summary">
                 <div class="logs-summary-item">
-                    <div class="logs-summary-label">当前显示</div>
-                    <div class="logs-summary-value" id="visibleCount">0</div>
-                </div>
-                <div class="logs-summary-item">
                     <div class="logs-summary-label">总数</div>
                     <div class="logs-summary-value" id="totalCount">0</div>
                 </div>
@@ -123,7 +119,7 @@
             <div class="card">
                 <div class="no-pad">
                     <div class="logs-table-wrap">
-                        <table class="data-table" style="min-width:1300px" id="logs-tbl">
+                        <table class="data-table" style="min-width:1300px" id="logsTable">
                             <thead>
                                 <tr>
                                     <th data-log-column="time">时间</th>
@@ -173,24 +169,25 @@
             <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
         </div>
         <div class="modal-body">
-            <div class="log-column-options">
-                <label class="log-column-option"><input type="checkbox" value="time" data-column-toggle disabled>时间（固定）</label>
-                <label class="log-column-option"><input type="checkbox" value="status" data-column-toggle disabled>状态（固定）</label>
-                <label class="log-column-option"><input type="checkbox" value="code" data-column-toggle>Code</label>
-                <label class="log-column-option"><input type="checkbox" value="user" data-column-toggle>用户</label>
-                <label class="log-column-option"><input type="checkbox" value="channel" data-column-toggle>渠道</label>
-                <label class="log-column-option"><input type="checkbox" value="model" data-column-toggle>模型</label>
-                <label class="log-column-option"><input type="checkbox" value="protocol" data-column-toggle>协议</label>
-                <label class="log-column-option"><input type="checkbox" value="latency" data-column-toggle>耗时</label>
-                <label class="log-column-option"><input type="checkbox" value="firstByte" data-column-toggle>首字节</label>
-                <label class="log-column-option"><input type="checkbox" value="streaming" data-column-toggle>流式</label>
-                <label class="log-column-option"><input type="checkbox" value="tokens" data-column-toggle>Token</label>
-                <label class="log-column-option"><input type="checkbox" value="cacheRead" data-column-toggle>读缓存</label>
-                <label class="log-column-option"><input type="checkbox" value="cacheWrite" data-column-toggle>写缓存</label>
-                <label class="log-column-option"><input type="checkbox" value="message" data-column-toggle>消息</label>
-                <label class="log-column-option"><input type="checkbox" value="ip" data-column-toggle>IP</label>
-                <label class="log-column-option"><input type="checkbox" value="cost" data-column-toggle>官方费用 (USD)</label>
-            </div>
+            <p style="font-size:12px;color:var(--muted);margin:0 0 10px">拖拽调整列顺序，取消勾选隐藏列。</p>
+            <ul class="log-column-options" id="columnSortList" style="list-style:none;padding:0;margin:0">
+                <li class="log-column-option" data-col="time"><label><input type="checkbox" value="time" data-column-toggle disabled>时间（固定）</label></li>
+                <li class="log-column-option" data-col="status"><label><input type="checkbox" value="status" data-column-toggle disabled>状态（固定）</label></li>
+                <li class="log-column-option" data-col="code"><label><input type="checkbox" value="code" data-column-toggle>Code</label></li>
+                <li class="log-column-option" data-col="user"><label><input type="checkbox" value="user" data-column-toggle>用户</label></li>
+                <li class="log-column-option" data-col="channel"><label><input type="checkbox" value="channel" data-column-toggle>渠道</label></li>
+                <li class="log-column-option" data-col="model"><label><input type="checkbox" value="model" data-column-toggle>模型</label></li>
+                <li class="log-column-option" data-col="protocol"><label><input type="checkbox" value="protocol" data-column-toggle>协议</label></li>
+                <li class="log-column-option" data-col="latency"><label><input type="checkbox" value="latency" data-column-toggle>耗时</label></li>
+                <li class="log-column-option" data-col="firstByte"><label><input type="checkbox" value="firstByte" data-column-toggle>首字节</label></li>
+                <li class="log-column-option" data-col="streaming"><label><input type="checkbox" value="streaming" data-column-toggle>流式</label></li>
+                <li class="log-column-option" data-col="tokens"><label><input type="checkbox" value="tokens" data-column-toggle>Token</label></li>
+                <li class="log-column-option" data-col="cacheRead"><label><input type="checkbox" value="cacheRead" data-column-toggle>读缓存</label></li>
+                <li class="log-column-option" data-col="cacheWrite"><label><input type="checkbox" value="cacheWrite" data-column-toggle>写缓存</label></li>
+                <li class="log-column-option" data-col="message"><label><input type="checkbox" value="message" data-column-toggle>消息</label></li>
+                <li class="log-column-option" data-col="ip"><label><input type="checkbox" value="ip" data-column-toggle>IP</label></li>
+                <li class="log-column-option" data-col="cost"><label><input type="checkbox" value="cost" data-column-toggle>官方费用 (USD)</label></li>
+            </ul>
         </div>
         <div class="modal-footer">
             <button type="button" class="btn btn-ghost" id="resetColumnsBtn">全部显示</button>
@@ -215,6 +212,7 @@
 </div>
 
 <script th:src="@{/js/app.js}"></script>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 <script>
     let allLogs = [];
     let channelNameMap = {};
@@ -350,7 +348,6 @@
         const lats = logs.map(l => Number(l.latencyMs)).filter(Number.isFinite);
         const avg = lats.length ? Math.round(lats.reduce((s,v) => s+v, 0) / lats.length) : null;
 
-        document.getElementById('visibleCount').textContent = logs.length.toLocaleString('zh-CN');
         document.getElementById('totalCount').textContent = total.toLocaleString('zh-CN');
         document.getElementById('successCount').textContent = success.toLocaleString('zh-CN');
         document.getElementById('failedCount').textContent = failed.toLocaleString('zh-CN');
@@ -593,13 +590,60 @@
         document.querySelectorAll('[data-column-toggle]').forEach(input => input.checked = true);
     });
     document.getElementById('saveColumnsBtn').addEventListener('click', () => {
-        visibleColumns = new Set(
-            Array.from(document.querySelectorAll('[data-column-toggle]:checked')).map(input => input.value)
-        );
-        REQUIRED_LOG_COLUMNS.forEach(column => visibleColumns.add(column));
-        localStorage.setItem('gw-log-columns', JSON.stringify(Array.from(visibleColumns)));
+        const sorted = Array.from(document.querySelectorAll('#columnSortList [data-col]')).map(li => li.dataset.col);
+        const checked = new Set(Array.from(document.querySelectorAll('[data-column-toggle]:checked')).map(input => input.value));
+        REQUIRED_LOG_COLUMNS.forEach(column => checked.add(column));
+        // 保存：(1)勾选集；(2)顺序数组（隐含勾选集）；
+        localStorage.setItem('gw-log-columns', JSON.stringify(Array.from(checked)));
+        localStorage.setItem('gw-log-column-order', JSON.stringify(sorted));
+        visibleColumns = checked;
+        applyColumnOrder(sorted);
         applyColumnVisibility();
         GW.closeOverlay(document.getElementById('log-column-modal'));
+    });
+    function applyColumnOrder(order) {
+        // 重新排列表头 thead tr：每个 th[data-log-column] 按 order 顺序插入
+        const thead = document.querySelector('#logsTable thead tr');
+        if (!thead) return;
+        const thMap = new Map();
+        thead.querySelectorAll('th[data-log-column]').forEach(th => thMap.set(th.dataset.logColumn, th));
+        if (!window._columnThClone) {
+            window._columnThClone = {};
+            thMap.forEach((th, col) => { window._columnThClone[col] = th.outerHTML; });
+        }
+        const headRow = thead;
+        headRow.innerHTML = '';
+        order.forEach(col => {
+            const html = window._columnThClone[col];
+            if (html) headRow.insertAdjacentHTML('beforeend', html);
+        });
+        // 数据行：每行内重排 td
+        const tbodies = document.querySelectorAll('#logsBody tr');
+        tbodies.forEach(tr => {
+            const tdMap = new Map();
+            tr.querySelectorAll('td[data-log-column]').forEach(td => tdMap.set(td.dataset.logColumn, td));
+            const cellsInOrder = order.map(col => tdMap.get(col)).filter(Boolean);
+            tr.innerHTML = '';
+            cellsInOrder.forEach(td => tr.appendChild(td));
+        });
+    }
+
+    // 初始化：拖拽 + 已存顺序恢复
+    document.addEventListener('app:ready', () => {
+        const list = document.getElementById('columnSortList');
+        if (!list || typeof Sortable === 'undefined') return;
+        new Sortable(list, { animation: 150, handle: '.log-column-option' });
+        // 恢复顺序
+        try {
+            const order = JSON.parse(localStorage.getItem('gw-log-column-order') || '[]');
+            if (Array.isArray(order) && order.length === LOG_COLUMNS.length && order.every(c => LOG_COLUMNS.includes(c))) {
+                order.forEach(col => {
+                    const li = list.querySelector(`[data-col="${col}"]`);
+                    if (li) list.appendChild(li);
+                });
+                applyColumnOrder(order);
+            }
+        } catch (e) { /* ignore */ }
     });
     searchInput.addEventListener('input', () => renderLogs(new Set()));
     statusFilter.addEventListener('change', resetAndLoad);

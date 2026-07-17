@@ -21,16 +21,16 @@ class WeightedStrategyTest {
     }
 
     @Test
-    void empty_returnsNull() {
-        assertThat(strategy.select(List.of(), "m")).isNull();
-        assertThat(strategy.select(null, "m")).isNull();
+    void empty_returnsEmpty() {
+        assertThat(strategy.order(List.of(), "m")).isEmpty();
+        assertThat(strategy.order(null, "m")).isEmpty();
     }
 
     @Test
     void single_alwaysSame() {
         SelectedChannel a = sc(1, 5);
         for (int i = 0; i < 5; i++) {
-            assertThat(strategy.select(List.of(a), "m")).isSameAs(a);
+            assertThat(strategy.order(List.of(a), "m").get(0)).isSameAs(a);
         }
     }
 
@@ -42,7 +42,7 @@ class WeightedStrategyTest {
         List<SelectedChannel> cands = List.of(a, b);
         int aCount = 0;
         for (int i = 0; i < 200; i++) {
-            if (strategy.select(cands, "m").channel().getId() == 1) aCount++;
+            if (strategy.order(cands, "m").get(0).channel().getId() == 1) aCount++;
         }
         // 约各 100，允许 ±25
         assertThat(aCount).isBetween(75, 125);
@@ -56,9 +56,30 @@ class WeightedStrategyTest {
         List<SelectedChannel> cands = List.of(a, b);
         int bCount = 0;
         for (int i = 0; i < 400; i++) {
-            if (strategy.select(cands, "m").channel().getId() == 2) bCount++;
+            if (strategy.order(cands, "m").get(0).channel().getId() == 2) bCount++;
         }
         // 期望 300，允许 ±40
         assertThat(bCount).isBetween(260, 340);
+    }
+
+    @Test
+    void priorityGroup_higherPriorityFirst() {
+        // priority 数值小=高优先；priority=0 的 channel 应排在 priority=1 之前
+        Channel chHigh = new Channel();
+        chHigh.setId(1L);
+        chHigh.setWeight(1);
+        chHigh.setPriority(0);
+        chHigh.setStatus(1);
+        Channel chLow = new Channel();
+        chLow.setId(2L);
+        chLow.setWeight(100); // 低优先但权重高，仍应排后
+        chLow.setPriority(1);
+        chLow.setStatus(1);
+        List<SelectedChannel> cands = List.of(
+                new SelectedChannel(chLow, "m"),
+                new SelectedChannel(chHigh, "m"));
+        for (int i = 0; i < 10; i++) {
+            assertThat(strategy.order(cands, "m").get(0).channel().getId()).isEqualTo(1L);
+        }
     }
 }

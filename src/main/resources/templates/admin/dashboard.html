@@ -36,7 +36,7 @@
                     <div class="kpi-card">
                         <div class="kpi-icon warn">⤳</div>
                         <div class="kpi-label">Token 消费</div>
-                        <div class="kpi-value" id="kpi-tokens" th:text="${#numbers.formatInteger(totalTokens, 0, 'COMMA')}">0</div>
+                        <div class="kpi-value" id="kpi-tokens" th:text="${totalTokens}" style="font-variant-numeric:tabular-nums">0</div>
                     </div>
                     <div class="kpi-card">
                         <div class="kpi-icon warn">$</div>
@@ -158,19 +158,29 @@
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
     const byDay = /*[[${byDay}]]*/ [];
+    const byHour = /*[[${byHour}]]*/ [];
     const successRate = /*[[${successRate}]]*/ 0;
 
     document.addEventListener('app:ready', () => {
-        const labels = byDay.map(d => d.groupKey || '?');
-        const counts = byDay.map(d => d.requestCount || 0);
-        const tokens = byDay.map(d => d.totalTokens || 0);
-        const successes = byDay.map(d => d.successCount || 0);
+        // 优先用小时粒度（单日有明细），无小时数据时退回天
+        const useHour = byHour && byHour.length > 0;
+        const series = useHour ? byHour : byDay;
+        function shortLabel(key) {
+            if (!key) return '?';
+            if (key.includes(' ')) return key.slice(11, 16);
+            return key.slice(5);
+        }
+        const labels = series.map(d => shortLabel(d.groupKey));
+        const counts = series.map(d => d.requestCount || 0);
+        const tokens = series.map(d => d.totalTokens || 0);
+        const successes = series.map(d => d.successCount || 0);
+        const gran = useHour ? '按小时' : '按天';
 
         const trendTarget = document.querySelector('[data-chart=trend]');
         const trendTitle = document.querySelector('[data-tab-group=trend]').previousElementSibling;
         function renderTrend(mode) {
             const isToken = mode === 'tokens';
-            trendTitle.textContent = isToken ? 'Token 消耗 · 按天' : '请求趋势 · 按天';
+            trendTitle.textContent = isToken ? ('Token 消耗 · ' + gran) : ('请求趋势 · ' + gran);
             document.getElementById('trend-secondary-legend').hidden = isToken;
             GW.renderLineChart(trendTarget, { series: isToken
                 ? [{ name: 'Token', color: GW.tok('--accent'), points: tokens }]
@@ -179,7 +189,7 @@
         }
         if (labels.length > 0) renderTrend('count');
         document.querySelectorAll('[data-tab-group=trend] .tab').forEach(tab => tab.addEventListener('click', () => renderTrend(tab.dataset.tab)));
-        document.getElementById('kpi-tokens').textContent = GW.fmt(Number(document.getElementById('kpi-tokens').textContent.replace(/,/g, '')) || 0);
+        document.getElementById('kpi-tokens').textContent = GW.fmtTokens(Number(document.getElementById('kpi-tokens').textContent.replace(/,/g, '')) || 0);
 
         const rate = (successRate || 0) * 100;
         GW.renderDonut(document.querySelector('[data-chart=success-ring]'), {

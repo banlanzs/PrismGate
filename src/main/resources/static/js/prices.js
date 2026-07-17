@@ -35,12 +35,59 @@
         provider.innerHTML = '<option value="">全部服务商</option>' + providers.map(item => '<option value="' + escape(item[0]) + '">' + escape(item[1]) + '</option>').join('');
         provider.value = selected;
     }
+    const STORAGE_KEY = 'gw-prices-data';
+    const STORAGE_TIME_KEY = 'gw-prices-time';
+
+    function applyData(data, sourceLabel) {
+        prices = data.prices || [];
+        populateProviders();
+        updated.textContent = '数据来源：models.dev · ' + sourceLabel;
+        page = 1;
+        render();
+    }
+
     function load(refresh) {
+        // 非强制刷新时优先读 localStorage（用户手动清 cookie/storage 才失效）
+        if (!refresh) {
+            try {
+                const cached = localStorage.getItem(STORAGE_KEY);
+                const cachedTime = localStorage.getItem(STORAGE_TIME_KEY);
+                if (cached) {
+                    const data = JSON.parse(cached);
+                    if (data && Array.isArray(data.prices) && data.prices.length > 0) {
+                        applyData(data, '本地缓存' + (cachedTime ? ' · ' + cachedTime : ''));
+                        return;
+                    }
+                }
+            } catch (e) { /* ignore corrupt cache */ }
+        }
         count.textContent = '正在加载目录…';
         fetch('/api/model-prices' + (refresh ? '?refresh=true' : ''), { cache: 'no-store' })
             .then(response => { if (!response.ok) throw new Error(); return response.json(); })
-            .then(data => { prices = data.prices || []; populateProviders(); updated.textContent = '数据来源：models.dev · ' + (data.cached ? '缓存数据' : '刚刚更新'); page = 1; render(); })
-            .catch(() => { body.innerHTML = '<tr><td colspan="7" class="price-empty">价格目录暂时不可用，请稍后重试</td></tr>'; count.textContent = '加载失败'; updated.textContent = ''; });
+            .then(data => {
+                // 持久化到 localStorage，仅手动刷新或清 cookie 时覆盖
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify({ prices: data.prices || [] }));
+                    localStorage.setItem(STORAGE_TIME_KEY, new Date().toLocaleString('zh-CN', { hour12: false }));
+                } catch (e) { /* storage full / private mode */ }
+                applyData(data, data.cached ? '缓存数据' : '刚刚更新');
+            })
+            .catch(() => {
+                // 网络失败时尝试回退到本地缓存
+                try {
+                    const cached = localStorage.getItem(STORAGE_KEY);
+                    if (cached) {
+                        const data = JSON.parse(cached);
+                        if (data && Array.isArray(data.prices) && data.prices.length > 0) {
+                            applyData(data, '本地缓存（离线）');
+                            return;
+                        }
+                    }
+                } catch (e) { /* ignore */ }
+                body.innerHTML = '<tr><td colspan="7" class="price-empty">价格目录暂时不可用，请稍后重试</td></tr>';
+                count.textContent = '加载失败';
+                updated.textContent = '';
+            });
     }
     search.addEventListener('input', () => { page = 1; render(); });
     provider.addEventListener('change', () => { page = 1; render(); });

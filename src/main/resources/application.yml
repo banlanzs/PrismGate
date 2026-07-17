@@ -64,9 +64,10 @@ springdoc:
     path: /v3/api-docs
 
 # 负载均衡策略：round_robin | weighted
+# weighted = 优先级分组 + 组内平滑加权轮询（推荐，让 channel.weight/priority 生效）
 gateway:
   load-balance:
-    strategy: round_robin
+    strategy: weighted
   log:
     retention-days: 30       # 日志保留天数，超过则由定时任务清理
     debug-enabled: true      # debug 采集开关：捕获上游 req/resp body 写入 debug_log 供排障

@@ -38,29 +38,44 @@ public class ChannelService {
         return selectByModel(gatewayModel, null);
     }
 
-    /** 按令牌范围筛选模型和渠道后再负载均衡；空范围表示不限制。 */
+    /** 返回按优先级+权重排序后的首选渠道（向后兼容）。 */
     public Mono<SelectedChannel> selectByModel(String gatewayModel, Long userId) {
+        return listCandidates(gatewayModel, userId)
+                .map(list -> list.get(0));
+    }
+
+    /**
+     * 返回按优先级+权重排序后的有序候选列表（ChatService 失败时按序 failover）。
+     * 仅 status=1(CLOSED) 或 2(HALF_OPEN) 的渠道进入候选。
+     */
+    public Mono<List<SelectedChannel>> listCandidates(String gatewayModel, Long userId) {
         return Mono.fromCallable(() -> {
             AppUser user = userId == null ? null : appUserMapper.selectById(userId);
             Set<String> allowedModels = stringScope(user == null ? null : user.getAllowedModels());
             Set<Long> allowedChannels = longScope(user == null ? null : user.getAllowedChannelIds());
-            if (!allowedModels.isEmpty() && !allowedModels.contains(gatewayModel)) return null;
+            if (!allowedModels.isEmpty() && !allowedModels.contains(gatewayModel)) return List.<SelectedChannel>of();
             List<ModelMapping> mappings = modelMappingMapper.selectList(new LambdaQueryWrapper<ModelMapping>()
                     .eq(ModelMapping::getGatewayModel, gatewayModel).eq(ModelMapping::getEnabled, 1));
-            if (mappings.isEmpty()) return null;
+            if (mappings.isEmpty()) return List.<SelectedChannel>of();
             Map<Long, Channel> channels = channelMapper.selectBatchIds(mappings.stream().map(ModelMapping::getChannelId).toList())
                     .stream().collect(Collectors.toMap(Channel::getId, channel -> channel));
             List<SelectedChannel> candidates = new ArrayList<>();
             for (ModelMapping mapping : mappings) {
                 if (!allowedChannels.isEmpty() && !allowedChannels.contains(mapping.getChannelId())) continue;
                 Channel channel = channels.get(mapping.getChannelId());
-                if (channel != null && channel.getStatus() != null && (channel.getStatus() == 1 || channel.getStatus() == 2)) {
+                // status: 1=CLOSED(正常) 2=HALF_OPEN(试探) 可被选；-1=OPEN(熔断) 0=禁用 跳过
+                if (channel != null && channel.getStatus() != null
+                        && (channel.getStatus() == 1 || channel.getStatus() == 2)) {
                     candidates.add(new SelectedChannel(channel, mapping.getUpstreamModel()));
                 }
             }
-            return candidates.isEmpty() ? null : loadBalanceStrategy.select(candidates, gatewayModel);
-        }).subscribeOn(Schedulers.boundedElastic()).switchIfEmpty(Mono.error(new GatewayException(404,
-                "invalid_request_error", "model_not_found", "No available channel for model: " + gatewayModel)));
+            if (candidates.isEmpty()) return List.<SelectedChannel>of();
+            return loadBalanceStrategy.order(candidates, gatewayModel);
+        }).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(list -> list.isEmpty()
+                        ? Mono.error(new GatewayException(404, "invalid_request_error", "model_not_found",
+                                "No available channel for model: " + gatewayModel))
+                        : Mono.just(list));
     }
 
     private static Set<String> stringScope(String value) {

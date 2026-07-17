@@ -17,6 +17,7 @@ class RoundRobinStrategyTest {
         Channel ch = new Channel();
         ch.setId(id);
         ch.setStatus(1);
+        ch.setWeight(1);
         return new SelectedChannel(ch, model);
     }
 

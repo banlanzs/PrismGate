@@ -159,14 +159,16 @@ public class AdminUiController {
                 adminService.aggregateByModel(range),
                 adminService.aggregateByChannel(range),
                 adminService.aggregateByDay(range),
+                adminService.aggregateByHour(range),
                 adminService.listChannels(),
                 adminService.totalCost(range)
         ).doOnNext(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
             List<UsageAggregate> byChannel = tuple.getT2();
             List<UsageAggregate> byDay = tuple.getT3();
-            List<Channel> channels = tuple.getT4();
-            java.math.BigDecimal totalCost = tuple.getT5();
+            List<UsageAggregate> byHour = tuple.getT4();
+            List<Channel> channels = tuple.getT5();
+            java.math.BigDecimal totalCost = tuple.getT6();
 
             Map<Long, String> channelNameMap = channels.stream()
                     .collect(Collectors.toMap(Channel::getId, Channel::getName));
@@ -182,6 +184,7 @@ public class AdminUiController {
             model.addAttribute("byModel", byModel);
             model.addAttribute("byChannel", byChannel);
             model.addAttribute("byDay", byDay);
+            model.addAttribute("byHour", byHour);
             model.addAttribute("channelNameMap", channelNameMap);
             model.addAttribute("channelNameByGroupKey", channelNameByGroupKey);
             model.addAttribute("channels", channels);
@@ -231,14 +234,16 @@ public class AdminUiController {
                 adminService.aggregateByModel(range),
                 adminService.aggregateByChannel(range),
                 adminService.aggregateByDay(range),
+                adminService.aggregateByHour(range),
                 adminService.listChannels(),
                 adminService.totalCost(range)
         ).doOnNext(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
             List<UsageAggregate> byChannel = tuple.getT2();
             List<UsageAggregate> byDay = tuple.getT3();
-            List<Channel> channels = tuple.getT4();
-            java.math.BigDecimal totalCost = tuple.getT5();
+            List<UsageAggregate> byHour = tuple.getT4();
+            List<Channel> channels = tuple.getT5();
+            java.math.BigDecimal totalCost = tuple.getT6();
 
             Map<Long, String> channelNameMap = channels.stream()
                     .collect(Collectors.toMap(Channel::getId, Channel::getName));
@@ -253,6 +258,7 @@ public class AdminUiController {
             model.addAttribute("byModel", byModel);
             model.addAttribute("byChannel", byChannel);
             model.addAttribute("byDay", byDay);
+            model.addAttribute("byHour", byHour);
             model.addAttribute("channelNameMap", channelNameMap);
             model.addAttribute("channelNameByGroupKey", channelNameByGroupKey);
             model.addAttribute("totalRequests", totalRequests);

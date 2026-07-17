@@ -609,6 +609,31 @@ public class AdminService {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
+    public Mono<List<UsageAggregate>> aggregateByHour() {
+        return Mono.fromCallable(usageLogMapper::aggregateByHour)
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 按小时聚合（内存分组，支持 range 过滤）。 */
+    public Mono<List<UsageAggregate>> aggregateByHour(String range) {
+        return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+                        .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
+                .filter(log -> log.getCreatedAt() != null)
+                .collect(Collectors.groupingBy(log -> {
+                    var zoned = log.getCreatedAt().atOffset(ZoneOffset.UTC)
+                            .withOffsetSameInstant(ZoneOffset.ofHours(8)).toLocalDateTime();
+                    return String.format("%04d-%02d-%02d %02d:00",
+                            zoned.getYear(), zoned.getMonthValue(), zoned.getDayOfMonth(), zoned.getHour());
+                })).entrySet().stream().map(entry -> {
+                    List<UsageLog> values = entry.getValue();
+                    long count = values.size();
+                    long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
+                    long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
+                    return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
+                }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
     /**
      * 按 usage_log_id 查询 debug 日志（临时存储，可能已被清理返回 null）.
      * 响应体/请求体用 UTF-8 解码成字符串返回给前端.

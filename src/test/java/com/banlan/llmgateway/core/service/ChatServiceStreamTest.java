@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -68,7 +69,7 @@ class ChatServiceStreamTest {
         channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
         channel.setApiKey("upstream-key");
         ChannelService channelService = mock(ChannelService.class);
-        when(channelService.selectByModel("gateway-model"))
+        when(channelService.selectByModel(eq("gateway-model"), any()))
                 .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
@@ -131,7 +132,7 @@ class ChatServiceStreamTest {
         channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
         channel.setApiKey("upstream-key");
         ChannelService channelService = mock(ChannelService.class);
-        when(channelService.selectByModel("gateway-model"))
+        when(channelService.selectByModel(eq("gateway-model"), any()))
                 .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
@@ -212,7 +213,7 @@ class ChatServiceStreamTest {
         channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
         channel.setApiKey("upstream-key");
         ChannelService channelService = mock(ChannelService.class);
-        when(channelService.selectByModel("gateway-model"))
+        when(channelService.selectByModel(eq("gateway-model"), any()))
                 .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));

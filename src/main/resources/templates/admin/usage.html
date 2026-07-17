@@ -29,7 +29,7 @@
                 <div class="kpi-card">
                     <div class="kpi-icon warn">⤳</div>
                     <div class="kpi-label">总 Token</div>
-                    <div class="kpi-value" th:text="${#numbers.formatInteger(totalTokens, 0, 'COMMA')}">0</div>
+                    <div class="kpi-value" id="usage-total-tokens" th:text="${totalTokens}" style="font-variant-numeric:tabular-nums">0</div>
                 </div>
                 <div class="kpi-card">
                     <div class="kpi-icon warn">$</div>
@@ -46,7 +46,13 @@
             <!-- Trend charts -->
             <section class="grid-2" style="margin-top:16px">
                 <div class="card">
-                    <div class="card-header"><h3>请求趋势 · 按天</h3></div>
+                    <div class="card-header">
+                        <h3 id="usage-requests-title">请求趋势 · 按小时</h3>
+                        <div class="tabs" data-tab-group="usage-granularity">
+                            <button class="tab active" data-tab="hour">按小时</button>
+                            <button class="tab" data-tab="day">按天</button>
+                        </div>
+                    </div>
                     <div class="chart-wrap"><div class="chart-target" data-chart="usage-requests"></div></div>
                     <div class="chart-legend">
                         <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>总请求</span>
@@ -54,7 +60,9 @@
                     </div>
                 </div>
                 <div class="card">
-                    <div class="card-header"><h3>Token 消耗 · 按天</h3></div>
+                    <div class="card-header">
+                        <h3 id="usage-tokens-title">Token 消耗 · 按小时</h3>
+                    </div>
                     <div class="chart-wrap"><div class="chart-target" data-chart="usage-tokens"></div></div>
                     <div class="chart-legend">
                         <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>总 Token</span>
@@ -133,14 +141,29 @@
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
     const byDay = /*[[${byDay}]]*/ [];
+    const byHour = /*[[${byHour}]]*/ [];
 
     document.addEventListener('app:ready', () => {
-        const labels = byDay.map(d => d.groupKey || '?');
-        const counts = byDay.map(d => d.requestCount || 0);
-        const successes = byDay.map(d => d.successCount || 0);
-        const tokens = byDay.map(d => d.totalTokens || 0);
+        // KPI token 用 K/M/E
+        const tokenEl = document.getElementById('usage-total-tokens');
+        if (tokenEl) tokenEl.textContent = GW.fmtTokens(Number(tokenEl.textContent) || 0);
 
-        if (labels.length > 0) {
+        function shortLabel(key) {
+            // "2026-07-17 14:00" → "14:00"；"2026-07-17" → "07-17"
+            if (!key) return '?';
+            if (key.includes(' ')) return key.slice(11, 16);
+            return key.slice(5);
+        }
+        function renderGranularity(mode) {
+            const data = mode === 'hour' ? byHour : byDay;
+            const labels = data.map(d => shortLabel(d.groupKey));
+            const counts = data.map(d => d.requestCount || 0);
+            const successes = data.map(d => d.successCount || 0);
+            const tokens = data.map(d => d.totalTokens || 0);
+            const suffix = mode === 'hour' ? '按小时' : '按天';
+            document.getElementById('usage-requests-title').textContent = '请求趋势 · ' + suffix;
+            document.getElementById('usage-tokens-title').textContent = 'Token 消耗 · ' + suffix;
+            if (labels.length === 0) return;
             GW.renderLineChart(document.querySelector('[data-chart=usage-requests]'), {
                 series: [
                     { name: '请求', color: GW.tok('--accent'), points: counts },
@@ -152,6 +175,14 @@
                 xLabels: labels, area: true, fmtY: GW.fmt
             });
         }
+        renderGranularity('hour');
+        document.querySelectorAll('[data-tab-group=usage-granularity] .tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('[data-tab-group=usage-granularity] .tab').forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+                renderGranularity(tab.dataset.tab);
+            });
+        });
     });
 </script>
 </body>
