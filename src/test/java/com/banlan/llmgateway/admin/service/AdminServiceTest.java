@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -74,6 +76,45 @@ class AdminServiceTest {
         assertThat(result.getModels()).isEqualTo("[\"LongCat-2.0\"]");
         assertThat(result.getApiKey()).startsWith("ak_2l").endsWith("2c3u").contains("******");
         assertThat(result.getApiKey()).doesNotContain("K7SX50X3MA9c53r84");
+    }
+
+    @Test
+    void copyChannel_inheritsSavedSecretWhenReplacementIsBlank() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        Channel source = new Channel();
+        source.setApiKey("sk-source-secret");
+        when(channelMapper.selectById(12L)).thenReturn(source);
+        AdminService service = new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class), null);
+        Channel copy = new Channel();
+        copy.setApiKey("");
+        copy.setBaseUrl("https://api.example.com/v1/");
+
+        service.copyChannel(12L, copy).block();
+
+        ArgumentCaptor<Channel> captor = ArgumentCaptor.forClass(Channel.class);
+        verify(channelMapper).insert(captor.capture());
+        assertThat(captor.getValue().getApiKey()).isEqualTo("sk-source-secret");
+        assertThat(captor.getValue().getBaseUrl()).isEqualTo("https://api.example.com/v1");
+    }
+
+    @Test
+    void clearUsageLogs_deletesAllRequestLogsAndResetsCycle() {
+        UsageLogMapper usageLogMapper = mock(UsageLogMapper.class);
+        SettingService settingService = mock(SettingService.class);
+        when(usageLogMapper.delete(null)).thenReturn(4);
+        AdminService service = new AdminService(
+                mock(ChannelMapper.class), mock(ModelMappingMapper.class), mock(AppUserMapper.class),
+                usageLogMapper, mock(DebugLogMapper.class),
+                settingService, mock(WebClient.class), null);
+
+        Integer deleted = service.clearUsageLogs().block();
+
+        assertThat(deleted).isEqualTo(4);
+        verify(usageLogMapper).delete(null);
+        verify(settingService).set(eq("request_log_last_cleared_at"), anyString());
     }
 
     @Test
@@ -244,6 +285,23 @@ class AdminServiceTest {
 
         assertThat(result).containsExactly("LongCat-2.0");
         assertThat(usedKey.get()).isEqualTo("saved-key");
+    }
+
+    @Test
+    void updateSettings_clampsRequestLogClearIntervalToThirtyDays() {
+        SettingService settingService = mock(SettingService.class);
+        when(settingService.getAll()).thenReturn(new java.util.HashMap<>(Map.of(
+                "request_log_clear_interval_days", "30")));
+        AdminService service = new AdminService(
+                mock(ChannelMapper.class), mock(ModelMappingMapper.class), mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                settingService, mock(WebClient.class), null);
+
+        Map<String, String> result = service.updateSettings(
+                Map.of("request_log_clear_interval_days", "90")).block();
+
+        verify(settingService).set("request_log_clear_interval_days", "30");
+        assertThat(result).containsEntry("request_log_clear_interval_days", "30");
     }
 
     @Test

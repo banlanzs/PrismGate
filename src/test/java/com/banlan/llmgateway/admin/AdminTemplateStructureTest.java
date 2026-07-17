@@ -55,6 +55,29 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void channels_exposeCopyPagingSelectAllAndPasswordManagerGuards() throws Exception {
+        String html = readChannels();
+
+        assertThat(html).contains("copyChannel(");
+        assertThat(html).contains("id=\"createSourceChannelId\"");
+        assertThat(html).contains("id=\"channel-page-size\"");
+        assertThat(html).contains("gw-channel-page-size");
+        assertThat(html).contains("id=\"createModelSelectAll\"");
+        assertThat(html).contains("for=\"createModelSelectAll\"");
+        assertThat(html).contains("id=\"createModelSelectionCount\"");
+        assertThat(html).contains("onchange=\"toggleAllModels('create', this.checked)\"");
+        assertThat(html).contains("setModelRows('create', mappings);");
+        assertThat(html).contains("id=\"editModelSelectAll\"");
+        assertThat(html).contains("for=\"editModelSelectAll\"");
+        assertThat(html).contains("id=\"editModelSelectionCount\"");
+        assertThat(html).contains("function toggleAllModels(");
+        assertThat(html).contains("autocomplete=\"one-time-code\"");
+        assertThat(html).contains("data-lpignore=\"true\"");
+        assertThat(html).contains("data-1p-ignore");
+        assertThat(html).contains("data-bwignore=\"true\"");
+    }
+
+    @Test
     void channelStatus_isManagedFromListInsteadOfEditForm() throws Exception {
         String html = readChannels();
 
@@ -71,6 +94,13 @@ class AdminTemplateStructureTest {
         assertThat(html).contains("id=\"createUnlimitedQuota\"");
         assertThat(html).contains("id=\"edit-user-modal\"");
         assertThat(html).contains("编辑");
+    }
+
+    @Test
+    void users_labelCostColumnAsConsumed() throws Exception {
+        String html = readTemplate("/templates/admin/users.html");
+
+        assertThat(html).contains("<th>已消费</th>");
     }
 
     @Test
@@ -96,6 +126,17 @@ class AdminTemplateStructureTest {
         assertThat(html).contains("id=\"importFile\"");
         assertThat(html).contains("/api/export?");
         assertThat(html).contains("/api/import");
+    }
+
+    @Test
+    void settings_exposesRequestLogCleanupControls() throws Exception {
+        String html = readTemplate("/templates/admin/settings.html");
+
+        assertThat(html).contains("id=\"requestLogRetention\"");
+        assertThat(html).contains("id=\"clearRequestLogs\"");
+        assertThat(html).contains("request_log_clear_interval_days");
+        assertThat(html).contains("max=\"30\"");
+        assertThat(html).contains("/api/logs/clear");
     }
 
     @Test

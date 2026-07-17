@@ -8,7 +8,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -16,22 +15,21 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
 /**
- * 定时清理过期日志 — 对标 reference/ccLoad 的 cleanupOldLogsLoop (Go 版).
- * - usage_log 按 retentionDays 天删除 (application.yml)
- * - debug_log 按 SettingService 的 debug_log_retention_minutes 分钟删除（前端可改）
- * - 启动时立即清理 debug_log：未启用则清空，已启用则删除过期记录
+ * 定时清理日志：请求日志最多保留 30 天，并可按设置周期清空全部记录。
+ * debug_log 仍按 SettingService 的 debug_log_retention_minutes 分钟删除。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class LogCleanupScheduler {
 
+    private static final int MAX_REQUEST_LOG_RETENTION_DAYS = 30;
+    private static final String CLEAR_INTERVAL_KEY = "request_log_clear_interval_days";
+    private static final String LAST_CLEARED_AT_KEY = "request_log_last_cleared_at";
+
     private final UsageLogMapper usageLogMapper;
     private final DebugLogMapper debugLogMapper;
     private final SettingService settingService;
-
-    @Value("${gateway.log.retention-days:30}")
-    private int retentionDays;
 
     @PostConstruct
     void cleanupDebugOnStartup() {
@@ -47,18 +45,47 @@ public class LogCleanupScheduler {
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     public void cleanupOldLogs() {
-        cleanupUsageLogs();
+        cleanupExpiredUsageLogs();
+        cleanupUsageLogsByInterval();
         cleanupDebugLogs();
     }
 
-    private void cleanupUsageLogs() {
-        if (retentionDays <= 0) return;
-        LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusDays(retentionDays);
+    private void cleanupExpiredUsageLogs() {
+        LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC)
+                .minusDays(MAX_REQUEST_LOG_RETENTION_DAYS);
         int deleted = usageLogMapper.delete(
                 new LambdaQueryWrapper<UsageLog>().lt(UsageLog::getCreatedAt, cutoff));
         if (deleted > 0) {
-            log.info("清理 {} 天前过期日志 {} 条", retentionDays, deleted);
+            log.info("清理 30 天前过期请求日志 {} 条", deleted);
         }
+    }
+
+    private void cleanupUsageLogsByInterval() {
+        int intervalDays = settingService.getInt(CLEAR_INTERVAL_KEY, 30);
+        intervalDays = Math.min(30, Math.max(1, intervalDays));
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        String lastClearedValue = settingService.get(LAST_CLEARED_AT_KEY, "");
+        if (lastClearedValue.isBlank()) {
+            markUsageLogsCleared(now);
+            return;
+        }
+
+        LocalDateTime lastCleared;
+        try {
+            lastCleared = LocalDateTime.parse(lastClearedValue);
+        } catch (RuntimeException e) {
+            markUsageLogsCleared(now);
+            return;
+        }
+        if (lastCleared.plusDays(intervalDays).isAfter(now)) return;
+
+        int deleted = usageLogMapper.delete(null);
+        markUsageLogsCleared(now);
+        log.info("按 {} 天周期清理全部请求日志 {} 条", intervalDays, deleted);
+    }
+
+    private void markUsageLogsCleared(LocalDateTime time) {
+        settingService.set(LAST_CLEARED_AT_KEY, time.toString());
     }
 
     /** 清理过期的 debug_log（临时存储，按分钟淘汰，时长由前端设置页控制）. */

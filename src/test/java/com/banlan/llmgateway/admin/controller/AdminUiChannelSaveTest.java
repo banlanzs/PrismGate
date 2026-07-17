@@ -42,6 +42,25 @@ class AdminUiChannelSaveTest {
     }
 
     @Test
+    void createChannel_withSourceIdCreatesCopy() {
+        RecordingAdminService service = new RecordingAdminService();
+        AdminUiController controller = new AdminUiController(service, null);
+        Channel channel = new Channel();
+        channel.setName("副本");
+
+        MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+        formData.add("sourceChannelId", "12");
+        ServerWebExchange exchange = mock(ServerWebExchange.class);
+        when(exchange.getFormData()).thenReturn(Mono.just(formData));
+
+        String view = controller.saveChannel(channel, exchange).block();
+
+        assertThat(view).isEqualTo("redirect:/channels");
+        assertThat(service.copiedSourceId).isEqualTo(12L);
+        assertThat(service.copiedChannel).isSameAs(channel);
+    }
+
+    @Test
     void updateChannel_savesFetchedModelsAndTheirMappings() {
         RecordingAdminService service = new RecordingAdminService();
         AdminUiController controller = new AdminUiController(service, null);
@@ -107,6 +126,8 @@ class AdminUiChannelSaveTest {
         private List<ModelMapping> replacedMappings;
         private Long updatedStatusId;
         private Integer updatedStatus;
+        private Long copiedSourceId;
+        private Channel copiedChannel;
 
         private RecordingAdminService() {
             super(null, null, null, null, null, null, null, null);
@@ -116,6 +137,14 @@ class AdminUiChannelSaveTest {
         public Mono<Channel> createChannel(Channel channel) {
             createdChannel = channel;
             channel.setId(99L);
+            return Mono.just(channel);
+        }
+
+        @Override
+        public Mono<Channel> copyChannel(Long sourceChannelId, Channel channel) {
+            copiedSourceId = sourceChannelId;
+            copiedChannel = channel;
+            channel.setId(100L);
             return Mono.just(channel);
         }
 

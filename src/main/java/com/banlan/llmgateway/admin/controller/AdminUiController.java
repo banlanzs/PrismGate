@@ -284,7 +284,11 @@ public class AdminUiController {
         // modelMappingsJson 非 Channel 字段，须从 form body 读取（WebFlux 下 @RequestParam 不读 form body）。
         return exchange.getFormData().flatMap(formData -> {
             String modelMappingsJson = formData.getFirst("modelMappingsJson");
-            return adminService.createChannel(channel)
+            String sourceChannelIdValue = formData.getFirst("sourceChannelId");
+            Mono<Channel> saveOperation = sourceChannelIdValue == null || sourceChannelIdValue.isBlank()
+                    ? adminService.createChannel(channel)
+                    : adminService.copyChannel(Long.valueOf(sourceChannelIdValue), channel);
+            return saveOperation
                     .flatMap(savedChannel -> {
                         if (modelMappingsJson != null && !modelMappingsJson.isBlank()) {
                             return parseAndSaveMappings(savedChannel.getId(), modelMappingsJson);
@@ -496,6 +500,13 @@ public class AdminUiController {
         String model = body != null ? body.get("model") : null;
         String message = body != null ? body.get("message") : null;
         return channelTestService.test(id, model, message);
+    }
+
+    @PostMapping(value = "/api/logs/clear", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> clearRequestLogs() {
+        return adminService.clearUsageLogs()
+                .map(deleted -> Map.<String, Object>of("success", true, "deleted", deleted));
     }
 
     // ===== Settings =====

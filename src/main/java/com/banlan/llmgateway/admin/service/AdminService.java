@@ -101,6 +101,24 @@ public class AdminService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    public Mono<Channel> copyChannel(Long sourceChannelId, Channel channel) {
+        return Mono.fromCallable(() -> {
+            Channel source = channelMapper.selectById(sourceChannelId);
+            if (source == null) {
+                throw new GatewayException(
+                        404, "invalid_request_error", "channel_not_found",
+                        "source channel not found");
+            }
+            channel.setId(null);
+            channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
+            if (channel.getApiKey() == null || channel.getApiKey().isBlank()) {
+                channel.setApiKey(source.getApiKey());
+            }
+            channelMapper.insert(channel);
+            return channel;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
     public Mono<Channel> updateChannel(Long id, Channel channel) {
         return Mono.fromCallable(() -> {
             channel.setId(id);
@@ -134,6 +152,15 @@ public class AdminService {
     public Mono<Void> deleteChannel(Long id) {
         return Mono.fromRunnable(() -> channelMapper.deleteById(id))
                 .subscribeOn(Schedulers.boundedElastic()).then();
+    }
+
+    public Mono<Integer> clearUsageLogs() {
+        return Mono.fromCallable(() -> {
+            int deleted = usageLogMapper.delete(null);
+            settingService.set("request_log_last_cleared_at",
+                    LocalDateTime.now(ZoneOffset.UTC).toString());
+            return deleted;
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 
     private static String normalizeBaseUrl(String baseUrl) {
@@ -808,6 +835,7 @@ public class AdminService {
             java.util.Set<String> allowed = java.util.Set.of(
                     "debug_log_enabled",
                     "debug_log_retention_minutes",
+                    "request_log_clear_interval_days",
                     "proxy_mode",
                     "proxy_url",
                     "backup_export_channels",
@@ -819,7 +847,17 @@ public class AdminService {
             boolean proxyChanged = false;
             for (Map.Entry<String, String> e : updates.entrySet()) {
                 if (allowed.contains(e.getKey()) && e.getValue() != null) {
-                    settingService.set(e.getKey(), e.getValue());
+                    String value = e.getValue();
+                    if ("request_log_clear_interval_days".equals(e.getKey())) {
+                        int days;
+                        try {
+                            days = Integer.parseInt(value);
+                        } catch (NumberFormatException ex) {
+                            days = 30;
+                        }
+                        value = String.valueOf(Math.min(30, Math.max(1, days)));
+                    }
+                    settingService.set(e.getKey(), value);
                     if ("proxy_mode".equals(e.getKey()) || "proxy_url".equals(e.getKey())) {
                         proxyChanged = true;
                     }

@@ -48,6 +48,27 @@
 
             <div class="card" style="max-width:640px;margin-top:20px">
                 <div class="card-header">
+                    <h3>请求日志</h3>
+                    <span class="badge disabled"><span class="dot"></span>自动清理</span>
+                </div>
+                <div style="padding:20px">
+                    <div class="form-field" style="margin-bottom:20px">
+                        <label style="font-size:13px;font-weight:500">自动清理周期（天）</label>
+                        <div style="display:flex;align-items:center;gap:10px;margin-top:6px;flex-wrap:wrap">
+                            <input type="number" id="requestLogRetention" min="1" max="30" value="30"
+                                   style="width:100px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                            <span style="font-size:12px;color:var(--muted)">每 n 天清空全部日志；无论周期设置，超过 30 天的日志都会自动清理（1-30）</span>
+                        </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                        <button type="button" class="btn btn-danger btn-sm" id="clearRequestLogs">立即清理全部请求日志</button>
+                        <span id="clearRequestLogsMsg" style="font-size:12px;color:var(--muted)"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="max-width:640px;margin-top:20px">
+                <div class="card-header">
                     <h3>代理设置</h3>
                     <span class="badge disabled" id="proxyStatusBadge"><span class="dot"></span><span id="proxyStatusText">加载中</span></span>
                 </div>
@@ -129,6 +150,9 @@
 <script>
     const debugEnabled = document.getElementById('debugEnabled');
     const debugRetention = document.getElementById('debugRetention');
+    const requestLogRetention = document.getElementById('requestLogRetention');
+    const clearRequestLogs = document.getElementById('clearRequestLogs');
+    const clearRequestLogsMsg = document.getElementById('clearRequestLogsMsg');
     const proxyMode = document.getElementById('proxyMode');
     const proxyUrl = document.getElementById('proxyUrl');
     const proxyUrlField = document.getElementById('proxyUrlField');
@@ -216,6 +240,25 @@
         }
     });
 
+    clearRequestLogs.addEventListener('click', async () => {
+        if (!confirm('确定清理全部请求日志？该操作不可撤销。')) return;
+        clearRequestLogs.disabled = true;
+        clearRequestLogsMsg.textContent = '正在清理…';
+        clearRequestLogsMsg.style.color = 'var(--muted)';
+        try {
+            const resp = await fetch('/api/logs/clear', { method: 'POST' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const result = await resp.json();
+            clearRequestLogsMsg.textContent = '已清理 ' + (result.deleted || 0) + ' 条请求日志';
+            clearRequestLogsMsg.style.color = 'var(--success)';
+        } catch (e) {
+            clearRequestLogsMsg.textContent = '清理失败：' + e.message;
+            clearRequestLogsMsg.style.color = 'var(--danger)';
+        } finally {
+            clearRequestLogs.disabled = false;
+        }
+    });
+
     async function loadSettings() {
         try {
             const resp = await fetch('/api/settings', { cache: 'no-store' });
@@ -224,6 +267,7 @@
             const enabled = data.debug_log_enabled === 'true' || data.debug_log_enabled === '1';
             debugEnabled.checked = enabled;
             debugRetention.value = parseInt(data.debug_log_retention_minutes || '30', 10);
+            requestLogRetention.value = parseInt(data.request_log_clear_interval_days || '30', 10);
             updateDebugBadge(enabled);
 
             const mode = data.proxy_mode || 'system';
@@ -250,6 +294,7 @@
             const body = {
                 debug_log_enabled: debugEnabled.checked ? 'true' : 'false',
                 debug_log_retention_minutes: String(Math.min(1440, Math.max(1, parseInt(debugRetention.value, 10) || 30))),
+                request_log_clear_interval_days: String(Math.min(30, Math.max(1, parseInt(requestLogRetention.value, 10) || 30))),
                 proxy_mode: proxyMode.value,
                 proxy_url: proxyUrl.value.trim(),
                 backup_export_channels: String(document.getElementById('exportChannels').checked),
@@ -268,6 +313,7 @@
             const enabled = data.debug_log_enabled === 'true' || data.debug_log_enabled === '1';
             updateDebugBadge(enabled);
             debugRetention.value = parseInt(data.debug_log_retention_minutes || '30', 10);
+            requestLogRetention.value = parseInt(data.request_log_clear_interval_days || '30', 10);
 
             const mode = data.proxy_mode || 'system';
             proxyMode.value = mode;

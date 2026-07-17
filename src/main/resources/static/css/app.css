@@ -531,6 +531,7 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 .form-field textarea { min-height: 80px; resize: vertical; }
 .secret-input-wrap { position: relative; }
+.secret-masked { -webkit-text-security: disc; }
 .secret-input-wrap input { padding-right: 44px; }
 .secret-toggle {
   position: absolute;

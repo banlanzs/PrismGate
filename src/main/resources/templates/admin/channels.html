@@ -139,6 +139,7 @@
                                                         th:text="${ch.status == 0 ? '启用' : '禁用'}">禁用</button>
                                             </form>
                                             <button class="btn btn-ghost btn-sm" th:onclick="'editChannel(' + ${ch.id} + ')'">编辑</button>
+                                            <button type="button" class="btn btn-ghost btn-sm" th:onclick="'copyChannel(' + ${ch.id} + ')'">复制</button>
                                             <form th:action="@{/channels/{id}/delete(id=${ch.id})}" method="get" style="display:inline"
                                                   onsubmit="return confirm('确定删除此渠道？')">
                                                 <button class="btn btn-ghost btn-sm" style="color:var(--danger)" type="submit">删除</button>
@@ -153,7 +154,23 @@
                         </table>
                     </div>
                 </div>
-                <div id="channel-pagination" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;align-items:center"><button type="button" class="btn btn-ghost btn-sm" id="channel-prev">上一页</button><span id="channel-page" style="font-size:12px;color:var(--muted)"></span><button type="button" class="btn btn-ghost btn-sm" id="channel-next">下一页</button></div>
+                <div id="channel-pagination" style="display:flex;justify-content:space-between;gap:12px;padding:12px 20px;align-items:center;flex-wrap:wrap">
+                    <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)">
+                        每页
+                        <select id="channel-page-size" style="padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg)">
+                            <option value="10">10</option>
+                            <option value="20">20</option>
+                            <option value="50">50</option>
+                            <option value="100">100</option>
+                        </select>
+                        条
+                    </label>
+                    <div style="display:flex;gap:8px;align-items:center">
+                        <button type="button" class="btn btn-ghost btn-sm" id="channel-prev">上一页</button>
+                        <span id="channel-page" style="font-size:12px;color:var(--muted)"></span>
+                        <button type="button" class="btn btn-ghost btn-sm" id="channel-next">下一页</button>
+                    </div>
+                </div>
             </div>
 
             <!-- Status legend -->
@@ -172,13 +189,14 @@
 <div class="modal-overlay" id="create-channel-modal">
     <div class="modal" style="max-width:860px;width:min(860px,92vw);max-height:90vh;display:flex;flex-direction:column">
         <div class="modal-header">
-            <h3>新建渠道</h3>
+            <h3 id="createChannelTitle">新建渠道</h3>
             <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
         </div>
-        <form id="createForm" method="post" action="/channels" onsubmit="return submitChannel('create')"
+        <form id="createForm" method="post" action="/channels" autocomplete="off" data-form-type="other" onsubmit="return submitChannel('create')"
               style="display:flex;flex-direction:column;flex:1;min-height:0">
             <input type="hidden" name="models" id="createModels"/>
             <input type="hidden" name="modelMappingsJson" id="createModelMappingsJson"/>
+            <input type="hidden" name="sourceChannelId" id="createSourceChannelId"/>
             <div class="modal-body" style="flex:1;overflow-y:auto">
                 <div class="grid-2">
                     <div class="form-field">
@@ -216,8 +234,9 @@
                 <div class="form-field">
                     <label>API Key <span style="color:var(--danger)">*</span></label>
                     <div class="secret-input-wrap">
-                        <input type="password" name="apiKey" id="createApiKey"
-                               placeholder="sk-..." required autocomplete="off">
+                        <input type="text" name="apiKey" id="createApiKey" class="secret-masked"
+                               placeholder="sk-..." required autocomplete="one-time-code"
+                               autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-bwignore="true">
                         <button type="button" class="secret-toggle" id="createApiKeyToggle"
                                 aria-controls="createApiKey" aria-pressed="false"
                                 aria-label="显示 API Key" title="显示 API Key"
@@ -259,6 +278,14 @@
                 </div>
                 <div id="createFetchModelsStatus" style="font-size:12px;display:none;margin-bottom:8px"></div>
                 <div id="createModelSelection" style="display:none">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;padding:8px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm)">
+                        <label for="createModelSelectAll" style="display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:600;cursor:pointer">
+                            <input type="checkbox" id="createModelSelectAll" onchange="toggleAllModels('create', this.checked)"
+                                   style="width:16px;height:16px;accent-color:var(--accent)" disabled>
+                            全选
+                        </label>
+                        <span id="createModelSelectionCount" style="font-size:12px;color:var(--muted)">已选择 0 / 0</span>
+                    </div>
                     <div class="table-wrap" style="max-height:280px;overflow-y:auto">
                         <table class="data-table" style="font-size:12px">
                             <thead><tr><th style="width:30px"></th><th>上游模型</th><th>对外模型名</th></tr></thead>
@@ -282,7 +309,7 @@
             <h3 id="editDrawerTitle">编辑渠道</h3>
             <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
         </div>
-        <form id="editForm" method="post" action="/channels" onsubmit="return submitChannel('edit')"
+        <form id="editForm" method="post" action="/channels" autocomplete="off" data-form-type="other" onsubmit="return submitChannel('edit')"
               style="display:flex;flex-direction:column;flex:1;min-height:0">
             <input type="hidden" name="models" id="editModels"/>
             <input type="hidden" name="modelMappingsJson" id="editModelMappingsJson"/>
@@ -322,7 +349,9 @@
                 </div>
                 <div class="form-field">
                     <label>API Key</label>
-                    <input type="password" name="apiKey" id="editApiKey" autocomplete="off">
+                    <input type="text" name="apiKey" id="editApiKey" class="secret-masked"
+                           autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore data-bwignore="true">
                 </div>
                 <div class="form-field">
                     <label>优先级</label>
@@ -340,6 +369,14 @@
                 </div>
                 <div id="editFetchModelsStatus" style="font-size:12px;display:none;margin-bottom:8px"></div>
                 <div id="editModelSelection" style="display:none">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;padding:8px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm)">
+                        <label for="editModelSelectAll" style="display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:600;cursor:pointer">
+                            <input type="checkbox" id="editModelSelectAll" onchange="toggleAllModels('edit', this.checked)"
+                                   style="width:16px;height:16px;accent-color:var(--accent)" disabled>
+                            全选
+                        </label>
+                        <span id="editModelSelectionCount" style="font-size:12px;color:var(--muted)">已选择 0 / 0</span>
+                    </div>
                     <div class="table-wrap" style="max-height:280px;overflow-y:auto">
                         <table class="data-table" style="font-size:12px">
                             <thead><tr><th style="width:30px"></th><th>上游模型</th><th>对外模型名</th></tr></thead>
@@ -395,7 +432,9 @@
             selection: document.getElementById(mode + 'ModelSelection'),
             tbody: document.getElementById(mode + 'ModelTableBody'),
             modelsEl: document.getElementById(mode + 'Models'),
-            mappingsJsonEl: document.getElementById(mode + 'ModelMappingsJson')
+            mappingsJsonEl: document.getElementById(mode + 'ModelMappingsJson'),
+            selectAll: document.getElementById(mode + 'ModelSelectAll'),
+            selectionCount: document.getElementById(mode + 'ModelSelectionCount')
         };
     }
 
@@ -408,20 +447,54 @@
             ui.tbody.innerHTML = '';
             ui.selection.style.display = 'none';
         }
+        syncModelSelectAll(mode);
     }
 
     function openCreateChannel() {
         const ui = channelForm('create');
-        ui.form.reset();
+        const form = ui.form;
+        form.reset();
+        form.action = '/channels';
+        delete form.dataset.channelId;
+        document.getElementById('createChannelTitle').textContent = '新建渠道';
+        document.getElementById('createSourceChannelId').value = '';
+        form.apiKey.required = true;
+        form.apiKey.placeholder = 'sk-...';
         resetCreateApiKeyVisibility();
-        ui.form.action = '/channels';
-        delete ui.form.dataset.channelId;
         ui.modelsEl.value = '';
         ui.mappingsJsonEl.value = '';
         ui.status.style.display = 'none';
         ui.status.textContent = '';
         setModelRows('create', []);
         GW.openOverlay('#create-channel-modal');
+    }
+
+    function copyChannel(id) {
+        const ch = channels.find(c => c.id === id);
+        if (!ch) return;
+        openCreateChannel();
+        const ui = channelForm('create');
+        const form = ui.form;
+        document.getElementById('createChannelTitle').textContent = '复制渠道';
+        document.getElementById('createSourceChannelId').value = String(id);
+        form.dataset.channelId = String(id);
+        form.name.value = (ch.name || '') + ' 副本';
+        form.providerType.value = ch.providerType || 'OPENAI';
+        form.protocol.value = ch.protocol || 'OPENAI_CHAT';
+        form.baseUrl.value = ch.baseUrl || '';
+        form.apiKey.value = '';
+        form.apiKey.required = false;
+        form.apiKey.placeholder = '留空沿用原渠道 API Key';
+        form.weight.value = ch.weight || 1;
+        form.priority.value = ch.priority || 0;
+        form.status.value = ch.status === 0 ? '0' : '1';
+        let mappings = channelMappings[id] || [];
+        if (mappings.length === 0 && ch.models) {
+            try {
+                mappings = JSON.parse(ch.models).map(model => ({ upstreamModel: model, gatewayModel: model }));
+            } catch (_) {}
+        }
+        setModelRows('create', mappings);
     }
 
     function editChannel(id) {
@@ -453,7 +526,7 @@
         const toggle = document.getElementById('createApiKeyToggle');
         const eye = document.getElementById('createApiKeyEye');
         const eyeOff = document.getElementById('createApiKeyEyeOff');
-        input.type = 'password';
+        input.classList.add('secret-masked');
         toggle.setAttribute('aria-pressed', 'false');
         toggle.setAttribute('aria-label', '显示 API Key');
         toggle.title = '显示 API Key';
@@ -466,8 +539,8 @@
         const toggle = document.getElementById('createApiKeyToggle');
         const eye = document.getElementById('createApiKeyEye');
         const eyeOff = document.getElementById('createApiKeyEyeOff');
-        const show = input.type === 'password';
-        input.type = show ? 'text' : 'password';
+        const show = input.classList.contains('secret-masked');
+        input.classList.toggle('secret-masked', !show);
         toggle.setAttribute('aria-pressed', String(show));
         toggle.setAttribute('aria-label', show ? '隐藏 API Key' : '显示 API Key');
         toggle.title = show ? '隐藏 API Key' : '显示 API Key';
@@ -516,7 +589,7 @@
     function modelRow(upstreamModel, gatewayModel) {
         const s = 'font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--input-bg);width:100%';
         return `<tr>
-            <td><input type="checkbox" checked onchange="updateModelCheck(this)"/></td>
+            <td><input type="checkbox" class="model-enabled" checked onchange="updateModelCheck(this)"/></td>
             <td><input type="text" class="upstream-model-input" value="${upstreamModel}" placeholder="上游模型名" style="${s}"></td>
             <td><input type="text" class="gateway-model-input" value="${gatewayModel || upstreamModel}" placeholder="对外模型名" style="${s}"></td>
         </tr>`;
@@ -528,6 +601,7 @@
         ui.selection.style.display = 'block';
         const rows = ui.tbody.querySelectorAll('tr');
         const lastRow = rows[rows.length - 1];
+        syncModelSelectAll(mode);
         lastRow.querySelector('.upstream-model-input').focus();
     }
 
@@ -537,6 +611,34 @@
             el.disabled = !cb.checked;
             el.style.opacity = cb.checked ? '1' : '0.4';
         });
+        const tbody = cb.closest('tbody');
+        syncModelSelectAll(tbody && tbody.id.startsWith('edit') ? 'edit' : 'create');
+    }
+
+    function toggleAllModels(mode, checked) {
+        const ui = channelForm(mode);
+        ui.tbody.querySelectorAll('.model-enabled').forEach(cb => {
+            cb.checked = checked;
+            const row = cb.closest('tr');
+            row.querySelectorAll('.upstream-model-input, .gateway-model-input').forEach(el => {
+                el.disabled = !checked;
+                el.style.opacity = checked ? '1' : '0.4';
+            });
+        });
+        syncModelSelectAll(mode);
+    }
+
+    function syncModelSelectAll(mode) {
+        const ui = channelForm(mode);
+        const boxes = Array.from(ui.tbody.querySelectorAll('.model-enabled'));
+        const checked = boxes.filter(cb => cb.checked).length;
+        if (ui.selectionCount) {
+            ui.selectionCount.textContent = '已选择 ' + checked + ' / ' + boxes.length;
+        }
+        if (!ui.selectAll) return;
+        ui.selectAll.disabled = boxes.length === 0;
+        ui.selectAll.checked = boxes.length > 0 && checked === boxes.length;
+        ui.selectAll.indeterminate = checked > 0 && checked < boxes.length;
     }
 
     function submitChannel(mode) {
@@ -702,7 +804,11 @@
             return true;
         }
 
-        let currentPage = 1; const pageSize = 10;
+        const pageSizeEl = document.getElementById('channel-page-size');
+        const savedPageSize = Number(localStorage.getItem('gw-channel-page-size'));
+        let currentPage = 1;
+        let pageSize = [10, 20, 50, 100].includes(savedPageSize) ? savedPageSize : 10;
+        pageSizeEl.value = String(pageSize);
         function apply() {
             const filtered = rows.filter(row => matches(row, providerEl.value, protocolEl.value, statusEl.value, modelSelect.value, searchEl.value.trim().toLowerCase()));
             const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -717,6 +823,12 @@
 
         [providerEl, protocolEl, statusEl, modelSelect].forEach(el => el.addEventListener('change', apply));
         searchEl.addEventListener('input', () => { currentPage = 1; apply(); });
+        pageSizeEl.addEventListener('change', () => {
+            pageSize = Number(pageSizeEl.value) || 10;
+            localStorage.setItem('gw-channel-page-size', String(pageSize));
+            currentPage = 1;
+            apply();
+        });
         document.getElementById('channel-prev').addEventListener('click', () => { if (currentPage > 1) { currentPage--; apply(); } });
         document.getElementById('channel-next').addEventListener('click', () => { currentPage++; apply(); });
         clearEl.addEventListener('click', () => {
