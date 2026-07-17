@@ -40,6 +40,21 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void createChannelApiKey_exposesEyeToggleAndResetsIt() throws Exception {
+        String html = readChannels();
+
+        assertThat(html).contains("class=\"secret-input-wrap\"");
+        assertThat(html).contains("id=\"createApiKeyToggle\"");
+        assertThat(html).contains("aria-controls=\"createApiKey\"");
+        assertThat(html).contains("id=\"createApiKeyEye\"");
+        assertThat(html).contains("id=\"createApiKeyEyeOff\"");
+        assertThat(html).contains("onclick=\"toggleCreateApiKeyVisibility()\"");
+        assertThat(html).contains("function toggleCreateApiKeyVisibility()");
+        assertThat(html).contains("resetCreateApiKeyVisibility();");
+        assertThat(html).doesNotContain("id=\"editApiKeyToggle\"");
+    }
+
+    @Test
     void channelStatus_isManagedFromListInsteadOfEditForm() throws Exception {
         String html = readChannels();
 

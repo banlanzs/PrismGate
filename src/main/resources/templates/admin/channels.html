@@ -215,7 +215,25 @@
                 </div>
                 <div class="form-field">
                     <label>API Key <span style="color:var(--danger)">*</span></label>
-                    <input type="password" name="apiKey" placeholder="sk-..." required autocomplete="off">
+                    <div class="secret-input-wrap">
+                        <input type="password" name="apiKey" id="createApiKey"
+                               placeholder="sk-..." required autocomplete="off">
+                        <button type="button" class="secret-toggle" id="createApiKeyToggle"
+                                aria-controls="createApiKey" aria-pressed="false"
+                                aria-label="显示 API Key" title="显示 API Key"
+                                onclick="toggleCreateApiKeyVisibility()">
+                            <svg id="createApiKeyEye" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12"/>
+                                <circle cx="12" cy="12" r="3"/>
+                            </svg>
+                            <svg id="createApiKeyEyeOff" viewBox="0 0 24 24" aria-hidden="true" hidden>
+                                <path d="M3 3l18 18"/>
+                                <path d="M10.6 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17.7 17.7 0 0 1-2.2 3.2"/>
+                                <path d="M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a10.8 10.8 0 0 0 5.4-1.4"/>
+                                <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>
+                            </svg>
+                        </button>
+                    </div>
                 </div>
                 <div class="grid-2">
                     <div class="form-field">
@@ -395,6 +413,7 @@
     function openCreateChannel() {
         const ui = channelForm('create');
         ui.form.reset();
+        resetCreateApiKeyVisibility();
         ui.form.action = '/channels';
         delete ui.form.dataset.channelId;
         ui.modelsEl.value = '';
@@ -427,6 +446,33 @@
         ui.status.textContent = '';
         setModelRows('edit', channelMappings[id] || []);
         GW.openOverlay('#channel-edit-modal');
+    }
+
+    function resetCreateApiKeyVisibility() {
+        const input = document.getElementById('createApiKey');
+        const toggle = document.getElementById('createApiKeyToggle');
+        const eye = document.getElementById('createApiKeyEye');
+        const eyeOff = document.getElementById('createApiKeyEyeOff');
+        input.type = 'password';
+        toggle.setAttribute('aria-pressed', 'false');
+        toggle.setAttribute('aria-label', '显示 API Key');
+        toggle.title = '显示 API Key';
+        eye.hidden = false;
+        eyeOff.hidden = true;
+    }
+
+    function toggleCreateApiKeyVisibility() {
+        const input = document.getElementById('createApiKey');
+        const toggle = document.getElementById('createApiKeyToggle');
+        const eye = document.getElementById('createApiKeyEye');
+        const eyeOff = document.getElementById('createApiKeyEyeOff');
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        toggle.setAttribute('aria-pressed', String(show));
+        toggle.setAttribute('aria-label', show ? '隐藏 API Key' : '显示 API Key');
+        toggle.title = show ? '隐藏 API Key' : '显示 API Key';
+        eye.hidden = show;
+        eyeOff.hidden = !show;
     }
 
     async function fetchModels(mode = 'edit') {
