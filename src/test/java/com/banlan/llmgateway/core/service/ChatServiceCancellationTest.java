@@ -23,6 +23,7 @@ import reactor.test.StepVerifier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,37 +47,7 @@ class ChatServiceCancellationTest {
                         (request, response) -> response.sendString(Mono.never())))
                 .bindNow();
 
-        Channel channel = new Channel();
-        channel.setId(10L);
-        channel.setProtocol(AnthropicCodec.PROTOCOL);
-        channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
-        channel.setApiKey("upstream-key");
-        ChannelService channelService = mock(ChannelService.class);
-        when(channelService.selectByModel("gateway-model"))
-                .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
-        RateLimiter rateLimiter = mock(RateLimiter.class);
-        when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        QuotaService quotaService = mock(QuotaService.class);
-        when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
-        LogService logService = mock(LogService.class);
-        when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(430L));
-        when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
-        SettingService settingService = mock(SettingService.class);
-        when(settingService.getBool("debug_log_enabled", false)).thenReturn(false);
-
-        ChatService chatService = new ChatService(
-                channelService,
-                WebClient.builder().build(),
-                new ObjectMapper(),
-                mock(CodecRegistry.class),
-                logService,
-                mock(HealthService.class),
-                mock(ResponseCache.class),
-                mock(CacheKeyBuilder.class),
-                rateLimiter,
-                settingService,
-                quotaService);
-
+        ChatService chatService = newChatServiceWithUpstream(upstream.port(), 430L);
         StepVerifier.create(chatService.chatNonStream(
                         AnthropicCodec.PROTOCOL,
                         "{\"model\":\"gateway-model\"}",
@@ -86,10 +57,74 @@ class ChatServiceCancellationTest {
                 .verify();
 
         ArgumentCaptor<UsageLog> captor = ArgumentCaptor.forClass(UsageLog.class);
-        verify(logService).logComplete(captor.capture());
+        verify(chatServiceLogService).logComplete(captor.capture());
         assertThat(captor.getValue().getId()).isEqualTo(430L);
         assertThat(captor.getValue().getStatus()).isZero();
+        // 上游从未响应（Mono.never）→ 记 499
         assertThat(captor.getValue().getStatusCode()).isEqualTo(499);
         assertThat(captor.getValue().getMessage()).contains("cancelled");
+    }
+
+    @Test
+    void upstreamError_recordsCorrectStatusCode() {
+        // 上游返回完整 500 响应（非 cancel，验证 onErrorResume 正确记录错误码）
+        upstream = HttpServer.create()
+                .port(0)
+                .route(routes -> routes.post("/v1/messages",
+                        (request, response) -> response.status(500)
+                                .header("Content-Type", "application/json")
+                                .sendString(Mono.just("{\"error\":\"internal\"}"))))
+                .bindNow();
+
+        ChatService chatService = newChatServiceWithUpstream(upstream.port(), 431L);
+        StepVerifier.create(chatService.chatNonStream(
+                        AnthropicCodec.PROTOCOL,
+                        "{\"model\":\"gateway-model\"}",
+                        1L, "claude-code", "127.0.0.1"))
+                .expectError()
+                .verify();
+
+        ArgumentCaptor<UsageLog> captor = ArgumentCaptor.forClass(UsageLog.class);
+        verify(chatServiceLogService).logComplete(captor.capture());
+        assertThat(captor.getValue().getId()).isEqualTo(431L);
+        assertThat(captor.getValue().getStatus()).isZero();
+        assertThat(captor.getValue().getStatusCode()).isEqualTo(500);
+        assertThat(captor.getValue().getMessage()).contains("500");
+    }
+
+    private LogService chatServiceLogService;
+    private HealthService chatServiceHealthService;
+
+    private ChatService newChatServiceWithUpstream(int upstreamPort, long logId) {
+        Channel channel = new Channel();
+        channel.setId(10L);
+        channel.setProtocol(AnthropicCodec.PROTOCOL);
+        channel.setBaseUrl("http://127.0.0.1:" + upstreamPort);
+        channel.setApiKey("upstream-key");
+        ChannelService channelService = mock(ChannelService.class);
+        when(channelService.selectByModel(eq("gateway-model"), any()))
+                .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
+        RateLimiter rateLimiter = mock(RateLimiter.class);
+        when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+        QuotaService quotaService = mock(QuotaService.class);
+        when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        chatServiceLogService = mock(LogService.class);
+        when(chatServiceLogService.logStart(any(UsageLog.class))).thenReturn(Mono.just(logId));
+        when(chatServiceLogService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
+        SettingService settingService = mock(SettingService.class);
+        when(settingService.getBool("debug_log_enabled", false)).thenReturn(false);
+        chatServiceHealthService = mock(HealthService.class);
+        return new ChatService(
+                channelService,
+                WebClient.builder().build(),
+                new ObjectMapper(),
+                mock(CodecRegistry.class),
+                chatServiceLogService,
+                chatServiceHealthService,
+                mock(ResponseCache.class),
+                mock(CacheKeyBuilder.class),
+                rateLimiter,
+                settingService,
+                quotaService);
     }
 }

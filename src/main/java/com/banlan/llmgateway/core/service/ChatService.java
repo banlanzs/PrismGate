@@ -49,6 +49,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
@@ -91,13 +92,14 @@ public class ChatService {
                                         null, false, ctx.channel().getApiKey(), userAgent, clientIp);
                                 return logService.logStart(seed)
                                         .flatMap(logId -> {
+                                            AtomicInteger upstreamStatus = new AtomicInteger(0);
                                             if (ingressProto.equals(egress)) {
                                                 boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
                                                 DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
                                                 String reqBodyForDebug = replaceModel(rawBody, ctx.upstreamModel());
                                                 String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
                                                         + egressPath(egress, ctx.upstreamModel());
-                                                return proxyNonStreamPassthrough(ctx, debugHeaders)
+                                                return proxyNonStreamPassthrough(ctx, debugHeaders, upstreamStatus)
                                                         .doOnSuccess(r -> {
                                                             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                                                             UnifiedUsage usage = parseUsageFromRaw(r, egress);
@@ -136,11 +138,11 @@ public class ChatService {
                                                             healthService.recordFailure(ctx.channel().getId(), code);
                                                             return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
                                                         })
-                                                        .doOnCancel(() -> recordCancellation(logId, startNano));
+                                                        .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, ctx.channel().getId()));
                                             }
                                             return proxyNonStreamCrossProtocol(ingressProto, egress, ctx, logId,
-                                                    startNano, userId, userAgent, clientIp)
-                                                    .doOnCancel(() -> recordCancellation(logId, startNano));
+                                                    startNano, userId, userAgent, clientIp, upstreamStatus)
+                                                    .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, ctx.channel().getId()));
                                         });
                             }));
     }
@@ -166,6 +168,7 @@ public class ChatService {
                                 return logService.logStart(seed)
                                         .flux()
                                         .flatMap(logId -> {
+                                            AtomicInteger upstreamStatus = new AtomicInteger(0);
                                             if (ingressProto.equals(egress)) {
                                                 boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
                                                 AtomicReference<Long> firstByteNano = new AtomicReference<>();
@@ -175,7 +178,7 @@ public class ChatService {
                                                         + streamPath(egress, ctx.upstreamModel());
                                                 StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
                                                 DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
-                                                return streamPassthrough(ingressProto, ctx, debugHeaders)
+                                                return streamPassthrough(ingressProto, ctx, debugHeaders, upstreamStatus)
                                                         .doOnNext(sse -> {
                                                             firstByteNano.compareAndSet(null, System.nanoTime());
                                                             UnifiedUsage u = parseUsageFromStreamSse(sse, egress);
@@ -210,18 +213,18 @@ public class ChatService {
                                                             logService.logComplete(update).subscribe();
                                                             healthService.recordFailure(ctx.channel().getId(), code);
                                                         })
-                                                        .doOnCancel(() -> recordCancellation(logId, startNano));
+                                                        .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, ctx.channel().getId()));
                                             }
                                             return streamCrossProtocol(ingressProto, egress, ctx, logId,
-                                                    startNano, userAgent, clientIp)
-                                                    .doOnCancel(() -> recordCancellation(logId, startNano));
+                                                    startNano, userAgent, clientIp, upstreamStatus)
+                                                    .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, ctx.channel().getId()));
                                         });
                             }));
     }
 
-    /** 同协议流式透传 (W2). */
     private Flux<ServerSentEvent<String>> streamPassthrough(String proto, SelectedContext ctx,
-                                                            DebugHeaders debugHeaders) {
+                                                            DebugHeaders debugHeaders,
+                                                            AtomicInteger upstreamStatus) {
         log.debug("stream passthrough -> {} proto={} upstreamModel={} (gateway={})",
                 ctx.channel().getBaseUrl(), proto, ctx.upstreamModel(), ctx.gatewayModel());
         AtomicBoolean emitted = new AtomicBoolean(false);
@@ -236,6 +239,7 @@ public class ChatService {
                 .bodyValue(upstreamBody)
                 .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
                 .exchangeToFlux(response -> {
+                    upstreamStatus.set(response.statusCode().value());
                     captureResponseHeaders(debugHeaders, response);
                     if (response.statusCode().isError()) {
                         return response.createException().flatMapMany(Flux::error);
@@ -263,7 +267,8 @@ public class ChatService {
     /** 跨协议流式 IR 链路 (W6.5). decode -> encode -> 上游流 -> decodeUpstreamStream -> encodeClientStream. */
     private Flux<ServerSentEvent<String>> streamCrossProtocol(String ingress, String egress, SelectedContext ctx,
                                                               Long logId, long startNano,
-                                                              String userAgent, String clientIp) {
+                                                              String userAgent, String clientIp,
+                                                              AtomicInteger upstreamStatus) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
         StreamCodec outStream = codecRegistry.stream(egress);
@@ -304,6 +309,7 @@ public class ChatService {
                 .bodyValue(upstreamBody)
                 .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
                 .exchangeToFlux(response -> {
+                    upstreamStatus.set(response.statusCode().value());
                     captureResponseHeaders(debugHeaders, response);
                     if (response.statusCode().isError()) {
                         return response.createException().flatMapMany(Flux::error);
@@ -391,10 +397,28 @@ public class ChatService {
         }
     }
 
-    /** 客户端断开或等待超时会触发 CANCEL，而不是 error；必须结束处理中日志。 */
-    private void recordCancellation(Long logId, long startNano) {
+    /**
+     * 客户端断开或等待超时会触发 CANCEL，而不是 error；必须结束处理中日志。
+     * <p>
+     * 关键：exchangeToMono/Flux 收到响应头时就把 HTTP 码写入 upstreamStatus。
+     * 若上游已响应（httpStatus > 0）则记录真实状态码（避免 499 覆盖 502/401/200），
+     * 否则记 499（真·客户端在上游响应前取消）。
+     */
+    private void recordCancellation(Long logId, long startNano, AtomicInteger upstreamStatus, Long channelId) {
         int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-        logService.logComplete(fail(logId, 499, "request cancelled by client", latency)).subscribe();
+        int httpStatus = upstreamStatus != null ? upstreamStatus.get() : 0;
+        if (httpStatus > 0) {
+            // 上游已返回真实状态码 — 用真实码而非 499
+            // 注意：即便上游 200，客户端在 body 读取中途断开也记 status=0（失败），
+            // 因为 body 未完整交付；message 标明真实上游码供排查。
+            logService.logComplete(fail(logId, httpStatus,
+                    "request cancelled by client (upstream " + httpStatus + ")", latency)).subscribe();
+            if (httpStatus >= 400 && channelId != null) {
+                healthService.recordFailure(channelId, httpStatus);
+            }
+        } else {
+            logService.logComplete(fail(logId, 499, "request cancelled by client", latency)).subscribe();
+        }
     }
 
     /** 响应是否含 tool_use (工具调用响应难复用, 不缓存). */
@@ -406,7 +430,8 @@ public class ChatService {
     }
 
     /** 同协议透传: 仅替换 model, 原样转发上游响应. 错误直接抛给调用方处理（支持 debug 采集 response body）. */
-    private Mono<String> proxyNonStreamPassthrough(SelectedContext ctx, DebugHeaders debugHeaders) {
+    private Mono<String> proxyNonStreamPassthrough(SelectedContext ctx, DebugHeaders debugHeaders,
+                                                    AtomicInteger upstreamStatus) {
         String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
         String proto = ctx.channel().getProtocol();
         String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + egressPath(proto, ctx.upstreamModel());
@@ -418,6 +443,7 @@ public class ChatService {
         return spec.bodyValue(upstreamBody)
                 .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
                 .exchangeToMono(response -> {
+                    upstreamStatus.set(response.statusCode().value());
                     captureResponseHeaders(debugHeaders, response);
                     if (response.statusCode().isError()) {
                         return response.createException().flatMap(Mono::error);
@@ -429,7 +455,8 @@ public class ChatService {
     /** 跨协议 IR 链路 (W3 O->A): decode -> IR -> encode -> 上游 -> decodeUpstream -> encodeClient. */
     private Mono<String> proxyNonStreamCrossProtocol(String ingress, String egress, SelectedContext ctx,
                                                      Long logId, long startNano, Long userId,
-                                                     String userAgent, String clientIp) {
+                                                     String userAgent, String clientIp,
+                                                     AtomicInteger upstreamStatus) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
         ResponseCodec outResp = codecRegistry.resp(egress);
@@ -489,6 +516,7 @@ public class ChatService {
         return spec.bodyValue(upstreamBody)
                 .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
                 .exchangeToMono(response -> {
+                    upstreamStatus.set(response.statusCode().value());
                     captureResponseHeaders(debugHeaders, response);
                     if (response.statusCode().isError()) {
                         return response.createException().flatMap(Mono::error);
