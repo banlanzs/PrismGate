@@ -129,6 +129,7 @@ class ChatServiceCancellationTest {
                 mock(CacheKeyBuilder.class),
                 rateLimiter,
                 settingService,
-                quotaService);
+                quotaService,
+                new com.banlan.llmgateway.core.router.ChannelMetricsService());
     }
 }

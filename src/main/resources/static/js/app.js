@@ -372,10 +372,14 @@
       const tbody = document.querySelector(input.dataset.searchTable + ' tbody');
       if (tbody) initTableSearch(input, tbody);
     });
-    // 全局 token 格式化：将 .token-val 元素数值用 K/M/E 单位显示
-    document.querySelectorAll('.token-val').forEach(el => {
-      const raw = Number(el.textContent.replace(/,/g, '').replace(/[KM]$/gi, ''));
-      if (!isNaN(raw) && raw > 0) el.textContent = fmtTokens(raw);
+    // 全局 token 格式化：仅格式化 .token-num（勿用 .token-val，其 display:inline-flex 会破坏表格列）
+    // 优先 data-raw（配额/已用等），确保 K/M/E 单位可靠应用
+    document.querySelectorAll('.token-num').forEach(el => {
+      const rawAttr = el.getAttribute('data-raw');
+      const raw = rawAttr != null && rawAttr !== ''
+        ? Number(rawAttr)
+        : Number(String(el.textContent || '').replace(/,/g, '').trim());
+      if (!isNaN(raw)) el.textContent = fmtTokens(raw);
     });
     // signal page scripts that shell + DOM are ready
     document.dispatchEvent(new CustomEvent('app:ready'));

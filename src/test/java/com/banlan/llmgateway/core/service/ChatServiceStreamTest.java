@@ -3,6 +3,7 @@ package com.banlan.llmgateway.core.service;
 import com.banlan.llmgateway.admin.dto.SelectedChannel;
 import com.banlan.llmgateway.core.codec.CodecRegistry;
 import com.banlan.llmgateway.core.codec.impl.anthropic.AnthropicCodec;
+import com.banlan.llmgateway.core.router.ChannelMetricsService;
 import com.banlan.llmgateway.gateway.resilience.CacheKeyBuilder;
 import com.banlan.llmgateway.gateway.resilience.HealthService;
 import com.banlan.llmgateway.gateway.resilience.QuotaService;
@@ -69,8 +70,8 @@ class ChatServiceStreamTest {
         channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
         channel.setApiKey("upstream-key");
         ChannelService channelService = mock(ChannelService.class);
-        when(channelService.selectByModel(eq("gateway-model"), any()))
-                .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
+        when(channelService.listCandidates(eq("gateway-model"), any()))
+                .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
@@ -92,7 +93,8 @@ class ChatServiceStreamTest {
                 mock(CacheKeyBuilder.class),
                 rateLimiter,
                 settingService,
-                quotaService);
+                quotaService,
+                new ChannelMetricsService());
 
         List<ServerSentEvent<String>> events = chatService.chatStream(
                         AnthropicCodec.PROTOCOL,
@@ -132,8 +134,8 @@ class ChatServiceStreamTest {
         channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
         channel.setApiKey("upstream-key");
         ChannelService channelService = mock(ChannelService.class);
-        when(channelService.selectByModel(eq("gateway-model"), any()))
-                .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
+        when(channelService.listCandidates(eq("gateway-model"), any()))
+                .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
@@ -155,7 +157,8 @@ class ChatServiceStreamTest {
                 mock(CacheKeyBuilder.class),
                 rateLimiter,
                 settingService,
-                quotaService);
+                quotaService,
+                new ChannelMetricsService());
 
         HttpHeaders clientHeaders = new HttpHeaders();
         clientHeaders.set("User-Agent", "claude-code/2.1.196 (cli)");
@@ -213,8 +216,8 @@ class ChatServiceStreamTest {
         channel.setBaseUrl("http://127.0.0.1:" + upstream.port());
         channel.setApiKey("upstream-key");
         ChannelService channelService = mock(ChannelService.class);
-        when(channelService.selectByModel(eq("gateway-model"), any()))
-                .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
+        when(channelService.listCandidates(eq("gateway-model"), any()))
+                .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
@@ -236,7 +239,8 @@ class ChatServiceStreamTest {
                 mock(CacheKeyBuilder.class),
                 rateLimiter,
                 settingService,
-                quotaService);
+                quotaService,
+                new ChannelMetricsService());
 
         assertThatThrownBy(() -> chatService.chatStream(
                         AnthropicCodec.PROTOCOL,

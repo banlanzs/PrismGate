@@ -53,8 +53,12 @@
                                         </span>
                                     </td>
                                     <td style="font-family:var(--font-mono);font-size:13px"
-                                        th:text="${u.quotaToken == null or u.quotaToken <= 0 ? '无限' : u.quotaToken}" class="token-val">0</td>
-                                    <td style="font-family:var(--font-mono);font-size:13px" th:text="${u.usedToken != null ? u.usedToken : '0'}" class="token-val">0</td>
+                                        th:classappend="${u.quotaToken != null and u.quotaToken > 0} ? ' token-num' : ''"
+                                        th:attr="data-raw=${u.quotaToken != null and u.quotaToken > 0 ? u.quotaToken : null}"
+                                        th:text="${u.quotaToken == null or u.quotaToken <= 0 ? '无限' : u.quotaToken}">0</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px" class="token-num"
+                                        th:attr="data-raw=${u.usedToken != null ? u.usedToken : 0}"
+                                        th:text="${u.usedToken != null ? u.usedToken : 0}">0</td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${'$' + #numbers.formatDecimal(userCostMap.get(u.id) ?: 0, 1, 6)}">$0.000000</td>
                                     <td>
                                         <span class="badge healthy" th:if="${u.status == 1}"><span class="dot"></span>启用</span>

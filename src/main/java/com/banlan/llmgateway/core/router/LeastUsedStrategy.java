@@ -1,0 +1,41 @@
+package com.banlan.llmgateway.core.router;
+
+import com.banlan.llmgateway.admin.dto.SelectedChannel;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * 最少使用：有效优先级优先，同级按 inflight 升序，再按平均延迟升序。
+ * gateway.load-balance.strategy=least_used
+ */
+@Component
+@ConditionalOnProperty(prefix = "gateway.load-balance", name = "strategy", havingValue = "least_used")
+public class LeastUsedStrategy implements LoadBalanceStrategy {
+
+    private final ChannelMetricsService metrics;
+    private final HealthAwareSupport health;
+
+    public LeastUsedStrategy(ChannelMetricsService metrics, HealthAwareSupport health) {
+        this.metrics = metrics;
+        this.health = health;
+    }
+
+    @Override
+    public List<SelectedChannel> order(List<SelectedChannel> candidates, String gatewayModel) {
+        if (candidates == null || candidates.isEmpty()) return new ArrayList<>();
+        List<SelectedChannel> ordered = new ArrayList<>(candidates);
+        ordered.sort(Comparator
+                .comparingDouble(health::effectivePriority)
+                .thenComparingInt(c -> metrics.inflight(c.channel().getId()))
+                .thenComparingLong(c -> {
+                    long lat = metrics.avgLatencyMs(c.channel().getId());
+                    return lat < 0 ? Long.MAX_VALUE / 4 : lat;
+                })
+                .thenComparing(c -> c.channel().getId() == null ? 0L : c.channel().getId()));
+        return ordered;
+    }
+}

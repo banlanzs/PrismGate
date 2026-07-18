@@ -6,51 +6,60 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 轮询策略：按 priority 分组 + 组内 Round-Robin。
- * 默认启用（matchIfMissing=true）。线程安全靠 ConcurrentHashMap + AtomicInteger。
+ * 轮询策略：有效优先级分组 + 组内 Round-Robin（计数可 Redis 分布式）。
+ * 默认启用（matchIfMissing=true）。
  */
 @Component
 @ConditionalOnProperty(prefix = "gateway.load-balance", name = "strategy",
         havingValue = "round_robin", matchIfMissing = true)
 public class RoundRobinStrategy implements LoadBalanceStrategy {
 
-    private final ConcurrentHashMap<String, AtomicInteger> counters = new ConcurrentHashMap<>();
+    private final LoadBalanceCounter counter;
+    private final HealthAwareSupport health;
+
+    public RoundRobinStrategy(LoadBalanceCounter counter, HealthAwareSupport health) {
+        this.counter = counter;
+        this.health = health;
+    }
+
+    /** 单测用：本地计数 + 关闭健康加权。 */
+    public RoundRobinStrategy() {
+        this.counter = new LoadBalanceCounter(null, false);
+        this.health = new HealthAwareSupport(new ChannelMetricsService(), false, 10, 20);
+    }
 
     @Override
     public List<SelectedChannel> order(List<SelectedChannel> candidates, String gatewayModel) {
         if (candidates == null || candidates.isEmpty()) return new ArrayList<>();
 
-        // 1) 按 priority 分组
-        Map<Integer, List<SelectedChannel>> byPriority = new HashMap<>();
-        for (SelectedChannel c : candidates) {
-            int p = c.channel().getPriority() == null ? 0 : c.channel().getPriority();
-            byPriority.computeIfAbsent(p, k -> new ArrayList<>()).add(c);
+        Map<Long, List<SelectedChannel>> byBucket = new LinkedHashMap<>();
+        List<SelectedChannel> sorted = new ArrayList<>(candidates);
+        sorted.sort(Comparator.comparingDouble(health::effectivePriority)
+                .thenComparing(c -> c.channel().getId() == null ? 0L : c.channel().getId()));
+        for (SelectedChannel c : sorted) {
+            byBucket.computeIfAbsent(health.priorityBucket(c), k -> new ArrayList<>()).add(c);
         }
 
-        // 2) 优先级升序
-        List<Integer> priorities = new ArrayList<>(byPriority.keySet());
-        priorities.sort(Comparator.naturalOrder());
+        List<Long> buckets = new ArrayList<>(byBucket.keySet());
+        buckets.sort(Comparator.naturalOrder());
 
         List<SelectedChannel> ordered = new ArrayList<>(candidates.size());
-        for (Integer priority : priorities) {
-            ordered.addAll(roundRobin(byPriority.get(priority), gatewayModel, priority));
+        for (Long bucket : buckets) {
+            ordered.addAll(roundRobin(byBucket.get(bucket), gatewayModel, bucket));
         }
         return ordered;
     }
 
-    private List<SelectedChannel> roundRobin(List<SelectedChannel> group, String gatewayModel, int priority) {
+    private List<SelectedChannel> roundRobin(List<SelectedChannel> group, String gatewayModel, long bucket) {
         int n = group.size();
         if (n == 1) return group;
-        String groupKey = gatewayModel + "::p" + priority;
-        AtomicInteger counter = counters.computeIfAbsent(groupKey, k -> new AtomicInteger(0));
-        int idx = Math.floorMod(counter.getAndIncrement(), n);
+        String groupKey = gatewayModel + "::p" + bucket;
+        int idx = Math.floorMod(counter.next(groupKey), n);
         List<SelectedChannel> result = new ArrayList<>(n);
         result.add(group.get(idx));
         for (int i = 0; i < n; i++) {
