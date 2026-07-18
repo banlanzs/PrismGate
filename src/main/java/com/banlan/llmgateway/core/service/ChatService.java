@@ -235,6 +235,28 @@ public class ChatService {
     }
 
     /**
+     * 流式测试场请求：固定使用指定渠道，仍复用配额、日志、编解码与取消处理。
+     */
+    public Flux<ServerSentEvent<String>> chatStreamForChannel(String ingressProto, String rawBody, Long userId,
+                                                              String userAgent, String clientIp,
+                                                              HttpHeaders clientHeaders, Long channelId) {
+        long startNano = System.nanoTime();
+        String gatewayModel = parseGatewayModel(rawBody);
+        return checkRateAndQuota(userId).thenMany(
+                channelService.selectByChannel(channelId, gatewayModel)
+                        .flatMapMany(selected -> {
+                            SelectedContext seedCtx = toCtx(selected, gatewayModel, rawBody, clientHeaders);
+                            UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto,
+                                    selected.channel().getProtocol(), null, true,
+                                    selected.channel().getApiKey(), userAgent, clientIp);
+                            return logService.logStart(seed)
+                                    .flatMapMany(logId -> tryStreamChannels(
+                                            ingressProto, List.of(selected), 0, logId, startNano, userId,
+                                            userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null));
+                        }));
+    }
+
+    /**
      * 流式按序尝试候选：仅在「尚未向客户端发出任何 SSE」且错误可 failover 时切下一渠。
      */
     private Flux<ServerSentEvent<String>> tryStreamChannels(String ingressProto, List<SelectedChannel> candidates,

@@ -9,11 +9,13 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -31,10 +33,23 @@ public class PlaygroundController {
 
     @org.springframework.beans.factory.annotation.Autowired
     public PlaygroundController(ChatService chatService, ObjectMapper objectMapper) {
-        this((rawBody, channelId, headers, userAgent, clientIp) -> channelId == null
+        this(new PlaygroundGateway() {
+            @Override
+            public Mono<String> chat(String rawBody, Long channelId, HttpHeaders headers,
+                                     String userAgent, String clientIp) {
+                return channelId == null
                         ? chatService.chatNonStream(PROTOCOL, rawBody, null, userAgent, clientIp, headers)
-                        : chatService.chatNonStreamForChannel(PROTOCOL, rawBody, null, userAgent, clientIp, headers, channelId),
-                objectMapper);
+                        : chatService.chatNonStreamForChannel(PROTOCOL, rawBody, null, userAgent, clientIp, headers, channelId);
+            }
+
+            @Override
+            public Flux<ServerSentEvent<String>> chatStream(String rawBody, Long channelId, HttpHeaders headers,
+                                                            String userAgent, String clientIp) {
+                return channelId == null
+                        ? chatService.chatStream(PROTOCOL, rawBody, null, userAgent, clientIp, headers)
+                        : chatService.chatStreamForChannel(PROTOCOL, rawBody, null, userAgent, clientIp, headers, channelId);
+            }
+        }, objectMapper);
     }
 
     /** 兼容单元测试直接注入 gateway 替身。 */
@@ -43,9 +58,8 @@ public class PlaygroundController {
         this.objectMapper = objectMapper;
     }
 
-    @PostMapping(value = "/chat", consumes = MediaType.APPLICATION_JSON_VALUE,
-            produces = MediaType.APPLICATION_JSON_VALUE)
-    public Mono<ResponseEntity<String>> chat(@RequestBody JsonNode input, ServerWebExchange exchange) {
+    @PostMapping(value = "/chat", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<ResponseEntity<?>> chat(@RequestBody JsonNode input, ServerWebExchange exchange) {
         ObjectNode request;
         try {
             request = buildRequest(input);
@@ -58,8 +72,16 @@ public class PlaygroundController {
         String userAgent = headers.getFirst(HttpHeaders.USER_AGENT);
         String clientIp = exchange.getRequest().getRemoteAddress() == null
                 ? null : exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
-        Mono<String> response = playgroundGateway.chat(write(request), channelId, headers, userAgent, clientIp);
-        return response.map(body -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body));
+        boolean stream = request.path("stream").asBoolean(false);
+        if (stream) {
+            Flux<ServerSentEvent<String>> body = playgroundGateway.chatStream(
+                    write(request), channelId, headers, userAgent, clientIp);
+            return Mono.just(ResponseEntity.ok()
+                    .contentType(MediaType.TEXT_EVENT_STREAM)
+                    .body(body));
+        }
+        return playgroundGateway.chat(write(request), channelId, headers, userAgent, clientIp)
+                .map(body -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body));
     }
 
     private ObjectNode buildRequest(JsonNode input) {
@@ -74,7 +96,8 @@ public class PlaygroundController {
 
         ObjectNode request = objectMapper.createObjectNode();
         request.put("model", model);
-        request.put("stream", false);
+        boolean stream = !input.has("stream") || input.path("stream").asBoolean(true);
+        request.put("stream", stream);
         double temperature = input.path("temperature").isNumber() ? input.path("temperature").asDouble() : 0.6;
         if (temperature < 0 || temperature > 2) throw invalid("temperature must be between 0 and 2");
         request.put("temperature", temperature);
@@ -119,8 +142,12 @@ public class PlaygroundController {
         }
     }
 
-    @FunctionalInterface
     interface PlaygroundGateway {
         Mono<String> chat(String rawBody, Long channelId, HttpHeaders headers, String userAgent, String clientIp);
+
+        default Flux<ServerSentEvent<String>> chatStream(String rawBody, Long channelId, HttpHeaders headers,
+                                                         String userAgent, String clientIp) {
+            return Flux.error(new UnsupportedOperationException("stream not configured"));
+        }
     }
 }
