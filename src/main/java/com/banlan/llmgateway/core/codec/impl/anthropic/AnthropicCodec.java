@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -289,10 +290,9 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
             String type = root.path("type").asText(sse.event());
             switch (type) {
                 case "message_start":
-                    JsonNode startUsage = root.path("message").path("usage");
-                    inputTokens.set(startUsage.path("input_tokens").asInt(0));
-                    cacheReadTokens.set(startUsage.path("cache_read_input_tokens").asInt(0));
-                    cacheWriteTokens.set(startUsage.path("cache_creation_input_tokens").asInt(0));
+                    // 标准 Anthropic 在 message_start 带 input；部分中转站此处 usage 为空，延后到 message_delta
+                    captureAnthropicInputUsage(root.path("message").path("usage"),
+                            inputTokens, cacheReadTokens, cacheWriteTokens);
                     return null;
                 case "content_block_start":
                     JsonNode block = root.path("content_block");
@@ -325,21 +325,76 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                                     .toolInput(parseStreamToolInput(state.input().toString())).build())
                             .build();
                 case "message_delta":
-                    int outputTokens = root.path("usage").path("output_tokens").asInt(0);
+                    JsonNode endUsage = root.path("usage");
+                    // LongCat 等：message_start.usage={}，input_tokens 出现在 message_delta.usage
+                    captureAnthropicInputUsage(endUsage, inputTokens, cacheReadTokens, cacheWriteTokens);
+                    int outputTokens = firstPositiveInt(endUsage, "output_tokens", "completion_tokens");
+                    int prompt = Objects.requireNonNullElse(inputTokens.get(), 0)
+                            + Objects.requireNonNullElse(cacheReadTokens.get(), 0)
+                            + Objects.requireNonNullElse(cacheWriteTokens.get(), 0);
                     return UnifiedStreamChunk.builder()
                             .finishReason(mapStopReason(root.path("delta").path("stop_reason").asText(null)))
                             .usage(UnifiedUsage.builder()
-                                    .promptTokens(inputTokens.get() + cacheReadTokens.get() + cacheWriteTokens.get())
+                                    .promptTokens(prompt)
                                     .completionTokens(outputTokens)
-                                    .totalTokens(inputTokens.get() + cacheReadTokens.get() + cacheWriteTokens.get() + outputTokens)
-                                    .cacheReadTokens(cacheReadTokens.get())
-                                    .cacheWriteTokens(cacheWriteTokens.get())
+                                    .totalTokens(prompt + outputTokens)
+                                    .cacheReadTokens(Objects.requireNonNullElse(cacheReadTokens.get(), 0))
+                                    .cacheWriteTokens(Objects.requireNonNullElse(cacheWriteTokens.get(), 0))
                                     .build())
                             .build();
                 default:
                     return null;
             }
         });
+    }
+
+    /**
+     * 从 Anthropic 风格 usage 节点抓取 input/cache 字段。
+     * 兼容：标准 input_tokens、OpenAI 风格 prompt_tokens、以及 message_start 空 usage / message_delta 补全。
+     * 仅当字段存在时覆盖，避免把已有值清零。
+     */
+    private static void captureAnthropicInputUsage(JsonNode usage,
+                                                   AtomicReference<Integer> inputTokens,
+                                                   AtomicReference<Integer> cacheReadTokens,
+                                                   AtomicReference<Integer> cacheWriteTokens) {
+        if (usage == null || usage.isMissingNode() || usage.isNull() || !usage.isObject()) {
+            return;
+        }
+        if (usage.has("input_tokens") && !usage.get("input_tokens").isNull()) {
+            inputTokens.set(usage.path("input_tokens").asInt(0));
+        } else if (usage.has("prompt_tokens") && !usage.get("prompt_tokens").isNull()) {
+            inputTokens.set(usage.path("prompt_tokens").asInt(0));
+        }
+        if (usage.has("cache_read_input_tokens") && !usage.get("cache_read_input_tokens").isNull()) {
+            cacheReadTokens.set(usage.path("cache_read_input_tokens").asInt(0));
+        } else if (usage.has("cache_read_tokens") && !usage.get("cache_read_tokens").isNull()) {
+            cacheReadTokens.set(usage.path("cache_read_tokens").asInt(0));
+        }
+        if (usage.has("cache_creation_input_tokens") && !usage.get("cache_creation_input_tokens").isNull()) {
+            cacheWriteTokens.set(usage.path("cache_creation_input_tokens").asInt(0));
+        } else if (usage.has("cache_write_tokens") && !usage.get("cache_write_tokens").isNull()) {
+            cacheWriteTokens.set(usage.path("cache_write_tokens").asInt(0));
+        }
+    }
+
+    private static int firstPositiveInt(JsonNode node, String... fields) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return 0;
+        }
+        for (String field : fields) {
+            if (node.has(field) && !node.get(field).isNull()) {
+                int v = node.path(field).asInt(0);
+                if (v > 0) {
+                    return v;
+                }
+            }
+        }
+        for (String field : fields) {
+            if (node.has(field) && !node.get(field).isNull()) {
+                return node.path(field).asInt(0);
+            }
+        }
+        return 0;
     }
 
     @Override

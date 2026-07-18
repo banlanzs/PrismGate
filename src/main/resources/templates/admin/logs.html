@@ -330,13 +330,21 @@
         return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : '-';
     }
 
+    function formatLogUser(log) {
+        // 测试场请求无 token 用户，用户列展示来源标签
+        if (log.logSource === 'playground') return '测试场';
+        if (log.userId != null && log.userId !== '') return String(log.userId);
+        return '-';
+    }
+
     function clientFilter(logs) {
         // 客户端二次过滤（搜索框），服务端已过滤 status/channel/stream/model/range
         const q = searchInput.value.trim().toLowerCase();
         if (!q) return logs;
         return logs.filter(log => {
             const ch = channelNameMap[String(log.channelId)] || '';
-            return [log.userId, log.gatewayModel, log.upstreamModel, ch, log.ingressProtocol, log.egressProtocol, log.clientIp, log.userAgent, log.message]
+            return [formatLogUser(log), log.userId, log.logSource, log.gatewayModel, log.upstreamModel, ch,
+                log.ingressProtocol, log.egressProtocol, log.clientIp, log.userAgent, log.message]
                 .some(v => String(v ?? '').toLowerCase().includes(q));
         });
     }
@@ -415,7 +423,7 @@
                 time: `<td data-log-column="time" style="font-family:var(--font-mono);font-size:12px;white-space:nowrap">${fmtTime(log.createdAt)}</td>`,
                 status: `<td data-log-column="status"><span class="badge ${st.cls}"><span class="dot"></span>${st.text}</span></td>`,
                 code: `<td data-log-column="code">${codeBadge(log.statusCode)}</td>`,
-                user: `<td data-log-column="user" style="font-family:var(--font-mono);font-size:12px">${escapeHtml(log.userId ?? '-')}</td>`,
+                user: `<td data-log-column="user" style="font-family:var(--font-mono);font-size:12px">${escapeHtml(formatLogUser(log))}</td>`,
                 channel: `<td data-log-column="channel" style="font-size:12px">${escapeHtml(ch)}</td>`,
                 model: `<td data-log-column="model" style="max-width:160px">
                     <div class="log-model-main" title="${escapeHtml(log.gatewayModel)}">${escapeHtml(log.gatewayModel || '-')}</div>
@@ -476,7 +484,7 @@
                 <div><span style="color:var(--muted)">Trace ID</span><div class="token-val" style="margin-top:4px"><span>${escapeHtml(log.id)}</span>
                     <button class="copy-btn" data-toggle="copy" data-copy="${escapeHtml(log.id)}">⧉</button></div></div>
                 <div><span style="color:var(--muted)">来源</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.logSource || 'proxy')}</div></div>
-                <div><span style="color:var(--muted)">用户</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.userId ?? '-')}</div></div>
+                <div><span style="color:var(--muted)">用户</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(formatLogUser(log))}</div></div>
                 <div><span style="color:var(--muted)">渠道</span><div style="margin-top:4px">${escapeHtml(ch)}</div></div>
                 <div><span style="color:var(--muted)">网关模型</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.gatewayModel || '-')}</div></div>
                 <div><span style="color:var(--muted)">上游模型</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.upstreamModel || '-')}</div></div>

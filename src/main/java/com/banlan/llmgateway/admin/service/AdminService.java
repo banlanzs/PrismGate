@@ -166,7 +166,8 @@ public class AdminService {
     private static String normalizeBaseUrl(String baseUrl) {
         if (baseUrl == null) return null;
         String value = baseUrl.trim().replaceAll("(?<!:)/{2,}", "/").replaceAll("/+$", "");
-        return value.replaceAll("(?i)(/v1)+$", "/v1");
+        // 统一去掉末尾 /v1 或 /v1beta：请求路径(egressPath)会自带版本前缀，避免拼出 /v1/v1/...
+        return value.replaceAll("(?i)/(v1beta|v1)+$", "");
     }
 
     // ===== Model Mapping =====
@@ -199,25 +200,9 @@ public class AdminService {
                 })
                 .subscribeOn(Schedulers.boundedElastic())
                 .then(Mono.defer(() -> {
-                    String cleanBase = baseUrl.replaceAll("/+$", "");
-                    String modelsUrl;
-                    if ("GEMINI".equals(protocol)) {
-                        modelsUrl = cleanBase + "/v1beta/models";
-                    } else if ("ANTHROPIC".equals(protocol)) {
-                        // Anthropic Messages 同样使用 /v1/models 拉取模型列表
-                        if (cleanBase.endsWith("/v1")) {
-                            modelsUrl = cleanBase + "/models";
-                        } else {
-                            modelsUrl = cleanBase + "/v1/models";
-                        }
-                    } else {
-                        // OPENAI_CHAT / OPENAI_RESPONSES
-                        if (cleanBase.endsWith("/v1")) {
-                            modelsUrl = cleanBase + "/models";
-                        } else {
-                            modelsUrl = cleanBase + "/v1/models";
-                        }
-                    }
+                    // 拉取模型列表的路径：OpenAI/Anthropic 用 /v1/models，Gemini 用 /v1beta/models
+                    String modelsPath = "GEMINI".equals(protocol) ? "/v1beta/models" : "/v1/models";
+                    String modelsUrl = baseUrl.replaceAll("/+$", "") + modelsPath;
                     String requestUrl = "GEMINI".equals(protocol)
                             ? modelsUrl + "?key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8)
                             : modelsUrl;

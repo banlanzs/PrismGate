@@ -195,6 +195,8 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
         }
         if (req.isStream()) {
             body.put("stream", true);
+            // 让上游在末尾 chunk 返回 usage，供计费/日志落盘
+            body.put("stream_options", Map.of("include_usage", true));
         }
         return writeJson(body);
     }

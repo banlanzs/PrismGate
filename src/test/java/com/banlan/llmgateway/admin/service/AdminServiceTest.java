@@ -97,7 +97,8 @@ class AdminServiceTest {
         ArgumentCaptor<Channel> captor = ArgumentCaptor.forClass(Channel.class);
         verify(channelMapper).insert(captor.capture());
         assertThat(captor.getValue().getApiKey()).isEqualTo("sk-source-secret");
-        assertThat(captor.getValue().getBaseUrl()).isEqualTo("https://api.example.com/v1");
+        // normalizeBaseUrl 统一去掉末尾版本前缀（/v1、/v1beta），因为 egressPath 会自带
+        assertThat(captor.getValue().getBaseUrl()).isEqualTo("https://api.example.com");
     }
 
     @Test

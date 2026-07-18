@@ -60,8 +60,8 @@ public class LogService {
      * 失败只 log 不传播（fire-and-forget，不阻塞响应）.
      */
     public Mono<Void> logComplete(UsageLog entry) {
-        if (entry.getId() == null) {
-            log.warn("logComplete skipped: logId is null (logStart may have failed)");
+        if (entry.getId() == null || entry.getId() <= 0) {
+            log.warn("logComplete skipped: invalid logId={} (logStart may have failed)", entry.getId());
             return Mono.empty();
         }
         return Mono.fromCallable(() -> entry)

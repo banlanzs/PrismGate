@@ -99,6 +99,33 @@ class AnthropicStreamCodecTest {
                 .verifyComplete();
     }
 
+    @Test
+    void decodeUpstreamStream_readsInputTokensFromMessageDeltaWhenStartUsageEmpty() {
+        // LongCat 等中转站：message_start.usage={}，input/output 都在 message_delta.usage
+        Flux<ServerSentEvent<String>> upstream = Flux.just(
+                sse("message_start", """
+                        {"type":"message_start","message":{"id":"m1","role":"assistant","content":[],
+                        "usage":{}}}
+                        """),
+                sse("content_block_delta", """
+                        {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}
+                        """),
+                sse("message_delta", """
+                        {"type":"message_delta","delta":{"stop_reason":"end_turn"},
+                        "usage":{"input_tokens":128,"output_tokens":42}}
+                        """));
+
+        StepVerifier.create(codec.decodeUpstreamStream(upstream))
+                .assertNext(chunk -> assertThat(chunk.getDeltaText()).isEqualTo("hi"))
+                .assertNext(chunk -> {
+                    UnifiedUsage usage = chunk.getUsage();
+                    assertThat(usage.getPromptTokens()).isEqualTo(128);
+                    assertThat(usage.getCompletionTokens()).isEqualTo(42);
+                    assertThat(usage.getTotalTokens()).isEqualTo(170);
+                })
+                .verifyComplete();
+    }
+
     private ServerSentEvent<String> sse(String event, String data) {
         return ServerSentEvent.<String>builder().event(event).data(data).build();
     }

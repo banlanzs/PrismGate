@@ -98,6 +98,12 @@ public class ChatService {
      */
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp, HttpHeaders clientHeaders) {
+        return chatNonStream(ingressProto, rawBody, userId, userAgent, clientIp, clientHeaders, "proxy");
+    }
+
+    public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
+                                      String userAgent, String clientIp, HttpHeaders clientHeaders,
+                                      String logSource) {
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         return checkRateAndQuota(userId).then(
@@ -106,7 +112,7 @@ public class ChatService {
                             SelectedChannel first = candidates.get(0);
                             SelectedContext seedCtx = toCtx(first, gatewayModel, rawBody, clientHeaders);
                             UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto, first.channel().getProtocol(),
-                                    null, false, first.channel().getApiKey(), userAgent, clientIp);
+                                    null, false, first.channel().getApiKey(), userAgent, clientIp, logSource);
                             return logService.logStart(seed)
                                     .flatMap(logId -> tryNonStreamChannels(
                                             ingressProto, candidates, 0, logId, startNano, userId,
@@ -120,6 +126,14 @@ public class ChatService {
     public Mono<String> chatNonStreamForChannel(String ingressProto, String rawBody, Long userId,
                                                  String userAgent, String clientIp,
                                                  HttpHeaders clientHeaders, Long channelId) {
+        return chatNonStreamForChannel(ingressProto, rawBody, userId, userAgent, clientIp,
+                clientHeaders, channelId, "proxy");
+    }
+
+    public Mono<String> chatNonStreamForChannel(String ingressProto, String rawBody, Long userId,
+                                                 String userAgent, String clientIp,
+                                                 HttpHeaders clientHeaders, Long channelId,
+                                                 String logSource) {
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         return checkRateAndQuota(userId).then(
@@ -128,7 +142,7 @@ public class ChatService {
                             SelectedContext seedCtx = toCtx(selected, gatewayModel, rawBody, clientHeaders);
                             UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto,
                                     selected.channel().getProtocol(), null, false,
-                                    selected.channel().getApiKey(), userAgent, clientIp);
+                                    selected.channel().getApiKey(), userAgent, clientIp, logSource);
                             return logService.logStart(seed)
                                     .flatMap(logId -> tryNonStreamChannels(
                                             ingressProto, List.of(selected), 0, logId, startNano, userId,
@@ -218,6 +232,12 @@ public class ChatService {
 
     public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
                                                      String userAgent, String clientIp, HttpHeaders clientHeaders) {
+        return chatStream(ingressProto, rawBody, userId, userAgent, clientIp, clientHeaders, "proxy");
+    }
+
+    public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
+                                                     String userAgent, String clientIp, HttpHeaders clientHeaders,
+                                                     String logSource) {
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         return checkRateAndQuota(userId).thenMany(
@@ -226,7 +246,7 @@ public class ChatService {
                             SelectedChannel first = candidates.get(0);
                             SelectedContext seedCtx = toCtx(first, gatewayModel, rawBody, clientHeaders);
                             UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto, first.channel().getProtocol(),
-                                    null, true, first.channel().getApiKey(), userAgent, clientIp);
+                                    null, true, first.channel().getApiKey(), userAgent, clientIp, logSource);
                             return logService.logStart(seed)
                                     .flatMapMany(logId -> tryStreamChannels(
                                             ingressProto, candidates, 0, logId, startNano, userId,
@@ -240,6 +260,14 @@ public class ChatService {
     public Flux<ServerSentEvent<String>> chatStreamForChannel(String ingressProto, String rawBody, Long userId,
                                                               String userAgent, String clientIp,
                                                               HttpHeaders clientHeaders, Long channelId) {
+        return chatStreamForChannel(ingressProto, rawBody, userId, userAgent, clientIp,
+                clientHeaders, channelId, "proxy");
+    }
+
+    public Flux<ServerSentEvent<String>> chatStreamForChannel(String ingressProto, String rawBody, Long userId,
+                                                              String userAgent, String clientIp,
+                                                              HttpHeaders clientHeaders, Long channelId,
+                                                              String logSource) {
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         return checkRateAndQuota(userId).thenMany(
@@ -248,7 +276,7 @@ public class ChatService {
                             SelectedContext seedCtx = toCtx(selected, gatewayModel, rawBody, clientHeaders);
                             UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto,
                                     selected.channel().getProtocol(), null, true,
-                                    selected.channel().getApiKey(), userAgent, clientIp);
+                                    selected.channel().getApiKey(), userAgent, clientIp, logSource);
                             return logService.logStart(seed)
                                     .flatMapMany(logId -> tryStreamChannels(
                                             ingressProto, List.of(selected), 0, logId, startNano, userId,
@@ -284,7 +312,7 @@ public class ChatService {
             attempt = streamPassthroughWithLifecycle(ingressProto, ctx, logId, startNano, userId,
                     upstreamStatus, emitted, preparedFailLog);
         } else {
-            attempt = streamCrossProtocol(ingressProto, egress, ctx, logId, startNano,
+            attempt = streamCrossProtocol(ingressProto, egress, ctx, logId, startNano, userId,
                     userAgent, clientIp, upstreamStatus, emitted);
         }
 
@@ -382,6 +410,12 @@ public class ChatService {
                 ctx.channel().getBaseUrl(), proto, ctx.upstreamModel(), ctx.gatewayModel());
         AtomicBoolean emitted = new AtomicBoolean(false);
         String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
+        // 外部客户端流式未必带 stream_options.include_usage，导致上游不在末尾 chunk 返回 usage、token 记为 0。
+        // 对 OpenAI Chat / Responses 透传流式强制注入，确保计费/日志能拿到 token。
+        if (OpenAIChatCodec.PROTOCOL.equals(proto) || OpenAIResponsesCodec.PROTOCOL.equals(proto)) {
+            upstreamBody = withIncludeUsage(upstreamBody);
+        }
+        final String finalUpstreamBody = upstreamBody;
         // W10.2: 流式透传用 streamPath (Gemini :streamGenerateContent?alt=sse), 非流式 egressPath 会拿到非 SSE 响应导致 bodyToFlux 0 元素
         String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + streamPath(proto, ctx.upstreamModel());
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
@@ -389,8 +423,8 @@ public class ChatService {
         spec = applyAuth(spec, proto, ctx.channel().getApiKey());
         Flux<ServerSentEvent<String>> stream = spec
                 .header("Accept", MediaType.TEXT_EVENT_STREAM_VALUE)
-                .bodyValue(upstreamBody)
-                .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), upstreamBody))
+                .bodyValue(finalUpstreamBody)
+                .httpRequest(request -> captureRequestHeaders(debugHeaders, request.getHeaders(), finalUpstreamBody))
                 .exchangeToFlux(response -> {
                     upstreamStatus.set(response.statusCode().value());
                     captureResponseHeaders(debugHeaders, response);
@@ -418,7 +452,7 @@ public class ChatService {
 
     /** 跨协议流式 IR 链路 (W6.5). 建连失败抛错供 tryStreamChannels failover；已 emit 则注入 error event. */
     private Flux<ServerSentEvent<String>> streamCrossProtocol(String ingress, String egress, SelectedContext ctx,
-                                                              Long logId, long startNano,
+                                                              Long logId, long startNano, Long userId,
                                                               String userAgent, String clientIp,
                                                               AtomicInteger upstreamStatus,
                                                               AtomicBoolean emitted) {
@@ -485,10 +519,14 @@ public class ChatService {
                 });
 
         AtomicReference<Long> firstByteNano = new AtomicReference<>();
+        AtomicReference<UnifiedUsage> usageRef = new AtomicReference<>();
         return outStream.decodeUpstreamStream(upstreamSse)
                 .doOnNext(chunk -> {
                     emitted.set(true);
                     firstByteNano.compareAndSet(null, System.nanoTime());
+                    if (chunk != null && chunk.getUsage() != null) {
+                        usageRef.updateAndGet(current -> mergeUsage(current, chunk.getUsage()));
+                    }
                 })
                 .as(inStream::encodeClientStream)
                 .doOnComplete(() -> {
@@ -496,7 +534,8 @@ public class ChatService {
                     Integer fbm = firstByteNano.get() != null
                             ? (int) Math.min((firstByteNano.get() - startNano) / 1_000_000, Integer.MAX_VALUE)
                             : null;
-                    UsageLog update = ok(logId, latency, fbm);
+                    UsageLog update = ok(logId, latency, fbm, usageRef.get(),
+                            ctx.gatewayModel(), ctx.upstreamModel());
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, debugHeaders.statusOr(200),
@@ -505,6 +544,7 @@ public class ChatService {
                     logService.logComplete(update).subscribe();
                     healthService.recordSuccess(channelId);
                     channelMetrics.recordSuccess(channelId, latency);
+                    recordQuotaUsage(userId, usageRef.get());
                 });
     }
 
@@ -713,8 +753,8 @@ public class ChatService {
     /** 出口协议 -> 上游 path. Gemini 的 model 在 path, 需传入. */
     private String egressPath(String proto, String model) {
         return switch (proto) {
-            case OpenAIChatCodec.PROTOCOL -> "/chat/completions";
-            case OpenAIResponsesCodec.PROTOCOL -> "/responses";
+            case OpenAIChatCodec.PROTOCOL -> "/v1/chat/completions";
+            case OpenAIResponsesCodec.PROTOCOL -> "/v1/responses";
             case AnthropicCodec.PROTOCOL -> "/v1/messages";
             case GeminiCodec.PROTOCOL -> "/v1beta/models/" + model + ":generateContent";
             default -> throw new GatewayException(500, "internal_error", "unsupported_protocol",
@@ -1008,7 +1048,7 @@ public class ChatService {
     /** 构造一条 "处理中" 种子日志（请求开始时调用，仅含标识字段，不设 latency/tokens/status）. */
     private UsageLog buildUsageLog(Long userId, SelectedContext ctx, String ingress, String egress,
                                   UnifiedUsage usageIgnored, boolean isStreaming, String apiKey,
-                                  String userAgent, String clientIp) {
+                                  String userAgent, String clientIp, String logSource) {
         UsageLog log = new UsageLog();
         log.setUserId(userId);
         log.setChannelId(ctx.channel().getId());
@@ -1018,7 +1058,7 @@ public class ChatService {
         log.setUpstreamModel(ctx.upstreamModel());
         log.setIsStreaming(isStreaming ? 1 : 0);
         log.setApiKeyHash(sha256Hex(apiKey));
-        log.setLogSource("proxy");
+        log.setLogSource(logSource == null || logSource.isBlank() ? "proxy" : logSource);
         log.setCostMultiplier(BigDecimal.ONE);
         log.setUserAgent(userAgent);
         log.setClientIp(clientIp);
@@ -1074,6 +1114,30 @@ public class ChatService {
         if (e == null) return "";
         String s = e.getClass().getSimpleName() + ": " + Objects.toString(e.getMessage(), "");
         return s.length() > 200 ? s.substring(0, 200) : s;
+    }
+
+    /**
+     * 为 OpenAI 兼容流式请求注入 stream_options.include_usage=true。
+     * 外部客户端流式请求若未显式要求 include_usage，上游不会在末尾 chunk 返回 usage，
+     * 导致计费/日志里 token 全部记 0。仅对已经开启流式的请求生效。
+     */
+    private static String withIncludeUsage(String body) {
+        if (body == null || body.isBlank()) return body;
+        try {
+            JsonNode root = new ObjectMapper().readTree(body);
+            if (!(root instanceof ObjectNode) || !root.path("stream").asBoolean(false)) {
+                return body;
+            }
+            ObjectNode obj = (ObjectNode) root;
+            JsonNode streamOptions = obj.path("stream_options");
+            ObjectNode options = streamOptions.isObject() ? (ObjectNode) streamOptions : obj.putObject("stream_options");
+            if (!options.path("include_usage").asBoolean(false)) {
+                options.put("include_usage", true);
+            }
+            return obj.toString();
+        } catch (Exception e) {
+            return body;
+        }
     }
 
     /** SHA-256 十六进制 (用于 api_key_hash，不泄露明文 key). */

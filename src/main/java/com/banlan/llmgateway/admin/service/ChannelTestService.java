@@ -137,11 +137,11 @@ public class ChannelTestService {
     /** 出口协议 -> 上游 path (与 ChatService.egressPath 一致). Gemini 的 model 在 path. */
     private String egressPath(String proto, String model) {
         return switch (proto) {
-            case OpenAIChatCodec.PROTOCOL -> "/chat/completions";
-            case OpenAIResponsesCodec.PROTOCOL -> "/responses";
+            case OpenAIChatCodec.PROTOCOL -> "/v1/chat/completions";
+            case OpenAIResponsesCodec.PROTOCOL -> "/v1/responses";
             case AnthropicCodec.PROTOCOL -> "/v1/messages";
             case GeminiCodec.PROTOCOL -> "/v1beta/models/" + model + ":generateContent";
-            default -> "/chat/completions";
+            default -> "/v1/chat/completions";
         };
     }
 

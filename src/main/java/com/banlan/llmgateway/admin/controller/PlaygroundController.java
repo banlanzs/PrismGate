@@ -28,6 +28,8 @@ import java.util.List;
 public class PlaygroundController {
 
     private static final String PROTOCOL = "OPENAI_CHAT";
+    /** 请求日志 log_source；前端「用户」列展示为「测试场」。 */
+    private static final String LOG_SOURCE = "playground";
     private final PlaygroundGateway playgroundGateway;
     private final ObjectMapper objectMapper;
 
@@ -38,16 +40,18 @@ public class PlaygroundController {
             public Mono<String> chat(String rawBody, Long channelId, HttpHeaders headers,
                                      String userAgent, String clientIp) {
                 return channelId == null
-                        ? chatService.chatNonStream(PROTOCOL, rawBody, null, userAgent, clientIp, headers)
-                        : chatService.chatNonStreamForChannel(PROTOCOL, rawBody, null, userAgent, clientIp, headers, channelId);
+                        ? chatService.chatNonStream(PROTOCOL, rawBody, null, userAgent, clientIp, headers, LOG_SOURCE)
+                        : chatService.chatNonStreamForChannel(PROTOCOL, rawBody, null, userAgent, clientIp,
+                        headers, channelId, LOG_SOURCE);
             }
 
             @Override
             public Flux<ServerSentEvent<String>> chatStream(String rawBody, Long channelId, HttpHeaders headers,
                                                             String userAgent, String clientIp) {
                 return channelId == null
-                        ? chatService.chatStream(PROTOCOL, rawBody, null, userAgent, clientIp, headers)
-                        : chatService.chatStreamForChannel(PROTOCOL, rawBody, null, userAgent, clientIp, headers, channelId);
+                        ? chatService.chatStream(PROTOCOL, rawBody, null, userAgent, clientIp, headers, LOG_SOURCE)
+                        : chatService.chatStreamForChannel(PROTOCOL, rawBody, null, userAgent, clientIp,
+                        headers, channelId, LOG_SOURCE);
             }
         }, objectMapper);
     }
