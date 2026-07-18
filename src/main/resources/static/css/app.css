@@ -128,9 +128,8 @@ input, select, textarea { font: inherit; color: inherit; }
 .sidebar-brand .logo-icon {
   width: 28px; height: 28px;
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  display: flex; align-items: center; justify-content: center;
-  color: #fff; font-weight: 700; font-size: 13px;
+  display: block;
+  object-fit: cover;
   flex-shrink: 0;
 }
 .sidebar-brand h1 {

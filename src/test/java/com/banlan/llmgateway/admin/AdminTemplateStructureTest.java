@@ -30,6 +30,20 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void projectLogo_isUsedByConsoleAndAuthenticationPages() throws Exception {
+        String layout = readLayout();
+        String login = readTemplate("/templates/admin/login.html");
+        String setup = readTemplate("/templates/admin/setup.html");
+
+        assertThat(layout).contains("th:href=\"@{/favicon.png}\"");
+        assertThat(layout).contains("class=\"logo-icon\" th:src=\"@{/favicon.png}\"");
+        assertThat(login).contains("rel=\"icon\" type=\"image/png\" href=\"/favicon.png\"");
+        assertThat(login).contains("class=\"auth-brand-mark\" src=\"/favicon.png\"");
+        assertThat(setup).contains("rel=\"icon\" type=\"image/png\" href=\"/favicon.png\"");
+        assertThat(setup).contains("class=\"auth-brand-mark\" src=\"/favicon.png\"");
+    }
+
+    @Test
     void createChannelModal_exposesModelConfigurationEntry() throws Exception {
         String html = readChannels();
 

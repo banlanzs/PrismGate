@@ -4,6 +4,7 @@
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width,initial-scale=1"/>
     <title th:text="${title} + ' · Gateway 控制台'">Gateway 控制台</title>
+    <link rel="icon" type="image/png" th:href="@{/favicon.png}"/>
     <link rel="stylesheet" th:href="@{/css/app.css}"/>
     <script>document.documentElement.setAttribute('data-theme', localStorage.getItem('gw-theme')||'dark');</script>
 </head>
@@ -14,7 +15,7 @@
 <aside th:fragment="sidebar(activePage)" class="sidebar">
     <a th:href="@{/}" class="sidebar-brand"
        th:classappend="${activePage == 'index'} ? ' active' : ''" aria-label="项目导航">
-        <span class="logo-icon">G</span>
+        <img class="logo-icon" th:src="@{/favicon.png}" alt="" aria-hidden="true"/>
         <div><h1>Gateway</h1><small>多协议 AI 网关</small></div>
     </a>
     <nav>

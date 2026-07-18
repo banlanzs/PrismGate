@@ -51,4 +51,18 @@ class AuthFilterTest {
 
         verify(chain).filter(exchange);
     }
+
+    @Test
+    void favicon_skipsApiKeyAuthentication() {
+        AppUserMapper mapper = mock(AppUserMapper.class);
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/favicon.png").build());
+        WebFilterChain chain = mock(WebFilterChain.class);
+        when(chain.filter(exchange)).thenReturn(Mono.empty());
+
+        filter.filter(exchange, chain).block();
+
+        verify(chain).filter(exchange);
+    }
 }
