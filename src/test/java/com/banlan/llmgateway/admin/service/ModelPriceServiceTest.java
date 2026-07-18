@@ -60,4 +60,27 @@ class ModelPriceServiceTest {
     void leavesUnknownModelUnpriced() {
         assertThat(OfficialModelPricing.calculate("third-party-model", 100L, 20L, null, null)).isNull();
     }
+
+    @Test
+    void matchesVendorPrefixedUpstreamIds() {
+        assertThat(OfficialModelPricing.find("deepseek/deepseek-v4-pro")).isPresent();
+        assertThat(OfficialModelPricing.find("minimax/minimax-m3")).isPresent();
+        assertThat(OfficialModelPricing.find("z-ai/glm-5.2")).isPresent();
+        assertThat(OfficialModelPricing.calculate("gw", "deepseek/deepseek-v4-pro", 1_000_000L, 0L, null, null))
+                .isEqualByComparingTo("0.435000000");
+    }
+
+    @Test
+    void nullTokensMeansUnpricedEvenIfModelKnown() {
+        assertThat(OfficialModelPricing.calculate("gpt-4o-mini", null, null, null, null)).isNull();
+        assertThat(OfficialModelPricing.calculate("alias", "gpt-4o-mini", null, null, null, null)).isNull();
+    }
+
+    @Test
+    void coversOutputTxtVariants() {
+        assertThat(OfficialModelPricing.find("mimo-v2.5-free")).isPresent();
+        assertThat(OfficialModelPricing.find("claude-opus-4-6-thinking")).isPresent();
+        assertThat(OfficialModelPricing.find("grok-4.3-fast")).isPresent();
+        assertThat(OfficialModelPricing.find("claude-3-5-sonnet")).isPresent();
+    }
 }

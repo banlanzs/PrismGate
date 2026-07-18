@@ -18,7 +18,8 @@ public final class OfficialModelPricing {
     private static final List<Rule> RULES = List.of(
             rule("deepseek", "DeepSeek", "deepseek-v4-flash", "DeepSeek V4 Flash", "0.14", "0.28", "0.0028", null, "deepseek-v4-flash"),
             rule("deepseek", "DeepSeek", "deepseek-chat", "DeepSeek Chat", "0.14", "0.28", "0.0028", null, "deepseek-chat"),
-            rule("deepseek", "DeepSeek", "deepseek-v4-pro", "DeepSeek V4 Pro", "0.435", "0.87", "0.003625", null, "deepseek-v4-pro"),
+            rule("deepseek", "DeepSeek", "deepseek-v4-pro", "DeepSeek V4 Pro", "0.435", "0.87", "0.0036", null,
+                    "deepseek-v4-pro", "deepseek/deepseek-v4-pro"),
             rule("deepseek", "DeepSeek", "deepseek-reasoner", "DeepSeek Reasoner", "0.14", "0.28", "0.0028", null, "deepseek-reasoner"),
             rule("alibaba", "Alibaba", "qwen3-omni-flash", "Qwen3-Omni Flash", "0.43", "1.66", null, null, "qwen3-omni-flash"),
             rule("alibaba", "Alibaba", "qwen3.6-35b-a3b", "Qwen3.6 35B-A3B", "0.248", "1.485", null, null, "qwen3.6-35b-a3b"),
@@ -85,7 +86,8 @@ public final class OfficialModelPricing {
             rule("kimi-for-coding", "Kimi For Coding", "kimi-k2-thinking", "Kimi K2 Thinking", "0", "0", "0", "0", "kimi-k2-thinking"),
             rule("kimi-for-coding", "Kimi For Coding", "kimi-for-coding-highspeed", "Kimi For Coding HighSpeed", "0", "0", "0", "0", "kimi-for-coding-highspeed"),
             rule("kimi-for-coding", "Kimi For Coding", "k2p6", "Kimi K2.6", "0", "0", "0", "0", "k2p6"),
-            rule("zhipuai", "Zhipu AI", "glm-5.2", "GLM-5.2", "1.4", "4.4", "0.26", "0", "glm-5.2"),
+            rule("zhipuai", "Zhipu AI", "glm-5.2", "GLM-5.2", "1.4", "4.4", "0.26", "0",
+                    "glm-5.2", "z-ai/glm-5.2"),
             rule("zhipuai", "Zhipu AI", "glm-5v-turbo", "GLM-5V-Turbo", "5", "22", "1.2", "0", "glm-5v-turbo"),
             rule("zhipuai", "Zhipu AI", "glm-5", "GLM-5", "1", "3.2", "0.2", "0", "glm-5"),
             rule("zhipuai", "Zhipu AI", "glm-5.1", "GLM-5.1", "1.4", "4.4", "0.26", "0", "glm-5.1"),
@@ -101,6 +103,7 @@ public final class OfficialModelPricing {
             rule("xiaomi", "Xiaomi", "mimo-v2.5-pro", "MiMo-V2.5-Pro", "0.435", "0.87", "0.0036", null, "mimo-v2.5-pro"),
             rule("xiaomi", "Xiaomi", "mimo-v2-flash", "MiMo-V2-Flash", "0.14", "0.28", "0.0028", null, "mimo-v2-flash"),
             rule("xiaomi", "Xiaomi", "mimo-v2.5", "MiMo-V2.5", "0.14", "0.28", "0.0028", null, "mimo-v2.5"),
+            rule("xiaomi", "Xiaomi", "mimo-v2.5-free", "MiMo-V2.5 Free", "0", "0", "0", null, "mimo-v2.5-free"),
             rule("xiaomi", "Xiaomi", "mimo-v2.5-pro-ultraspeed", "MiMo-V2.5-Pro-UltraSpeed", "1.305", "2.61", "0.0108", null, "mimo-v2.5-pro-ultraspeed"),
             rule("xiaomi", "Xiaomi", "mimo-v2-pro", "MiMo-V2-Pro", "0.435", "0.87", "0.0036", null, "mimo-v2-pro"),
             rule("xiaomi", "Xiaomi", "mimo-v2-omni", "MiMo-V2-Omni", "0.14", "0.28", "0.0028", null, "mimo-v2-omni"),
@@ -111,7 +114,8 @@ public final class OfficialModelPricing {
             rule("minimax", "MiniMax (minimax.io)", "MiniMax-M2.7", "MiniMax-M2.7", "0.3", "1.2", "0.06", "0.375", "MiniMax-M2.7"),
             rule("minimax", "MiniMax (minimax.io)", "MiniMax-M2.1", "MiniMax-M2.1", "0.3", "1.2", null, null, "MiniMax-M2.1"),
             rule("minimax", "MiniMax (minimax.io)", "MiniMax-M2", "MiniMax-M2", "0.3", "1.2", null, null, "MiniMax-M2"),
-            rule("minimax", "MiniMax (minimax.io)", "MiniMax-M3", "MiniMax-M3", "0.3", "1.2", "0.06", null, "MiniMax-M3"),
+            rule("minimax", "MiniMax (minimax.io)", "MiniMax-M3", "MiniMax-M3", "0.3", "1.2", "0.06", null,
+                    "MiniMax-M3", "minimax-m3", "minimax/minimax-m3"),
             rule("minimax", "MiniMax (minimax.io)", "MiniMax-M2.7-highspeed", "MiniMax-M2.7-highspeed", "0.6", "2.4", "0.06", "0.375", "MiniMax-M2.7-highspeed"),
             rule("openai", "OpenAI", "gpt-5-codex", "GPT-5-Codex", "1.25", "10", "0.125", null, "gpt-5-codex"),
             rule("openai", "OpenAI", "gpt-5.5-pro", "GPT-5.5 Pro", "30", "180", null, null, "gpt-5.5-pro"),
@@ -172,12 +176,16 @@ public final class OfficialModelPricing {
             rule("anthropic", "Anthropic", "claude-haiku-4-5", "Claude Haiku 4.5 (latest)", "1", "5", "0.1", "1.25", "claude-haiku-4-5"),
             rule("anthropic", "Anthropic", "claude-opus-4-5-20251101", "Claude Opus 4.5", "5", "25", "0.5", "6.25", "claude-opus-4-5-20251101"),
             rule("anthropic", "Anthropic", "claude-sonnet-4-5-20250929", "Claude Sonnet 4.5", "3", "15", "0.3", "3.75", "claude-sonnet-4-5-20250929"),
-            rule("anthropic", "Anthropic", "claude-fable-5", "Claude Fable 5", "10", "50", "1", "12.5", "claude-fable-5"),
+            rule("anthropic", "Anthropic", "claude-fable-5", "Claude Fable 5", "10", "50", "1", "12.5",
+                    "claude-fable-5", "claude-fable-5-dd-5.4-korg"),
             rule("anthropic", "Anthropic", "claude-sonnet-5", "Claude Sonnet 5", "2", "10", "0.2", "2.5", "claude-sonnet-5"),
             rule("anthropic", "Anthropic", "claude-haiku-4-5-20251001", "Claude Haiku 4.5", "1", "5", "0.1", "1.25", "claude-haiku-4-5-20251001"),
             rule("anthropic", "Anthropic", "claude-opus-4-5", "Claude Opus 4.5 (latest)", "5", "25", "0.5", "6.25", "claude-opus-4-5"),
             rule("anthropic", "Anthropic", "claude-opus-4-7", "Claude Opus 4.7", "5", "25", "0.5", "6.25", "claude-opus-4-7"),
-            rule("anthropic", "Anthropic", "claude-opus-4-6", "Claude Opus 4.6", "5", "25", "0.5", "6.25", "claude-opus-4-6"),
+            rule("anthropic", "Anthropic", "claude-opus-4-6", "Claude Opus 4.6", "5", "25", "0.5", "6.25",
+                    "claude-opus-4-6", "claude-opus-4-6-thinking"),
+            rule("anthropic", "Anthropic", "claude-3-5-sonnet", "Claude 3.5 Sonnet", "3", "15", "0.3", "3.75",
+                    "claude-3-5-sonnet", "claude-3.5-sonnet"),
             rule("anthropic", "Anthropic", "claude-sonnet-4-5", "Claude Sonnet 4.5 (latest)", "3", "15", "0.3", "3.75", "claude-sonnet-4-5"),
             rule("google", "Google", "gemini-2.5-flash-image", "Nano Banana", "0.3", "30", "0.075", null, "gemini-2.5-flash-image"),
             rule("google", "Google", "gemini-2.5-flash-preview-tts", "Gemini 2.5 Flash Preview TTS", "0.5", "10", null, null, "gemini-2.5-flash-preview-tts"),
@@ -203,6 +211,7 @@ public final class OfficialModelPricing {
             rule("xai", "xAI", "grok-4.20-0309-reasoning", "Grok 4.20 (Reasoning)", "1.25", "2.5", "0.2", null, "grok-4.20-0309-reasoning"),
             rule("xai", "xAI", "grok-build-0.1", "Grok Build 0.1", "1", "2", "0.2", null, "grok-build-0.1"),
             rule("xai", "xAI", "grok-4.3", "Grok 4.3", "1.25", "2.5", "0.2", null, "grok-4.3"),
+            rule("xai", "xAI", "grok-4.3-fast", "Grok 4.3 Fast", "1.25", "2.5", "0.2", null, "grok-4.3-fast"),
             rule("xai", "xAI", "grok-4.20-0309-non-reasoning", "Grok 4.20 (Non-Reasoning)", "1.25", "2.5", "0.2", null, "grok-4.20-0309-non-reasoning"),
             rule("xai", "xAI", "grok-4.5", "Grok 4.5", "2", "6", "0.5", null, "grok-4.5"),
             rule("xai", "xAI", "grok-4.20-multi-agent-0309", "Grok 4.20 Multi-Agent", "1.25", "2.5", "0.2", null, "grok-4.20-multi-agent-0309"),
@@ -219,18 +228,34 @@ public final class OfficialModelPricing {
 
     public static Optional<ModelPrice> find(String model) {
         if (model == null || model.isBlank()) return Optional.empty();
-        String normalized = model.trim().toLowerCase(Locale.ROOT);
-        return RULES.stream().filter(rule -> rule.matches(normalized)).map(Rule::price).findFirst();
+        String normalized = normalizeModelId(model);
+        Optional<ModelPrice> hit = RULES.stream().filter(rule -> rule.matches(normalized)).map(Rule::price).findFirst();
+        if (hit.isPresent()) return hit;
+        // openrouter / 中转站常见 "vendor/model" 前缀
+        int slash = normalized.lastIndexOf('/');
+        if (slash >= 0 && slash < normalized.length() - 1) {
+            String bare = normalized.substring(slash + 1);
+            return RULES.stream().filter(rule -> rule.matches(bare)).map(Rule::price).findFirst();
+        }
+        return Optional.empty();
     }
 
     /** 原始上游模型优先；仅在上游未记录时回退到网关对外模型名。 */
     public static BigDecimal calculate(String gatewayModel, String upstreamModel, Long promptTokens,
                                        Long completionTokens, Long cacheReadTokens, Long cacheWriteTokens) {
         String model = upstreamModel != null && !upstreamModel.isBlank() ? upstreamModel : gatewayModel;
-        return calculate(model, promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens);
+        BigDecimal cost = calculate(model, promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens);
+        if (cost != null) return cost;
+        // 上游名未命中时再试 gateway 对外名（常见：upstream 带 vendor/ 前缀或别名）
+        if (gatewayModel != null && !gatewayModel.isBlank()
+                && (upstreamModel == null || !gatewayModel.equalsIgnoreCase(upstreamModel))) {
+            return calculate(gatewayModel, promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens);
+        }
+        return null;
     }
     public static BigDecimal calculate(String model, Long promptTokens, Long completionTokens,
                                        Long cacheReadTokens, Long cacheWriteTokens) {
+        // 无任何 token 字段 → 无法计费（透传/流式未解析 usage 时常见，不是缺价）
         if (promptTokens == null && completionTokens == null && cacheReadTokens == null && cacheWriteTokens == null) {
             return null;
         }
@@ -266,6 +291,10 @@ public final class OfficialModelPricing {
 
     private static long nonNegative(Long value) {
         return value == null ? 0 : Math.max(0, value);
+    }
+
+    static String normalizeModelId(String model) {
+        return model.trim().toLowerCase(Locale.ROOT);
     }
 
     private record Rule(ModelPrice price, List<String> aliases) {

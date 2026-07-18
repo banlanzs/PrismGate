@@ -18,9 +18,14 @@
     .logs-empty { display:none; padding:60px 24px; text-align:center; color:var(--muted); }
     .logs-pager { display:flex; align-items:center; gap:12px; justify-content:flex-end; margin-top:12px; font-size:13px; color:var(--muted); }
     .msg-cell { max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--muted); }
+    .ua-cell { max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--muted); }
+    #logsTable th[hidden], #logsTable td[hidden] { display: none !important; }
     .token-stat { min-width:150px; font-family:var(--font-mono); font-size:12px; white-space:nowrap; }
     .token-stat-main { font-weight:600; color:var(--text); }
     .token-stat-sub { margin-top:3px; color:var(--muted); font-size:11px; }
+    .latency-stat { min-width:88px; font-family:var(--font-mono); font-size:12px; white-space:nowrap; }
+    .latency-stat-main { font-weight:600; }
+    .latency-stat-sub { margin-top:3px; color:var(--muted); font-size:11px; }
     .cache-stat { min-width:96px; font-family:var(--font-mono); font-size:12px; white-space:nowrap; }
     .log-column-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 18px; }
     .log-column-option { display:flex; align-items:center; gap:8px; font-size:13px; }
@@ -129,13 +134,13 @@
                                     <th data-log-column="channel">渠道</th>
                                     <th data-log-column="model">模型</th>
                                     <th data-log-column="protocol">协议</th>
-                                    <th data-log-column="latency">耗时</th>
-                                    <th data-log-column="firstByte">首字节</th>
+                                    <th data-log-column="latency">延迟</th>
                                     <th data-log-column="streaming">流式</th>
                                     <th data-log-column="tokens">Token</th>
                                     <th data-log-column="cacheRead">读缓存</th>
                                     <th data-log-column="cacheWrite">写缓存</th>
                                     <th data-log-column="message">消息</th>
+                                    <th data-log-column="ua">UA</th>
                                     <th data-log-column="ip">IP</th>
                                     <th data-log-column="cost">成本</th>
                                 </tr>
@@ -178,13 +183,13 @@
                 <li class="log-column-option" data-col="channel"><label><input type="checkbox" value="channel" data-column-toggle>渠道</label></li>
                 <li class="log-column-option" data-col="model"><label><input type="checkbox" value="model" data-column-toggle>模型</label></li>
                 <li class="log-column-option" data-col="protocol"><label><input type="checkbox" value="protocol" data-column-toggle>协议</label></li>
-                <li class="log-column-option" data-col="latency"><label><input type="checkbox" value="latency" data-column-toggle>耗时</label></li>
-                <li class="log-column-option" data-col="firstByte"><label><input type="checkbox" value="firstByte" data-column-toggle>首字节</label></li>
+                <li class="log-column-option" data-col="latency"><label><input type="checkbox" value="latency" data-column-toggle>延迟</label></li>
                 <li class="log-column-option" data-col="streaming"><label><input type="checkbox" value="streaming" data-column-toggle>流式</label></li>
                 <li class="log-column-option" data-col="tokens"><label><input type="checkbox" value="tokens" data-column-toggle>Token</label></li>
                 <li class="log-column-option" data-col="cacheRead"><label><input type="checkbox" value="cacheRead" data-column-toggle>读缓存</label></li>
                 <li class="log-column-option" data-col="cacheWrite"><label><input type="checkbox" value="cacheWrite" data-column-toggle>写缓存</label></li>
                 <li class="log-column-option" data-col="message"><label><input type="checkbox" value="message" data-column-toggle>消息</label></li>
+                <li class="log-column-option" data-col="ua"><label><input type="checkbox" value="ua" data-column-toggle>UA</label></li>
                 <li class="log-column-option" data-col="ip"><label><input type="checkbox" value="ip" data-column-toggle>IP</label></li>
                 <li class="log-column-option" data-col="cost"><label><input type="checkbox" value="cost" data-column-toggle>成本</label></li>
             </ul>
@@ -223,14 +228,43 @@
     let offset = 0;
     let total = 0;
     const LOG_COLUMNS = ['time', 'status', 'code', 'user', 'channel', 'model', 'protocol',
-        'latency', 'firstByte', 'streaming', 'tokens', 'cacheRead', 'cacheWrite', 'message', 'ip', 'cost'];
+        'latency', 'streaming', 'tokens', 'cacheRead', 'cacheWrite', 'message', 'ua', 'ip', 'cost'];
     const REQUIRED_LOG_COLUMNS = ['time', 'status'];
+    const COLUMN_LABELS = {
+        time: '时间', status: '状态', code: 'Code', user: '用户', channel: '渠道', model: '模型',
+        protocol: '协议', latency: '延迟', streaming: '流式', tokens: 'Token', cacheRead: '读缓存',
+        cacheWrite: '写缓存', message: '消息', ua: 'UA', ip: 'IP', cost: '成本'
+    };
+
+    function migrateColumnList(values) {
+        // 旧版 firstByte 合并进 latency
+        const next = [];
+        const seen = new Set();
+        for (const column of values || []) {
+            const key = column === 'firstByte' ? 'latency' : column;
+            if (!LOG_COLUMNS.includes(key) || seen.has(key)) continue;
+            seen.add(key);
+            next.push(key);
+        }
+        return next;
+    }
+
+    /** 表头/表体统一列顺序，避免刷新后错位 */
+    function getColumnOrder() {
+        try {
+            const stored = JSON.parse(localStorage.getItem('gw-log-column-order') || '[]');
+            const order = migrateColumnList(stored);
+            LOG_COLUMNS.forEach(col => { if (!order.includes(col)) order.push(col); });
+            if (order.length === LOG_COLUMNS.length) return order;
+        } catch (e) { /* ignore */ }
+        return LOG_COLUMNS.slice();
+    }
 
     function loadVisibleColumns() {
         try {
             const stored = localStorage.getItem('gw-log-columns');
             if (stored) {
-                const values = JSON.parse(stored).filter(column => LOG_COLUMNS.includes(column));
+                const values = migrateColumnList(JSON.parse(stored));
                 REQUIRED_LOG_COLUMNS.forEach(column => {
                     if (!values.includes(column)) values.push(column);
                 });
@@ -260,10 +294,20 @@
 
     function applyColumnVisibility() {
         LOG_COLUMNS.forEach(column => {
+            const show = visibleColumns.has(column);
             document.querySelectorAll('[data-log-column="' + column + '"]').forEach(element => {
-                element.hidden = !visibleColumns.has(column);
+                element.hidden = !show;
             });
         });
+    }
+
+    function syncTableHeader() {
+        const thead = document.querySelector('#logsTable thead tr');
+        if (!thead) return;
+        thead.innerHTML = getColumnOrder().map(col =>
+            '<th data-log-column="' + col + '"' + (visibleColumns.has(col) ? '' : ' hidden') + '>'
+            + escapeHtml(COLUMN_LABELS[col] || col) + '</th>'
+        ).join('');
     }
 
     function syncColumnSettings() {
@@ -343,19 +387,18 @@
 
     function renderLogs(newIds) {
         const logs = clientFilter(allLogs);
-        const success = logs.filter(l => l.status === 1).length;
-        const failed = logs.filter(l => l.status === 0).length;
-        const lats = logs.map(l => Number(l.latencyMs)).filter(Number.isFinite);
-        const avg = lats.length ? Math.round(lats.reduce((s,v) => s+v, 0) / lats.length) : null;
-
+        // 顶部统计用服务端全量过滤结果（非当页）
         document.getElementById('totalCount').textContent = total.toLocaleString('zh-CN');
-        document.getElementById('successCount').textContent = success.toLocaleString('zh-CN');
-        document.getElementById('failedCount').textContent = failed.toLocaleString('zh-CN');
-        document.getElementById('averageLatency').textContent = avg == null ? '-' : fmtSeconds(avg);
+        document.getElementById('successCount').textContent = Number(window.currentSuccessCount || 0).toLocaleString('zh-CN');
+        document.getElementById('failedCount').textContent = Number(window.currentFailedCount || 0).toLocaleString('zh-CN');
+        const avg = window.currentAvgLatencyMs;
+        document.getElementById('averageLatency').textContent = avg == null || avg === '' ? '-' : fmtSeconds(avg);
         document.getElementById('totalCost').textContent = '$' + Number(window.currentTotalCost || 0).toFixed(6);
         updatePager();
 
         emptyState.style.display = logs.length ? 'none' : 'block';
+        const colOrder = getColumnOrder();
+        syncTableHeader();
         tableBody.innerHTML = logs.map(log => {
             const ch = channelNameMap[String(log.channelId)] || `#${log.channelId ?? '-'}`;
             const modelChanged = log.upstreamModel && log.gatewayModel !== log.upstreamModel;
@@ -368,40 +411,45 @@
             const totalTokens = log.totalTokens ?? promptTokens + completionTokens;
             const cacheReadTokens = Number(log.cacheReadTokens) || 0;
             const cacheWriteTokens = Number(log.cacheWriteTokens) || 0;
-            return `<tr class="${isNew ? 'log-new' : ''}" style="cursor:pointer" onclick="openDetail(${JSON.stringify(log).replace(/"/g,'&quot;')})">
-                <td data-log-column="time" style="font-family:var(--font-mono);font-size:12px;white-space:nowrap">${fmtTime(log.createdAt)}</td>
-                <td data-log-column="status"><span class="badge ${st.cls}"><span class="dot"></span>${st.text}</span></td>
-                <td data-log-column="code">${codeBadge(log.statusCode)}</td>
-                <td data-log-column="user" style="font-family:var(--font-mono);font-size:12px">${escapeHtml(log.userId ?? '-')}</td>
-                <td data-log-column="channel" style="font-size:12px">${escapeHtml(ch)}</td>
-                <td data-log-column="model" style="max-width:160px">
+            const cells = {
+                time: `<td data-log-column="time" style="font-family:var(--font-mono);font-size:12px;white-space:nowrap">${fmtTime(log.createdAt)}</td>`,
+                status: `<td data-log-column="status"><span class="badge ${st.cls}"><span class="dot"></span>${st.text}</span></td>`,
+                code: `<td data-log-column="code">${codeBadge(log.statusCode)}</td>`,
+                user: `<td data-log-column="user" style="font-family:var(--font-mono);font-size:12px">${escapeHtml(log.userId ?? '-')}</td>`,
+                channel: `<td data-log-column="channel" style="font-size:12px">${escapeHtml(ch)}</td>`,
+                model: `<td data-log-column="model" style="max-width:160px">
                     <div class="log-model-main" title="${escapeHtml(log.gatewayModel)}">${escapeHtml(log.gatewayModel || '-')}</div>
                     ${modelChanged ? `<div class="log-model-upstream" title="${escapeHtml(log.upstreamModel)}">→ ${escapeHtml(log.upstreamModel)}</div>` : ''}
-                </td>
-                <td data-log-column="protocol" style="font-size:12px">
+                </td>`,
+                protocol: `<td data-log-column="protocol" style="font-size:12px">
                     <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.ingressProtocol || '-')}</span>
                     <span style="color:var(--muted);font-size:10px">→</span>
                     <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.egressProtocol || '-')}</span>
-                </td>
-                <td data-log-column="latency" style="font-family:var(--font-mono);font-size:12px;color:${latencyColor(log.latencyMs)}">${fmtSeconds(log.latencyMs)}</td>
-                <td data-log-column="firstByte" style="font-family:var(--font-mono);font-size:12px">${fmtSeconds(log.firstByteMs)}</td>
-                <td data-log-column="streaming" style="font-size:11px">${log.isStreaming === 1 ? '<span class="badge healthy" style="font-size:10px;padding:1px 5px">stream</span>' : '<span style="color:var(--muted)">-</span>'}</td>
-                <td data-log-column="tokens" class="token-stat">
+                </td>`,
+                latency: `<td data-log-column="latency" class="latency-stat">
+                    <div class="latency-stat-main" style="color:${latencyColor(log.latencyMs)}">总：${fmtSeconds(log.latencyMs)}</div>
+                    <div class="latency-stat-sub">首包：${fmtSeconds(log.firstByteMs)}</div>
+                </td>`,
+                streaming: `<td data-log-column="streaming" style="font-size:11px">${log.isStreaming === 1 ? '<span class="badge healthy" style="font-size:10px;padding:1px 5px">stream</span>' : '<span style="color:var(--muted)">-</span>'}</td>`,
+                tokens: `<td data-log-column="tokens" class="token-stat">
                     <div class="token-stat-main">总计：${fmtTokens(totalTokens)}</div>
                     <div class="token-stat-sub">输入：${fmtTokens(promptTokens)} | 输出：${fmtTokens(completionTokens)}</div>
-                </td>
-                <td data-log-column="cacheRead" class="cache-stat">
+                </td>`,
+                cacheRead: `<td data-log-column="cacheRead" class="cache-stat">
                     <div class="token-stat-main">${fmtTokens(cacheReadTokens)}</div>
                     <div class="token-stat-sub">${tokenRate(cacheReadTokens, promptTokens)}%命中</div>
-                </td>
-                <td data-log-column="cacheWrite" class="cache-stat">
+                </td>`,
+                cacheWrite: `<td data-log-column="cacheWrite" class="cache-stat">
                     <div class="token-stat-main">${fmtTokens(cacheWriteTokens)}</div>
                     <div class="token-stat-sub">${tokenRate(cacheWriteTokens, promptTokens)}%写入</div>
-                </td>
-                <td data-log-column="message" class="msg-cell" title="${escapeHtml(msg)}">${escapeHtml(msg || '-')}</td>
-                <td data-log-column="ip" style="font-size:11px;color:var(--muted)">${escapeHtml(log.clientIp || '-')}</td>
-                <td data-log-column="cost" style="font-family:var(--font-mono);font-size:12px">${cost}</td>
-            </tr>`;
+                </td>`,
+                message: `<td data-log-column="message" class="msg-cell" title="${escapeHtml(msg)}">${escapeHtml(msg || '-')}</td>`,
+                ua: `<td data-log-column="ua" class="ua-cell" title="${escapeHtml(log.userAgent || '')}">${escapeHtml(log.userAgent || '-')}</td>`,
+                ip: `<td data-log-column="ip" style="font-size:11px;color:var(--muted)">${escapeHtml(log.clientIp || '-')}</td>`,
+                cost: `<td data-log-column="cost" style="font-family:var(--font-mono);font-size:12px;white-space:nowrap">${cost}</td>`
+            };
+            const tds = colOrder.map(col => cells[col]).filter(Boolean).join('');
+            return `<tr class="${isNew ? 'log-new' : ''}" style="cursor:pointer" onclick="openDetail(${JSON.stringify(log).replace(/"/g,'&quot;')})">${tds}</tr>`;
         }).join('');
         applyColumnVisibility();
     }
@@ -553,6 +601,9 @@
             const nextLogs = Array.isArray(data.logs) ? data.logs : [];
             total = Number(data.total) || 0;
             window.currentTotalCost = Number(data.totalCost) || 0;
+            window.currentSuccessCount = Number(data.successCount) || 0;
+            window.currentFailedCount = Number(data.failedCount) || 0;
+            window.currentAvgLatencyMs = data.avgLatencyMs == null ? null : Number(data.avgLatencyMs);
             const newIds = initialized
                 ? new Set(nextLogs.filter(l => !knownIds.has(String(l.id))).map(l => String(l.id)))
                 : new Set();
@@ -562,7 +613,11 @@
             knownIds = new Set(nextLogs.map(l => String(l.id)));
             initialized = true;
             renderLogs(newIds);
-            document.getElementById('lastUpdated').textContent = '最后同步 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+            const now = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate())
+                + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+            document.getElementById('lastUpdated').textContent = '最后同步 ' + stamp;
         } catch(e) {
             document.getElementById('lastUpdated').textContent = '同步失败';
         } finally {
@@ -593,56 +648,27 @@
         const sorted = Array.from(document.querySelectorAll('#columnSortList [data-col]')).map(li => li.dataset.col);
         const checked = new Set(Array.from(document.querySelectorAll('[data-column-toggle]:checked')).map(input => input.value));
         REQUIRED_LOG_COLUMNS.forEach(column => checked.add(column));
-        // 保存：(1)勾选集；(2)顺序数组（隐含勾选集）；
         localStorage.setItem('gw-log-columns', JSON.stringify(Array.from(checked)));
         localStorage.setItem('gw-log-column-order', JSON.stringify(sorted));
         visibleColumns = checked;
-        applyColumnOrder(sorted);
-        applyColumnVisibility();
+        // 按统一顺序重绘表头+表体，避免仅改 DOM 后刷新错位
+        renderLogs(new Set());
         GW.closeOverlay(document.getElementById('log-column-modal'));
     });
-    function applyColumnOrder(order) {
-        // 重新排列表头 thead tr：每个 th[data-log-column] 按 order 顺序插入
-        const thead = document.querySelector('#logsTable thead tr');
-        if (!thead) return;
-        const thMap = new Map();
-        thead.querySelectorAll('th[data-log-column]').forEach(th => thMap.set(th.dataset.logColumn, th));
-        if (!window._columnThClone) {
-            window._columnThClone = {};
-            thMap.forEach((th, col) => { window._columnThClone[col] = th.outerHTML; });
-        }
-        const headRow = thead;
-        headRow.innerHTML = '';
-        order.forEach(col => {
-            const html = window._columnThClone[col];
-            if (html) headRow.insertAdjacentHTML('beforeend', html);
-        });
-        // 数据行：每行内重排 td
-        const tbodies = document.querySelectorAll('#logsBody tr');
-        tbodies.forEach(tr => {
-            const tdMap = new Map();
-            tr.querySelectorAll('td[data-log-column]').forEach(td => tdMap.set(td.dataset.logColumn, td));
-            const cellsInOrder = order.map(col => tdMap.get(col)).filter(Boolean);
-            tr.innerHTML = '';
-            cellsInOrder.forEach(td => tr.appendChild(td));
-        });
-    }
 
     // 初始化：拖拽 + 已存顺序恢复
     document.addEventListener('app:ready', () => {
         const list = document.getElementById('columnSortList');
         if (!list || typeof Sortable === 'undefined') return;
         new Sortable(list, { animation: 150, handle: '.log-column-option' });
-        // 恢复顺序
         try {
-            const order = JSON.parse(localStorage.getItem('gw-log-column-order') || '[]');
-            if (Array.isArray(order) && order.length === LOG_COLUMNS.length && order.every(c => LOG_COLUMNS.includes(c))) {
-                order.forEach(col => {
-                    const li = list.querySelector(`[data-col="${col}"]`);
-                    if (li) list.appendChild(li);
-                });
-                applyColumnOrder(order);
-            }
+            const order = getColumnOrder();
+            order.forEach(col => {
+                const li = list.querySelector(`[data-col="${col}"]`);
+                if (li) list.appendChild(li);
+            });
+            syncTableHeader();
+            applyColumnVisibility();
         } catch (e) { /* ignore */ }
     });
     searchInput.addEventListener('input', () => renderLogs(new Set()));

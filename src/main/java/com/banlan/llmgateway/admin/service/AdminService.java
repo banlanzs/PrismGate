@@ -522,9 +522,20 @@ public class AdminService {
             LambdaQueryWrapper<UsageLog> countW = new LambdaQueryWrapper<>();
             applyLogFilters(countW, since, status, channelId, isStreaming, model, logSource);
             int total = Math.toIntExact(usageLogMapper.selectCount(countW));
-            LambdaQueryWrapper<UsageLog> costW = new LambdaQueryWrapper<>();
-            applyLogFilters(costW, since, status, channelId, isStreaming, model, logSource);
-            BigDecimal totalCost = sumCosts(usageLogMapper.selectList(costW));
+
+            // 全量过滤集（非分页）统计：成本 / 成功 / 失败 / 平均耗时
+            LambdaQueryWrapper<UsageLog> statsW = new LambdaQueryWrapper<>();
+            applyLogFilters(statsW, since, status, channelId, isStreaming, model, logSource);
+            List<UsageLog> statsRows = usageLogMapper.selectList(statsW);
+            BigDecimal totalCost = sumCosts(statsRows);
+            long successCount = statsRows.stream().filter(l -> Integer.valueOf(1).equals(l.getStatus())).count();
+            long failedCount = statsRows.stream().filter(l -> Integer.valueOf(0).equals(l.getStatus())).count();
+            Double avgLatencyMs = statsRows.stream()
+                    .map(UsageLog::getLatencyMs)
+                    .filter(java.util.Objects::nonNull)
+                    .mapToInt(Integer::intValue)
+                    .average()
+                    .stream().boxed().findFirst().orElse(null);
 
             applyLogFilters(w, since, status, channelId, isStreaming, model, logSource);
             w.last("LIMIT " + Math.min(Math.max(limit, 1), 500) + " OFFSET " + Math.max(offset, 0));
@@ -552,7 +563,15 @@ public class AdminService {
                     channelNameMap.put(ch.getId(), ch.getName());
                 }
             }
-            return Map.<String, Object>of("logs", logs, "total", total, "totalCost", totalCost, "channelNameMap", channelNameMap);
+            Map<String, Object> result = new HashMap<>();
+            result.put("logs", logs);
+            result.put("total", total);
+            result.put("totalCost", totalCost);
+            result.put("successCount", successCount);
+            result.put("failedCount", failedCount);
+            result.put("avgLatencyMs", avgLatencyMs == null ? null : (int) Math.round(avgLatencyMs));
+            result.put("channelNameMap", channelNameMap);
+            return result;
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
