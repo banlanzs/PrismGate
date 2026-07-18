@@ -166,9 +166,11 @@
                         条
                     </label>
                     <div style="display:flex;gap:8px;align-items:center">
+                        <button type="button" class="btn btn-ghost btn-sm" id="channel-first">首页</button>
                         <button type="button" class="btn btn-ghost btn-sm" id="channel-prev">上一页</button>
                         <span id="channel-page" style="font-size:12px;color:var(--muted)"></span>
                         <button type="button" class="btn btn-ghost btn-sm" id="channel-next">下一页</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="channel-last">末页</button>
                     </div>
                 </div>
             </div>
@@ -349,9 +351,14 @@
                 </div>
                 <div class="form-field">
                     <label>API Key</label>
-                    <input type="text" name="apiKey" id="editApiKey" class="secret-masked"
-                           autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
-                           data-lpignore="true" data-1p-ignore data-bwignore="true">
+                    <div style="display:flex;gap:8px;align-items:center">
+                        <input type="text" name="apiKey" id="editApiKey" class="secret-masked"
+                               autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
+                               data-lpignore="true" data-1p-ignore data-bwignore="true"
+                               style="flex:1">
+                        <button type="button" class="btn btn-ghost btn-sm" id="editApiKeyCopy"
+                                style="white-space:nowrap;display:none" onclick="copyEditApiKey()">复制 Key</button>
+                    </div>
                 </div>
                 <div class="grid-2">
                     <div class="form-field">
@@ -522,6 +529,14 @@
         form.apiKey.placeholder = ch.apiKey
             ? ch.apiKey + '（留空不修改）'
             : '已保存，留空不修改';
+        const copyBtn = document.getElementById('editApiKeyCopy');
+        if (ch.apiKey) {
+            copyBtn.style.display = '';
+            copyBtn.dataset.channelId = id;
+        } else {
+            copyBtn.style.display = 'none';
+            delete copyBtn.dataset.channelId;
+        }
         form.weight.value = ch.weight || 1;
         form.priority.value = ch.priority || 0;
         form.status.value = ch.status === 0 ? '0' : '1';
@@ -529,6 +544,28 @@
         ui.status.textContent = '';
         setModelRows('edit', channelMappings[id] || []);
         GW.openOverlay('#channel-edit-modal');
+    }
+
+    async function copyEditApiKey() {
+        const btn = document.getElementById('editApiKeyCopy');
+        const channelId = btn.dataset.channelId;
+        if (!channelId) return;
+        const orig = btn.textContent;
+        btn.textContent = '获取中…';
+        btn.disabled = true;
+        try {
+            const resp = await fetch('/api/channels/' + channelId + '/key');
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            if (!data.apiKey) throw new Error('Key 不存在');
+            await navigator.clipboard.writeText(data.apiKey);
+            btn.textContent = '已复制';
+            setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500);
+        } catch (e) {
+            alert('复制失败: ' + e.message);
+            btn.textContent = orig;
+            btn.disabled = false;
+        }
     }
 
     function resetCreateApiKeyVisibility() {
@@ -819,6 +856,19 @@
         let currentPage = 1;
         let pageSize = [10, 20, 50, 100].includes(savedPageSize) ? savedPageSize : 10;
         pageSizeEl.value = String(pageSize);
+
+        // 恢复筛选状态和页码（编辑保存后刷新页面保持位置）
+        try {
+            const savedState = JSON.parse(localStorage.getItem('gw-channel-filter-state'));
+            if (savedState) {
+                providerEl.value = savedState.provider || '';
+                protocolEl.value = savedState.protocol || '';
+                statusEl.value = savedState.status || '';
+                modelSelect.value = savedState.model || '';
+                searchEl.value = savedState.search || '';
+                currentPage = savedState.page || 1;
+            }
+        } catch (e) {}
         function apply() {
             const filtered = rows.filter(row => matches(row, providerEl.value, protocolEl.value, statusEl.value, modelSelect.value, searchEl.value.trim().toLowerCase()));
             const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -827,8 +877,19 @@
             filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize).forEach(row => row.style.display = '');
             shownEl.textContent = filtered.length;
             document.getElementById('channel-page').textContent = '第 ' + currentPage + ' / ' + pages + ' 页';
+            document.getElementById('channel-first').disabled = currentPage <= 1;
             document.getElementById('channel-prev').disabled = currentPage <= 1;
             document.getElementById('channel-next').disabled = currentPage >= pages;
+            document.getElementById('channel-last').disabled = currentPage >= pages;
+            // 保存筛选状态和页码（编辑保存后刷新页面保持位置）
+            localStorage.setItem('gw-channel-filter-state', JSON.stringify({
+                page: currentPage,
+                provider: providerEl.value,
+                protocol: protocolEl.value,
+                status: statusEl.value,
+                model: modelSelect.value,
+                search: searchEl.value
+            }));
         }
 
         [providerEl, protocolEl, statusEl, modelSelect].forEach(el => el.addEventListener('change', apply));
@@ -839,8 +900,10 @@
             currentPage = 1;
             apply();
         });
+        document.getElementById('channel-first').addEventListener('click', () => { if (currentPage > 1) { currentPage = 1; apply(); } });
         document.getElementById('channel-prev').addEventListener('click', () => { if (currentPage > 1) { currentPage--; apply(); } });
         document.getElementById('channel-next').addEventListener('click', () => { currentPage++; apply(); });
+        document.getElementById('channel-last').addEventListener('click', () => { currentPage = Infinity; apply(); });
         clearEl.addEventListener('click', () => {
             providerEl.value = '';
             protocolEl.value = '';

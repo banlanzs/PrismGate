@@ -93,6 +93,16 @@ public class AdminService {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
+    /**
+     * 获取单个渠道的未脱敏 API Key（供前端复制按钮使用）.
+     */
+    public Mono<String> getChannelApiKey(Long channelId) {
+        return Mono.fromCallable(() -> {
+            Channel channel = channelMapper.selectById(channelId);
+            return channel == null ? null : channel.getApiKey();
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
     public Mono<Channel> createChannel(Channel channel) {
         return Mono.fromCallable(() -> {
             channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));

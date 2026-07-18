@@ -466,6 +466,19 @@ public class AdminUiController {
     }
 
     /**
+     * 获取渠道的未脱敏 API Key（供前端复制按钮使用）.
+     * GET /admin/ui/api/channels/{id}/key
+     */
+    @GetMapping(value = "/api/channels/{id}/key", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<ResponseEntity<Map<String, String>>> getChannelApiKey(@PathVariable("id") Long id) {
+        return adminService.getChannelApiKey(id)
+                .map(key -> key == null
+                        ? ResponseEntity.notFound().<Map<String, String>>build()
+                        : ResponseEntity.ok(Map.of("apiKey", key)));
+    }
+
+    /**
      * 用量仪表盘数据 (JSON). GET /admin/ui/api/usage-dashboard
      * 供前端轮询实现实时刷新.
      */
