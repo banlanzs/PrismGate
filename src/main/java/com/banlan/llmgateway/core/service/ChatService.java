@@ -114,6 +114,28 @@ public class ChatService {
                         }));
     }
 
+    /**
+     * 非流式测试场请求：固定使用指定渠道，但仍复用正常请求的配额、日志、编解码和错误处理。
+     */
+    public Mono<String> chatNonStreamForChannel(String ingressProto, String rawBody, Long userId,
+                                                 String userAgent, String clientIp,
+                                                 HttpHeaders clientHeaders, Long channelId) {
+        long startNano = System.nanoTime();
+        String gatewayModel = parseGatewayModel(rawBody);
+        return checkRateAndQuota(userId).then(
+                channelService.selectByChannel(channelId, gatewayModel)
+                        .flatMap(selected -> {
+                            SelectedContext seedCtx = toCtx(selected, gatewayModel, rawBody, clientHeaders);
+                            UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto,
+                                    selected.channel().getProtocol(), null, false,
+                                    selected.channel().getApiKey(), userAgent, clientIp);
+                            return logService.logStart(seed)
+                                    .flatMap(logId -> tryNonStreamChannels(
+                                            ingressProto, List.of(selected), 0, logId, startNano, userId,
+                                            userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null));
+                        }));
+    }
+
     private Mono<String> tryNonStreamChannels(String ingressProto, List<SelectedChannel> candidates, int idx,
                                              Long logId, long startNano, Long userId,
                                              String userAgent, String clientIp, HttpHeaders clientHeaders,

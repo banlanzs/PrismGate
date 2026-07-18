@@ -44,6 +44,26 @@ public class ChannelService {
                 .map(list -> list.get(0));
     }
 
+    /** 测试场指定渠道时，按网关模型解析该渠道的上游模型，不参与其它渠道负载均衡。 */
+    public Mono<SelectedChannel> selectByChannel(Long channelId, String gatewayModel) {
+        return Mono.fromCallable(() -> {
+            ModelMapping mapping = modelMappingMapper.selectOne(new LambdaQueryWrapper<ModelMapping>()
+                    .eq(ModelMapping::getChannelId, channelId)
+                    .eq(ModelMapping::getGatewayModel, gatewayModel)
+                    .eq(ModelMapping::getEnabled, 1));
+            Channel channel = channelMapper.selectById(channelId);
+            if (mapping == null || channel == null
+                    || channel.getStatus() == null || (channel.getStatus() != 1 && channel.getStatus() != 2)) {
+                return null;
+            }
+            return new SelectedChannel(channel, mapping.getUpstreamModel());
+        }).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(selected -> selected == null
+                        ? Mono.error(new GatewayException(404, "invalid_request_error", "channel_model_not_found",
+                                "No available model mapping for channel: " + channelId))
+                        : Mono.just(selected));
+    }
+
     /**
      * 返回按优先级+权重排序后的有序候选列表（ChatService 失败时按序 failover）。
      * 仅 status=1(CLOSED) 或 2(HALF_OPEN) 的渠道进入候选。

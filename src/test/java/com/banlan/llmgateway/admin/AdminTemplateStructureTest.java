@@ -150,6 +150,30 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void sidebar_exposesPlaygroundEntry() throws Exception {
+        String html = readLayout();
+
+        assertThat(html).contains("@{/playground}");
+        assertThat(html).contains("activePage == 'playground'");
+        assertThat(html).contains("测试场");
+    }
+
+    @Test
+    void playground_exposesModelSettingsAndConversationSurface() throws Exception {
+        String html = readTemplate("/templates/admin/playground.html");
+
+        assertThat(html).contains("id=\"playground-model-source\"");
+        assertThat(html).contains("id=\"playground-channel\"");
+        assertThat(html).contains("id=\"playground-model\"");
+        assertThat(html).contains("id=\"playground-temperature\"");
+        assertThat(html).contains("id=\"playground-max-tokens\"");
+        assertThat(html).contains("id=\"playground-system-prompt\"");
+        assertThat(html).contains("id=\"playground-messages\"");
+        assertThat(html).contains("id=\"playground-form\"");
+        assertThat(html).contains("data-chat-endpoint=\"/api/playground/chat\"");
+    }
+
+    @Test
     void dashboardKpis_exposeTimeRangeTabs() throws Exception {
         String html = readTemplate("/templates/admin/dashboard.html");
 

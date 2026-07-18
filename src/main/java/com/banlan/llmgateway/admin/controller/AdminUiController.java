@@ -216,6 +216,44 @@ public class AdminUiController {
                 }).thenReturn("admin/channels");
     }
 
+    @GetMapping("/playground")
+    public Mono<String> playground(Model model) {
+        return Mono.zip(adminService.listChannels(), adminService.mappingsByChannel())
+                .doOnNext(tuple -> {
+                    Map<Long, List<ModelMapping>> mappings = tuple.getT2();
+                    List<Channel> availableChannels = tuple.getT1().stream()
+                            .filter(channel -> channel.getStatus() != null
+                                && (channel.getStatus() == 1 || channel.getStatus() == 2))
+                            .toList();
+                    java.util.Set<Long> availableChannelIds = availableChannels.stream()
+                            .map(Channel::getId).collect(java.util.stream.Collectors.toSet());
+                    List<Map<String, Object>> channels = availableChannels.stream()
+                            .map(channel -> {
+                                Map<String, Object> option = new java.util.LinkedHashMap<>();
+                                option.put("id", channel.getId());
+                                option.put("name", channel.getName());
+                                option.put("models", mappings.getOrDefault(channel.getId(), List.of()).stream()
+                                        .filter(mapping -> mapping.getEnabled() != null && mapping.getEnabled() == 1)
+                                        .map(ModelMapping::getGatewayModel)
+                                        .filter(value -> value != null && !value.isBlank())
+                                        .distinct().sorted().toList());
+                                return option;
+                            })
+                            .filter(channel -> !((List<?>) channel.get("models")).isEmpty())
+                            .toList();
+                    List<String> gatewayModels = mappings.entrySet().stream()
+                            .filter(entry -> availableChannelIds.contains(entry.getKey()))
+                            .flatMap(entry -> entry.getValue().stream())
+                            .filter(mapping -> mapping.getEnabled() != null && mapping.getEnabled() == 1)
+                            .map(ModelMapping::getGatewayModel)
+                            .filter(value -> value != null && !value.isBlank())
+                            .distinct().sorted().toList();
+                    model.addAttribute("playgroundChannels", channels);
+                    model.addAttribute("playgroundGatewayModels", gatewayModels);
+                    model.addAttribute("active", "playground");
+                }).thenReturn("admin/playground");
+    }
+
     @GetMapping({"/tokens", "/users"})
     public Mono<String> users(Model model) {
         return Mono.zip(adminService.listUsers(), adminService.listChannels(), adminService.mappingsByChannel(), adminService.totalCostByUser())

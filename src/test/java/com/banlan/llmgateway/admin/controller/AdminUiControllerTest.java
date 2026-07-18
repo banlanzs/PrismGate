@@ -59,6 +59,27 @@ class AdminUiControllerTest {
                 .containsEntry(12L, List.of("mimo-v2.5", "gpt-4o"));
     }
 
+    @Test
+    void playground_exposesOnlySanitizedAvailableOptions() {
+        Channel channel = new Channel();
+        channel.setId(12L);
+        channel.setName("demo");
+        channel.setStatus(1);
+        channel.setApiKey("secret-key");
+        ModelMapping mapping = mapping(12L, "gateway-model", "upstream-model");
+        mapping.setEnabled(1);
+        adminService.channels = List.of(channel);
+        adminService.mappings = Map.of(12L, List.of(mapping));
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        String view = controller.playground(model).block();
+
+        assertThat(view).isEqualTo("admin/playground");
+        assertThat(model.get("playgroundGatewayModels")).isEqualTo(List.of("gateway-model"));
+        assertThat(model.get("playgroundChannels").toString()).contains("gateway-model", "demo");
+        assertThat(model.get("playgroundChannels").toString()).doesNotContain("secret-key");
+    }
+
     private static ModelMapping mapping(Long channelId, String gatewayModel, String upstreamModel) {
         ModelMapping mapping = new ModelMapping();
         mapping.setChannelId(channelId);
