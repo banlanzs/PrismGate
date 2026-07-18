@@ -46,12 +46,26 @@ class DockerDeploymentConfigTest {
     @Test
     void gatewayContainerUsesProductionRuntimeDefaults() throws IOException {
         String compose = Files.readString(Path.of("docker-compose.yml"));
+        String application = Files.readString(Path.of("src/main/resources/application.yml"));
+        String webClientProvider = Files.readString(Path.of(
+                "src/main/java/com/banlan/llmgateway/infra/config/WebClientProvider.java"));
 
         assertThat(compose)
-                .contains("-XX:MaxRAMPercentage=60.0")
+                .contains("-XX:MaxRAMPercentage=50.0")
+                .contains("-XX:MaxDirectMemorySize=128m")
+                .contains("-XX:MaxMetaspaceSize=160m")
+                .contains("-Xss512k")
                 .contains("MYBATIS_PLUS_CONFIGURATION_LOG_IMPL: org.apache.ibatis.logging.nologging.NoLoggingImpl")
                 .contains("LOGGING_LEVEL_COM_BANLAN_LLMGATEWAY: info")
                 .contains("SPRING_THYMELEAF_CACHE: \"true\"")
                 .contains("/tmp:size=64m,mode=1777,exec");
+        assertThat(application)
+                .contains("maximum-pool-size: 10")
+                .contains("minimum-idle: 2");
+        assertThat(webClientProvider)
+                .contains("ConnectionProvider.builder")
+                .contains(".maxConnections(100)")
+                .contains(".pendingAcquireMaxCount(200)")
+                .contains(".maxIdleTime(Duration.ofSeconds(30))");
     }
 }

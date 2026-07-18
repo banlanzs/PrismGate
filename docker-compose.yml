@@ -82,8 +82,11 @@ services:
       MYBATIS_PLUS_CONFIGURATION_LOG_IMPL: org.apache.ibatis.logging.nologging.NoLoggingImpl
       LOGGING_LEVEL_COM_BANLAN_LLMGATEWAY: info
       JAVA_TOOL_OPTIONS: >-
-        -XX:MaxRAMPercentage=60.0
-        -XX:InitialRAMPercentage=20.0
+        -XX:MaxRAMPercentage=50.0
+        -XX:InitialRAMPercentage=10.0
+        -XX:MaxDirectMemorySize=128m
+        -XX:MaxMetaspaceSize=160m
+        -Xss512k
         -XX:+ExitOnOutOfMemoryError
       # 容器调上游走宿主 Clash 代理（容器 DNS 被 fake-ip 劫持，需走代理才能连公网上游）
       HTTPS_PROXY: http://host.docker.internal:7890

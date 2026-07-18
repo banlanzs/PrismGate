@@ -74,6 +74,7 @@ public class ChatService {
 
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {};
+    private static final int DEBUG_BODY_LIMIT = 512 * 1024;
 
     /**
      * 非流式: ingress == egress 透传 (W2), 否则走 IR 转换链路.
@@ -356,7 +357,6 @@ public class ChatService {
                 })
                 .filter(sse -> !"[DONE]".equals(sse.data()))
                 .doOnNext(e -> emitted.set(true))
-                .onBackpressureBuffer()
                 .onErrorResume(e -> {
                     if (emitted.get()) {
                         log.warn("stream interrupted after emit: {}", e.toString());
@@ -903,21 +903,42 @@ public class ChatService {
 
     /** 将 WebClient 解码后的 SSE 重新拼成可读原文，供流式 debug 日志展示。 */
     private static void appendDebugSse(StringBuilder target, ServerSentEvent<String> sse) {
-        if (target == null || sse == null || target.length() >= 512 * 1024) return;
-        if (sse.id() != null) target.append("id: ").append(sse.id()).append('\n');
-        if (sse.event() != null) target.append("event: ").append(sse.event()).append('\n');
-        if (sse.data() != null) target.append("data: ").append(sse.data()).append('\n');
-        target.append('\n');
+        if (target == null || sse == null || target.length() >= DEBUG_BODY_LIMIT) return;
+        if (sse.id() != null) {
+            appendDebugText(target, "id: ");
+            appendDebugText(target, sse.id());
+            appendDebugText(target, "\n");
+        }
+        if (sse.event() != null) {
+            appendDebugText(target, "event: ");
+            appendDebugText(target, sse.event());
+            appendDebugText(target, "\n");
+        }
+        if (sse.data() != null) {
+            appendDebugText(target, "data: ");
+            appendDebugText(target, sse.data());
+            appendDebugText(target, "\n");
+        }
+        appendDebugText(target, "\n");
     }
 
     /** 连接失败时保留上游错误响应 body；无响应 body 时记录错误摘要。 */
     private static void appendDebugError(StringBuilder target, Throwable error) {
-        if (target == null || error == null || target.length() >= 512 * 1024) return;
+        if (target == null || error == null || target.length() >= DEBUG_BODY_LIMIT) return;
         if (error instanceof WebClientResponseException wce && !wce.getResponseBodyAsString().isBlank()) {
-            target.append(wce.getResponseBodyAsString());
+            appendDebugText(target, wce.getResponseBodyAsString());
             return;
         }
-        target.append("[stream error] ").append(errSummary(error));
+        appendDebugText(target, "[stream error] ");
+        appendDebugText(target, errSummary(error));
+    }
+
+    private static void appendDebugText(StringBuilder target, String text) {
+        if (text == null) return;
+        int remaining = DEBUG_BODY_LIMIT - target.length();
+        if (remaining > 0) {
+            target.append(text, 0, Math.min(text.length(), remaining));
+        }
     }
 
     private static final class DebugHeaders {
@@ -934,8 +955,8 @@ public class ChatService {
     private static byte[] truncateBody(String body) {
         if (body == null) return null;
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length <= 512 * 1024) return bytes;
-        byte[] truncated = new byte[512 * 1024];
+        if (bytes.length <= DEBUG_BODY_LIMIT) return bytes;
+        byte[] truncated = new byte[DEBUG_BODY_LIMIT];
         System.arraycopy(bytes, 0, truncated, 0, truncated.length);
         return truncated;
     }

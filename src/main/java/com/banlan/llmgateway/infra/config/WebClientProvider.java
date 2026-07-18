@@ -2,11 +2,13 @@ package com.banlan.llmgateway.infra.config;
 
 import com.banlan.llmgateway.gateway.resilience.SettingService;
 import io.netty.channel.ChannelOption;
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 import org.springframework.http.client.reactive.ClientHttpConnector;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
 import reactor.netty.transport.ProxyProvider;
 
 import java.net.URI;
@@ -32,6 +34,15 @@ public class WebClientProvider {
     private static final Duration RESPONSE_TIMEOUT = Duration.ofMinutes(5);
 
     private final SettingService settingService;
+    private final ConnectionProvider connectionProvider = ConnectionProvider.builder("upstream")
+            .maxConnections(100)
+            .pendingAcquireMaxCount(200)
+            .pendingAcquireTimeout(Duration.ofSeconds(30))
+            .maxIdleTime(Duration.ofSeconds(30))
+            .maxLifeTime(Duration.ofMinutes(10))
+            .evictInBackground(Duration.ofSeconds(30))
+            .lifo()
+            .build();
     private final AtomicReference<ClientHttpConnector> connectorRef = new AtomicReference<>();
     private final AtomicReference<WebClient> webClientRef = new AtomicReference<>();
 
@@ -55,13 +66,18 @@ public class WebClientProvider {
         rebuild();
     }
 
+    @PreDestroy
+    public void dispose() {
+        connectionProvider.dispose();
+    }
+
     /** 当前是否启用了代理（供 SSRF 校验跳过内网 IP 段判断）。 */
     public boolean isProxyEnabled() {
         return resolveProxy() != null;
     }
 
     private void rebuild() {
-        HttpClient httpClient = HttpClient.create()
+        HttpClient httpClient = HttpClient.create(connectionProvider)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) CONNECT_TIMEOUT.toMillis())
                 .responseTimeout(RESPONSE_TIMEOUT);
         ProxyTarget proxy = resolveProxy();

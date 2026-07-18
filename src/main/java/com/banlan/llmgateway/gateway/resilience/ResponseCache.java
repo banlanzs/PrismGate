@@ -17,8 +17,12 @@ import java.time.Duration;
 @Component
 public class ResponseCache {
 
-    private final Cache<String, UnifiedChatResponse> cache = Caffeine.newBuilder()
-            .maximumSize(1000)
+    private static final long MAX_CACHE_WEIGHT = 32L * 1024 * 1024;
+
+    private final Cache<String, UnifiedChatResponse> cache = Caffeine
+            .<String, UnifiedChatResponse>newBuilder()
+            .maximumWeight(MAX_CACHE_WEIGHT)
+            .weigher(ResponseCache::estimateWeight)
             .expireAfterWrite(Duration.ofSeconds(300))
             .recordStats()
             .build();
@@ -38,5 +42,27 @@ public class ResponseCache {
     /** 缓存统计 (命中率等), 供管理后台/日志用. */
     public com.github.benmanes.caffeine.cache.stats.CacheStats stats() {
         return cache.stats();
+    }
+
+    private static int estimateWeight(String key, UnifiedChatResponse response) {
+        long chars = length(key) + length(response.getFinishReason());
+        if (response.getMessage() != null) {
+            chars += length(response.getMessage().getRole());
+            if (response.getMessage().getContents() != null) {
+                for (var content : response.getMessage().getContents()) {
+                    chars += length(content.getType())
+                            + length(content.getText())
+                            + length(content.getImageUrl())
+                            + length(content.getToolCallId())
+                            + length(content.getToolName());
+                }
+            }
+        }
+        long bytes = 36L * 1024 + chars * 2L;
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(1L, bytes));
+    }
+
+    private static int length(String value) {
+        return value != null ? value.length() : 0;
     }
 }
