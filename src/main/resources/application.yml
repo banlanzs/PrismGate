@@ -28,6 +28,9 @@ spring:
       port: 6379
       timeout: 2000ms
   # Thymeleaf（原本错缩进为 springdoc 子键导致未生效，已提回 spring 顶层）
+  webflux:
+    session:
+      timeout: 4h         # 控制台登录会话空闲超时（默认 30m，改为 4h 避免短时间无操作就掉登录）
   thymeleaf:
     prefix: classpath:/templates/
     suffix: .html

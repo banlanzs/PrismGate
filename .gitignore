@@ -26,3 +26,9 @@ HELP.md
 mvnw
 mvnw.cmd
 .DS_Store
+
+# Stress test generated
+scripts/stress-test/__pycache__/
+scripts/stress-test/results/
+scripts/stress-test/test_keys.txt
+scripts/stress-test/model_pool.json
