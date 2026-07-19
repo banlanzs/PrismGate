@@ -32,6 +32,28 @@
     document.querySelector('.sidebar')?.classList.toggle('mobile-open');
   }
 
+  /* ─── Sidebar collapse ─────────────────────────────────────── */
+  function applySidebarCollapsed(state) {
+    var sidebar = document.querySelector('.sidebar');
+    var shell = document.querySelector('.app-shell');
+    var icon = document.getElementById('sidebarToggleIcon');
+    if (sidebar) sidebar.classList.toggle('collapsed', state);
+    if (shell) shell.classList.toggle('sidebar-collapsed', state);
+    if (icon) icon.textContent = state ? '▶' : '◀';
+    localStorage.setItem('gw-sidebar-collapsed', state ? '1' : '0');
+  }
+  function initSidebarCollapse() {
+    var saved = localStorage.getItem('gw-sidebar-collapsed') === '1';
+    applySidebarCollapsed(saved);
+    var btn = document.getElementById('sidebarToggleBtn');
+    if (btn) {
+      btn.addEventListener('click', function() {
+        var cur = document.querySelector('.sidebar')?.classList.contains('collapsed');
+        applySidebarCollapsed(!cur);
+      });
+    }
+  }
+
   /* ─── Account menu ──────────────────────────────────────────── */
   function closeAccountMenus() {
     document.querySelectorAll('.account-menu').forEach(menu => {
@@ -366,6 +388,7 @@
 
   /* ─── Boot ──────────────────────────────────────────────────── */
   function boot() {
+    initSidebarCollapse();
     initTabs(document);
     // wire table search inputs declared with data-search-table
     document.querySelectorAll('[data-search-table]').forEach(input => {

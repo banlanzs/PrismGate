@@ -76,27 +76,10 @@
                     <div class="card-header"><h3>按模型聚合</h3></div>
                     <div class="no-pad">
                         <div class="table-wrap" style="height:340px;overflow:auto">
-                            <table class="data-table">
+                            <table class="data-table" id="modelAggTable">
                                 <thead><tr><th>模型</th><th>请求</th><th>Token</th><th>成功率</th><th>平均延迟</th></tr></thead>
-                                <tbody>
-                                    <tr th:each="a : ${byModel}">
-                                        <td><strong th:text="${a.groupKey}">model</strong></td>
-                                        <td th:text="${#numbers.formatInteger(a.requestCount, 0, 'COMMA')}">0</td>
-                                        <td th:text="${a.totalTokens != null ? #numbers.formatInteger(a.totalTokens, 0, 'COMMA') : '-'}">0</td>
-                                        <td>
-                                            <span class="badge healthy" th:if="${a.requestCount > 0 and a.successCount != null and (a.successCount * 1.0 / a.requestCount) >= 0.95}">
-                                                <span class="dot"></span><span th:text="${#numbers.formatDecimal(a.successCount * 100.0 / a.requestCount, 1, 1)} + '%'">99%</span>
-                                            </span>
-                                            <span class="badge warning" th:if="${a.requestCount > 0 and a.successCount != null and (a.successCount * 1.0 / a.requestCount) < 0.95}">
-                                                <span class="dot"></span><span th:text="${#numbers.formatDecimal(a.successCount * 100.0 / a.requestCount, 1, 1)} + '%'">90%</span>
-                                            </span>
-                                            <span class="badge disabled" th:if="${a.requestCount == 0 or a.successCount == null}"><span class="dot"></span>—</span>
-                                        </td>
-                                        <td style="font-family:var(--font-mono)" th:text="${a.avgLatencyMs != null ? a.avgLatencyMs + 'ms' : '-'}">0ms</td>
-                                    </tr>
-                                    <tr th:if="${#lists.isEmpty(byModel)}">
-                                        <td colspan="5" style="text-align:center;color:var(--muted);padding:24px">暂无数据</td>
-                                    </tr>
+                                <tbody id="modelAggBody">
+                                    <!-- JS render -->
                                 </tbody>
                             </table>
                         </div>
@@ -107,27 +90,10 @@
                     <div class="card-header"><h3>按渠道聚合</h3></div>
                     <div class="no-pad">
                         <div class="table-wrap" style="height:340px;overflow:auto">
-                            <table class="data-table">
+                            <table class="data-table" id="channelAggTable">
                                 <thead><tr><th>渠道</th><th>请求</th><th>Token</th><th>成功率</th><th>平均延迟</th></tr></thead>
-                                <tbody>
-                                    <tr th:each="a : ${byChannel}">
-                                        <td><strong th:text="${channelNameByGroupKey.get(a.groupKey) ?: ('已删除渠道#' + a.groupKey)}">channel</strong></td>
-                                        <td th:text="${#numbers.formatInteger(a.requestCount, 0, 'COMMA')}">0</td>
-                                        <td th:text="${a.totalTokens != null ? #numbers.formatInteger(a.totalTokens, 0, 'COMMA') : '-'}">0</td>
-                                        <td>
-                                            <span class="badge healthy" th:if="${a.requestCount > 0 and a.successCount != null and (a.successCount * 1.0 / a.requestCount) >= 0.95}">
-                                                <span class="dot"></span><span th:text="${#numbers.formatDecimal(a.successCount * 100.0 / a.requestCount, 1, 1)} + '%'">99%</span>
-                                            </span>
-                                            <span class="badge warning" th:if="${a.requestCount > 0 and a.successCount != null and (a.successCount * 1.0 / a.requestCount) < 0.95}">
-                                                <span class="dot"></span><span th:text="${#numbers.formatDecimal(a.successCount * 100.0 / a.requestCount, 1, 1)} + '%'">90%</span>
-                                            </span>
-                                            <span class="badge disabled" th:if="${a.requestCount == 0 or a.successCount == null}"><span class="dot"></span>—</span>
-                                        </td>
-                                        <td style="font-family:var(--font-mono)" th:text="${a.avgLatencyMs != null ? a.avgLatencyMs + 'ms' : '-'}">0ms</td>
-                                    </tr>
-                                    <tr th:if="${#lists.isEmpty(byChannel)}">
-                                        <td colspan="5" style="text-align:center;color:var(--muted);padding:24px">暂无数据</td>
-                                    </tr>
+                                <tbody id="channelAggBody">
+                                    <!-- JS render -->
                                 </tbody>
                             </table>
                         </div>
@@ -138,15 +104,136 @@
         </main>
     </div>
 </div>
+<style>
+    .sort-th { cursor:pointer; user-select:none; white-space:nowrap; }
+    .sort-th:hover { color:var(--accent); }
+    .sort-arrow { font-size:10px; margin-left:2px; color:var(--muted); }
+    .sort-th.active .sort-arrow { color:var(--accent); }
+</style>
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
-    const byDay = /*[[${byDay}]]*/ [];
-    const byHour = /*[[${byHour}]]*/ [];
+    /* ===== 服务端数据（全局） ===== */
+    var byDay = /*[[${byDay}]]*/ [];
+    var byHour = /*[[${byHour}]]*/ [];
+    var byModel = /*[[${byModel}]]*/ [];
+    var byChannel = /*[[${byChannel}]]*/ [];
+    var channelNameMap = /*[[${channelNameByGroupKey}]]*/ {};
 
-    document.addEventListener('app:ready', () => {
+    /* ===== 客户端排序 ===== */
+    function fmtShortTokens(n) {
+        if (n == null || !Number.isFinite(Number(n))) return '-';
+        var v = Number(n);
+        if (v >= 1e9) return (v / 1e9).toFixed(1) + 'G';
+        if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M';
+        if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
+        return String(v);
+    }
+    function sortTable(tableId, col, asc) {
+        var tbody = document.querySelector('#' + tableId + ' tbody');
+        if (!tbody) return;
+        var key = SORT_KEYS[col];
+        if (!key) return;
+        var rows = Array.from(tbody.querySelectorAll('tr[data-sortable]'));
+        rows.sort(function(a, b) {
+            var va = key.get(a._data), vb = key.get(b._data);
+            var cmp = key.numeric ? (Number(va) - Number(vb)) : String(va).localeCompare(String(vb));
+            return asc ? cmp : -cmp;
+        });
+        rows.forEach(function(r) { tbody.appendChild(r); });
+        document.querySelectorAll('#' + tableId + ' .sort-th').forEach(function(th) {
+            th.classList.remove('active');
+            var arrow = th.querySelector('.sort-arrow');
+            if (arrow) arrow.textContent = '▴';
+        });
+        var activeTh = document.querySelector('#' + tableId + ' .sort-th[data-sort="' + col + '"]');
+        if (activeTh) {
+            activeTh.classList.add('active');
+            var arrow = activeTh.querySelector('.sort-arrow');
+            if (arrow) arrow.textContent = asc ? '▴' : '▾';
+        }
+    }
+    function setupSort(tableId, dataArray, cols) {
+        var thead = document.querySelector('#' + tableId + ' thead tr');
+        if (!thead) return;
+        thead.querySelectorAll('th').forEach(function(th, i) {
+            var col = cols[i];
+            if (!col) return;
+            th.classList.add('sort-th');
+            th.setAttribute('data-sort', col);
+            th.innerHTML = th.textContent + ' <span class="sort-arrow">▴</span>';
+            th.addEventListener('click', function() {
+                var asc = th.classList.contains('active') ? !th._asc : true;
+                th._asc = asc;
+                sortTable(tableId, col, asc);
+            });
+        });
+        var tbody = document.querySelector('#' + tableId + ' tbody');
+        if (!tbody) return;
+        var rows = tbody.querySelectorAll('tr[data-sortable]');
+        rows.forEach(function(row, i) { row._data = dataArray[i]; });
+    }
+
+    function renderModelRow(a) {
+        return '<tr data-sortable><td><strong>' + esc(a.groupKey) + '</strong></td>'
+            + '<td>' + Number(a.requestCount).toLocaleString('zh-CN') + '</td>'
+            + '<td>' + fmtShortTokens(a.totalTokens) + '</td>'
+            + '<td>' + (a.requestCount > 0 && a.successCount != null
+                ? (a.successCount / a.requestCount >= 0.95
+                    ? '<span class="badge healthy"><span class="dot"></span>' + (a.successCount * 100 / a.requestCount).toFixed(1) + '%</span>'
+                    : '<span class="badge warning"><span class="dot"></span>' + (a.successCount * 100 / a.requestCount).toFixed(1) + '%</span>')
+                : '<span class="badge disabled"><span class="dot"></span>—</span>') + '</td>'
+            + '<td style="font-family:var(--font-mono)">' + (a.avgLatencyMs != null ? a.avgLatencyMs + 'ms' : '-') + '</td></tr>';
+    }
+    function renderChannelRow(a) {
+        var chName = channelNameMap[String(a.groupKey)] || ('已删除渠道#' + a.groupKey);
+        return '<tr data-sortable><td><strong>' + esc(chName) + '</strong></td>'
+            + '<td>' + Number(a.requestCount).toLocaleString('zh-CN') + '</td>'
+            + '<td>' + fmtShortTokens(a.totalTokens) + '</td>'
+            + '<td>' + (a.requestCount > 0 && a.successCount != null
+                ? (a.successCount / a.requestCount >= 0.95
+                    ? '<span class="badge healthy"><span class="dot"></span>' + (a.successCount * 100 / a.requestCount).toFixed(1) + '%</span>'
+                    : '<span class="badge warning"><span class="dot"></span>' + (a.successCount * 100 / a.requestCount).toFixed(1) + '%</span>')
+                : '<span class="badge disabled"><span class="dot"></span>—</span>') + '</td>'
+            + '<td style="font-family:var(--font-mono)">' + (a.avgLatencyMs != null ? a.avgLatencyMs + 'ms' : '-') + '</td></tr>';
+    }
+    function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    /* Thymeleaf 内联 JSON 无法直接用 Object.values 的场景 — 提前处理 */
+    var SORT_KEYS = {
+        'name': { get: function(a) { return (a.groupKey || '').toLowerCase(); }, numeric: false },
+        'requests': { get: function(a) { return a.requestCount || 0; }, numeric: true },
+        'tokens': { get: function(a) { return a.totalTokens || 0; }, numeric: true },
+        'rate': { get: function(a) { return (!a.requestCount || a.successCount == null) ? 0 : a.successCount / a.requestCount; }, numeric: true },
+        'latency': { get: function(a) { return a.avgLatencyMs != null ? a.avgLatencyMs : -1; }, numeric: true }
+    };
+
+    document.addEventListener('app:ready', function() {
         // KPI token 用 K/M/E
-        const tokenEl = document.getElementById('usage-total-tokens');
+        var tokenEl = document.getElementById('usage-total-tokens');
         if (tokenEl) tokenEl.textContent = GW.fmtTokens(Number(tokenEl.textContent) || 0);
+
+        // 渲染聚合表格 (全局 byModel/byChannel/channelNameMap 已由 Thymeleaf 注入)
+        var modelBody = document.getElementById('modelAggBody');
+        var channelBody = document.getElementById('channelAggBody');
+        // 列映射：模型表 name=模型名, 渠道表 name=渠道名
+        var MODEL_COLS = ['name','requests','tokens','rate','latency'];
+        var CHANNEL_COLS = ['name','requests','tokens','rate','latency'];
+        if (modelBody) {
+            if (byModel.length > 0) {
+                modelBody.innerHTML = byModel.map(renderModelRow).join('');
+                setupSort('modelAggTable', byModel, MODEL_COLS);
+            } else {
+                modelBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">暂无数据</td></tr>';
+            }
+        }
+        if (channelBody) {
+            if (byChannel.length > 0) {
+                channelBody.innerHTML = byChannel.map(renderChannelRow).join('');
+                setupSort('channelAggTable', byChannel, CHANNEL_COLS);
+            } else {
+                channelBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">暂无数据</td></tr>';
+            }
+        }
 
         function shortLabel(key) {
             // "2026-07-17 14:00" → "14:00"；"2026-07-17" → "07-17"

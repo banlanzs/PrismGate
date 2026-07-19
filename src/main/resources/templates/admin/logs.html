@@ -116,6 +116,7 @@
                     </select>
                     <button type="button" class="btn btn-ghost btn-sm" id="columnSettingsBtn"
                             data-toggle="modal" data-target="#log-column-modal">列设置</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="clearFiltersBtn">清除筛选</button>
                 </div>
                 <span id="lastUpdated" style="font-size:12px;color:var(--muted);margin-left:auto">等待首次同步</span>
             </div>
@@ -694,6 +695,17 @@
     nextPage.addEventListener('click', () => {
         offset = offset + Number(limitSelect.value);
         loadLogs(true);
+    });
+
+    document.getElementById('clearFiltersBtn').addEventListener('click', () => {
+        rangeFilter.value = 'today';
+        statusFilter.value = 'all';
+        streamFilter.value = 'all';
+        channelFilter.value = '';
+        modelFilter.value = '';
+        searchInput.value = '';
+        limitSelect.value = '100';
+        resetAndLoad();
     });
 
     applyColumnVisibility();

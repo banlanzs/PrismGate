@@ -391,6 +391,31 @@ public class AdminUiController {
         return adminService.deleteUser(id).thenReturn("redirect:/tokens");
     }
 
+    /** 快速切换用户启用/禁用（表单提交，与渠道状态切换一致） */
+    @PostMapping("/users/{id}/status")
+    public Mono<String> updateUserStatus(@PathVariable Long id,
+                                         ServerWebExchange exchange) {
+        return exchange.getFormData().flatMap(formData -> {
+            String value = formData.getFirst("status");
+            Integer status = "1".equals(value) ? 1 : "0".equals(value) ? 0 : null;
+            return adminService.batchUserOperation("setStatus", List.of(id), status, null)
+                    .thenReturn("redirect:/tokens");
+        });
+    }
+
+    /** 批量用户操作 (JSON API) */
+    @PostMapping(value = "/api/users/batch", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> batchUserOperation(@RequestBody Map<String, Object> body) {
+        String action = (String) body.get("action");
+        @SuppressWarnings("unchecked")
+        List<Integer> rawIds = (List<Integer>) body.get("ids");
+        List<Long> ids = rawIds.stream().map(Long::valueOf).toList();
+        Integer statusValue = body.get("statusValue") != null ? ((Number) body.get("statusValue")).intValue() : null;
+        Long quotaValue = body.get("quotaValue") != null ? ((Number) body.get("quotaValue")).longValue() : null;
+        return adminService.batchUserOperation(action, ids, statusValue, quotaValue);
+    }
+
     /**
      * 解析前端提交的 modelMappingsJson, 批量创建映射.
      */
@@ -436,8 +461,9 @@ public class AdminUiController {
     public Mono<Map<String, Object>> fetchModels(@RequestParam String baseUrl,
                                                  @RequestParam(required = false) String apiKey,
                                                  @RequestParam String protocol,
-                                                 @RequestParam(required = false) Long channelId) {
-        return adminService.fetchUpstreamModels(channelId, baseUrl, apiKey, protocol)
+                                                 @RequestParam(required = false) Long channelId,
+                                                 @RequestParam(required = false) String modelsPath) {
+        return adminService.fetchUpstreamModels(channelId, baseUrl, apiKey, protocol, modelsPath)
                 .map(models -> Map.<String, Object>of("success", true, "models", models))
                 .onErrorResume(error -> Mono.just(Map.of(
                         "success", false,

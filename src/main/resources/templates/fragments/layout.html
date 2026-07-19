@@ -20,36 +20,36 @@
     </a>
     <nav>
         <div class="sidebar-section-title">工作区</div>
-        <a th:href="@{/dashboard}" class="nav-link" th:classappend="${activePage == 'dashboard'} ? ' active' : ''">
+        <a th:href="@{/dashboard}" class="nav-link" aria-label="概览" th:classappend="${activePage == 'dashboard'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="6" width="4" height="15" rx="1"/><rect x="17" y="9" width="4" height="12" rx="1"/></svg></span>
             <span>概览</span>
         </a>
-        <a th:href="@{/channels}" class="nav-link" th:classappend="${activePage == 'channels'} ? ' active' : ''">
+        <a th:href="@{/channels}" class="nav-link" aria-label="渠道管理" th:classappend="${activePage == 'channels'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7H17M17 7L14 4M17 7L14 10"/><path d="M17 17H7M7 17L10 14M7 17L10 20"/></svg></span>
             <span>渠道管理</span>
         </a>
-        <a th:href="@{/playground}" class="nav-link" th:classappend="${activePage == 'playground'} ? ' active' : ''">
+        <a th:href="@{/playground}" class="nav-link" aria-label="测试场" th:classappend="${activePage == 'playground'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H4z"/><path d="M8 20h8M12 16v4M8 9h.01M12 9h.01M16 9h.01"/></svg></span>
             <span>测试场</span>
         </a>
-        <a th:href="@{/tokens}" class="nav-link" th:classappend="${activePage == 'users'} ? ' active' : ''">
+        <a th:href="@{/tokens}" class="nav-link" aria-label="令牌管理" th:classappend="${activePage == 'users'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="14" r="4"/><path d="M11 11L20 2M16 6L18 8"/></svg></span>
             <span>令牌管理</span>
         </a>
-        <a th:href="@{/usage}" class="nav-link" th:classappend="${activePage == 'usage'} ? ' active' : ''">
+        <a th:href="@{/usage}" class="nav-link" aria-label="调用统计" th:classappend="${activePage == 'usage'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="6" width="4" height="15" rx="1"/><rect x="17" y="9" width="4" height="12" rx="1"/></svg></span>
             <span>调用统计</span>
         </a>
-        <a th:href="@{/logs}" class="nav-link" th:classappend="${activePage == 'logs'} ? ' active' : ''">
+        <a th:href="@{/logs}" class="nav-link" aria-label="请求日志" th:classappend="${activePage == 'logs'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
             <span>请求日志</span>
         </a>
-        <a th:href="@{/prices}" class="nav-link" th:classappend="${activePage == 'prices'} ? ' active' : ''">
+        <a th:href="@{/prices}" class="nav-link" aria-label="模型价格" th:classappend="${activePage == 'prices'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3S7.5 5.8 7.5 7.5 9.5 10.5 12 10.5s4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"/></svg></span>
             <span>模型价格</span>
         </a>
         <div class="sidebar-section-title">系统</div>
-        <a th:href="@{/settings}" class="nav-link" th:classappend="${activePage == 'settings'} ? ' active' : ''">
+        <a th:href="@{/settings}" class="nav-link" aria-label="系统设置" th:classappend="${activePage == 'settings'} ? ' active' : ''">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
             <span>系统设置</span>
         </a>
@@ -74,6 +74,9 @@
         <span>网关控制台</span><span class="bc-sep">/</span><span th:text="${breadcrumb}">页面</span>
     </div>
     <div class="topbar-actions">
+        <button class="sidebar-toggle" id="sidebarToggleBtn" title="折叠侧边栏" aria-label="折叠侧边栏">
+            <span id="sidebarToggleIcon">◀</span>
+        </button>
         <span class="badge healthy"><span class="dot"></span>实时</span>
         <button class="btn btn-ghost btn-sm" data-toggle="theme" title="切换主题">
             <span id="theme-icon">◐</span>

@@ -275,7 +275,7 @@ class AdminServiceTest {
                 mock(SettingService.class), mock(WebClient.class), null) {
             @Override
             public reactor.core.publisher.Mono<List<String>> fetchUpstreamModels(
-                    String baseUrl, String apiKey, String protocol) {
+                    String baseUrl, String apiKey, String protocol, String modelsPath) {
                 usedKey.set(apiKey);
                 return reactor.core.publisher.Mono.just(List.of("LongCat-2.0"));
             }

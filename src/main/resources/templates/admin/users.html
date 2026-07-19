@@ -29,11 +29,20 @@
                         <button class="btn btn-primary" data-toggle="modal" data-target="#create-user-modal">+ 新建令牌</button>
                     </div>
                 </div>
+                <!-- 批量操作栏 -->
+                <div id="batchBar" style="display:none;padding:8px 20px;background:var(--accent-bg);border-bottom:1px solid var(--accent);align-items:center;gap:10px;flex-wrap:wrap">
+                    <span id="batchCount" style="font-size:13px;font-weight:600;color:var(--accent)">已选 0 项</span>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="batchSetStatus(1)" style="color:var(--success)">批量启用</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="batchSetStatus(0)" style="color:var(--danger)">批量禁用</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="batchSetQuota()">批量改配额</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="batchDelete()" style="color:var(--danger)">批量删除</button>
+                </div>
                 <div class="no-pad">
                     <div class="table-wrap">
                         <table class="data-table" id="users-tbl">
                             <thead>
                                 <tr>
+                                    <th style="width:32px"><input type="checkbox" id="selectAllUsers" onchange="toggleAllUsers(this.checked)" style="width:16px;height:16px;accent-color:var(--accent)"></th>
                                     <th>用户名</th>
                                     <th>API Key</th>
                                     <th>配额</th>
@@ -44,7 +53,8 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr th:each="u : ${users}">
+                                <tr th:each="u : ${users}" th:data-id="${u.id}">
+                                    <td><input type="checkbox" class="user-check" th:value="${u.id}" onchange="updateBatchBar()" style="width:16px;height:16px;accent-color:var(--accent)"></td>
                                     <td><strong th:text="${u.username}">username</strong></td>
                                     <td>
                                         <span class="token-val">
@@ -65,6 +75,12 @@
                                         <span class="badge disabled" th:if="${u.status != 1}"><span class="dot"></span>禁用</span>
                                     </td>
                                     <td>
+                                        <form th:action="@{/users/{id}/status(id=${u.id})}" method="post" style="display:inline">
+                                            <input type="hidden" name="status" th:value="${u.status == 1 ? 0 : 1}">
+                                            <button class="btn btn-ghost btn-sm" type="submit"
+                                                    th:text="${u.status == 1 ? '禁用' : '启用'}"
+                                                    th:style="${u.status == 1 ? '' : 'color:var(--success)'}">禁用</button>
+                                        </form>
                                         <button type="button" class="btn btn-ghost btn-sm"
                                                 th:data-id="${u.id}" th:data-username="${u.username}"
                                                 th:data-quota="${u.quotaToken}" th:data-status="${u.status}" th:data-channel-ids="${u.allowedChannelIds}" th:data-models="${u.allowedModels}"
@@ -76,10 +92,28 @@
                                     </td>
                                 </tr>
                                 <tr th:if="${#lists.isEmpty(users)}">
-                                    <td colspan="7" style="text-align:center;color:var(--muted);padding:32px">暂无用户</td>
+                                    <td colspan="8" style="text-align:center;color:var(--muted);padding:32px">暂无用户</td>
                                 </tr>
                             </tbody>
                         </table>
+                    </div>
+                </div>
+                <div id="user-pagination" style="display:flex;justify-content:space-between;gap:12px;padding:12px 20px;align-items:center;flex-wrap:wrap">
+                    <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)">
+                        每页
+                        <select id="user-page-size" style="padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg)">
+                            <option value="20">20</option>
+                            <option value="50">50</option>
+                            <option value="100">100</option>
+                        </select>
+                        条
+                    </label>
+                    <div style="display:flex;gap:8px;align-items:center">
+                        <button type="button" class="btn btn-ghost btn-sm" id="user-first">首页</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="user-prev">上一页</button>
+                        <span id="user-page-info" style="font-size:12px;color:var(--muted)"></span>
+                        <button type="button" class="btn btn-ghost btn-sm" id="user-next">下一页</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="user-last">末页</button>
                     </div>
                 </div>
             </div>
@@ -227,6 +261,79 @@
         document.getElementById('editAllowedChannelIds').value = JSON.stringify(Array.from(document.querySelectorAll('[data-scope=channel]:checked')).map(el => Number(el.value)));
         document.getElementById('editAllowedModels').value = JSON.stringify(Array.from(document.querySelectorAll('[data-scope=model]:checked')).map(el => el.value));
     }
+    /* ===== 批量操作 ===== */
+    function checkedIds() {
+        return Array.from(document.querySelectorAll('.user-check:checked')).map(cb => Number(cb.value));
+    }
+    function updateBatchBar() {
+        const ids = checkedIds();
+        const bar = document.getElementById('batchBar');
+        bar.style.display = ids.length > 0 ? 'flex' : 'none';
+        document.getElementById('batchCount').textContent = '已选 ' + ids.length + ' 项';
+        document.getElementById('selectAllUsers').checked = ids.length > 0 && ids.length === document.querySelectorAll('.user-check').length;
+    }
+    function toggleAllUsers(checked) {
+        document.querySelectorAll('.user-check').forEach(cb => { cb.checked = checked; });
+        updateBatchBar();
+    }
+    async function batchOp(action, statusValue, quotaValue) {
+        const ids = checkedIds();
+        if (!ids.length) return;
+        const body = { action, ids };
+        if (statusValue != null) body.statusValue = statusValue;
+        if (quotaValue != null) body.quotaValue = quotaValue;
+        const resp = await fetch('/api/users/batch', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        if (resp.ok) window.location.reload();
+        else alert('操作失败: ' + (await resp.text()));
+    }
+    function batchSetStatus(status) {
+        const label = status === 1 ? '启用' : '禁用';
+        if (!confirm('确定批量' + label + checkedIds().length + ' 个用户？')) return;
+        batchOp('setStatus', status, null);
+    }
+    function batchDelete() {
+        if (!confirm('确定批量删除 ' + checkedIds().length + ' 个用户？此操作不可撤销。')) return;
+        batchOp('delete', null, null);
+    }
+    function batchSetQuota() {
+        const v = prompt('请输入新配额（Token 数量）：');
+        if (v == null || v === '') return;
+        const num = Number(v);
+        if (!Number.isFinite(num) || num < 0) { alert('请输入有效数字'); return; }
+        if (!confirm('确定将 ' + checkedIds().length + ' 个用户的配额设为 ' + num.toLocaleString() + '？')) return;
+        batchOp('setQuota', null, num);
+    }
+
+    /* ===== 分页 ===== */
+    var userRows = Array.from(document.querySelectorAll('#users-tbl tbody tr[data-id]'));
+    var userPage = 1, userPageSize = 20;
+    function applyUserPage() {
+        var total = userRows.length;
+        var pages = Math.max(1, Math.ceil(total / userPageSize));
+        userPage = Math.min(userPage, pages);
+        var start = (userPage - 1) * userPageSize;
+        var end = start + userPageSize;
+        userRows.forEach(function(row, i) { row.style.display = (i >= start && i < end) ? '' : 'none'; });
+        document.getElementById('user-page-info').textContent = '第 ' + userPage + ' / ' + pages + ' 页（共 ' + total + '）';
+        document.getElementById('user-first').disabled = userPage <= 1;
+        document.getElementById('user-prev').disabled = userPage <= 1;
+        document.getElementById('user-next').disabled = userPage >= pages;
+        document.getElementById('user-last').disabled = userPage >= pages;
+    }
+    document.getElementById('user-page-size').addEventListener('change', function() {
+        userPageSize = Number(this.value) || 20;
+        userPage = 1;
+        applyUserPage();
+    });
+    document.getElementById('user-first').addEventListener('click', function() { userPage = 1; applyUserPage(); });
+    document.getElementById('user-prev').addEventListener('click', function() { if (userPage > 1) { userPage--; applyUserPage(); } });
+    document.getElementById('user-next').addEventListener('click', function() { userPage++; applyUserPage(); });
+    document.getElementById('user-last').addEventListener('click', function() { userPage = Infinity; applyUserPage(); });
+    applyUserPage();
+
     function openEditUser(button) {
         const quota = Number(button.dataset.quota || 0);
         renderScope('editChannelScope', scopeChannels, parseScope(button.dataset.channelIds), 'channel');

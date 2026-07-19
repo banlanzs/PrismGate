@@ -199,6 +199,13 @@ public class AdminService {
      *   - Gemini: /v1beta/models
      */
     public Mono<List<String>> fetchUpstreamModels(String baseUrl, String apiKey, String protocol) {
+        return fetchUpstreamModels(baseUrl, apiKey, protocol, null);
+    }
+
+    /**
+     * @param modelsPath 自定义模型列表路径，如 /v1/models 或 /models；为 null 时按协议取默认值
+     */
+    public Mono<List<String>> fetchUpstreamModels(String baseUrl, String apiKey, String protocol, String modelsPath) {
         // SSRF 防护移入 Mono 链内，保证异常走调用方的 onErrorResume（Codex P2 修复）
         // DNS 解析是阻塞的，必须放 boundedElastic
         return Mono.fromRunnable(() -> {
@@ -210,9 +217,11 @@ public class AdminService {
                 })
                 .subscribeOn(Schedulers.boundedElastic())
                 .then(Mono.defer(() -> {
-                    // 拉取模型列表的路径：OpenAI/Anthropic 用 /v1/models，Gemini 用 /v1beta/models
-                    String modelsPath = "GEMINI".equals(protocol) ? "/v1beta/models" : "/v1/models";
-                    String modelsUrl = baseUrl.replaceAll("/+$", "") + modelsPath;
+                    // 拉取模型列表的路径：未指定时 OpenAI/Anthropic 用 /v1/models，Gemini 用 /v1beta/models
+                    String effectivePath = modelsPath != null && !modelsPath.isBlank()
+                            ? modelsPath
+                            : ("GEMINI".equals(protocol) ? "/v1beta/models" : "/v1/models");
+                    String modelsUrl = baseUrl.replaceAll("/+$", "") + effectivePath;
                     String requestUrl = "GEMINI".equals(protocol)
                             ? modelsUrl + "?key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8)
                             : modelsUrl;
@@ -265,8 +274,13 @@ public class AdminService {
     /** 编辑渠道时允许 Key 留空，改用数据库中该渠道已保存的原 Key。 */
     public Mono<List<String>> fetchUpstreamModels(Long channelId, String baseUrl,
                                                    String apiKey, String protocol) {
+        return fetchUpstreamModels(channelId, baseUrl, apiKey, protocol, null);
+    }
+
+    public Mono<List<String>> fetchUpstreamModels(Long channelId, String baseUrl,
+                                                   String apiKey, String protocol, String modelsPath) {
         if (apiKey != null && !apiKey.isBlank()) {
-            return fetchUpstreamModels(baseUrl, apiKey, protocol);
+            return fetchUpstreamModels(baseUrl, apiKey, protocol, modelsPath);
         }
         if (channelId == null) {
             return Mono.just(List.of());
@@ -277,7 +291,7 @@ public class AdminService {
                     if (channel == null || channel.getApiKey() == null || channel.getApiKey().isBlank()) {
                         return Mono.just(List.of());
                     }
-                    return fetchUpstreamModels(baseUrl, channel.getApiKey(), protocol);
+                    return fetchUpstreamModels(baseUrl, channel.getApiKey(), protocol, modelsPath);
                 });
     }
 
@@ -401,6 +415,39 @@ public class AdminService {
                 .subscribeOn(Schedulers.boundedElastic())
                 .doFinally(signal -> invalidateAuthCache()) // 删除后缓存立即失效（Codex P1 修复）
                 .then();
+    }
+
+    /** 批量用户操作：delete / setStatus / setQuota */
+    public Mono<Map<String, Object>> batchUserOperation(String action, List<Long> ids, Integer statusValue, Long quotaValue) {
+        return Mono.fromCallable(() -> {
+            int count = 0;
+            switch (action) {
+                case "delete" -> count = appUserMapper.deleteBatchIds(ids);
+                case "setStatus" -> {
+                    for (Long id : ids) {
+                        AppUser u = new AppUser();
+                        u.setId(id);
+                        u.setStatus(statusValue);
+                        appUserMapper.updateById(u);
+                        count++;
+                    }
+                }
+                case "setQuota" -> {
+                    validateQuota(quotaValue);
+                    for (Long id : ids) {
+                        AppUser u = new AppUser();
+                        u.setId(id);
+                        u.setQuotaToken(quotaValue);
+                        appUserMapper.updateById(u);
+                        count++;
+                    }
+                }
+                default -> throw new GatewayException(400, "invalid_request_error", "unknown_action",
+                        "unsupported batch action: " + action);
+            }
+            invalidateAuthCache();
+            return Map.<String, Object>of("success", true, "affected", count);
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 
     private void invalidateAuthCache() {
