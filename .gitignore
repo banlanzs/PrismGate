@@ -8,6 +8,10 @@ reference/
 .agents/
 output.json
 .ccg/
+icon.png
+icon2-1.png
+icon2.png
+design-schedule.md
 
 # Maven / Java
 target/

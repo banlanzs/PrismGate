@@ -107,7 +107,7 @@ public class ChatService {
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         return checkRateAndQuota(userId).then(
-                parseModelAndList(rawBody, userId)
+                parseModelAndList(rawBody, userId, false)
                         .flatMap(candidates -> {
                             SelectedChannel first = candidates.get(0);
                             SelectedContext seedCtx = toCtx(first, gatewayModel, rawBody, clientHeaders);
@@ -201,7 +201,7 @@ public class ChatService {
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     if (healthService.isChannelLevelFailure(code)) {
                         healthService.recordFailure(channelId, code);
-                        channelMetrics.recordFailure(channelId, latency);
+                        channelMetrics.recordFailure(channelId, latency, healthService.categorizeError(code));
                     }
                     if (isFailoverable(e) && currentIdx < candidates.size() - 1) {
                         return tryNonStreamChannels(ingressProto, candidates, currentIdx + 1, logId, startNano,
@@ -241,7 +241,7 @@ public class ChatService {
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         return checkRateAndQuota(userId).thenMany(
-                parseModelAndList(rawBody, userId)
+                parseModelAndList(rawBody, userId, true)
                         .flatMapMany(candidates -> {
                             SelectedChannel first = candidates.get(0);
                             SelectedContext seedCtx = toCtx(first, gatewayModel, rawBody, clientHeaders);
@@ -387,7 +387,7 @@ public class ChatService {
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordSuccess(channelId);
-                    channelMetrics.recordSuccess(channelId, latency);
+                    channelMetrics.recordSuccess(channelId, latency, fbm != null ? fbm : -1);
                     recordQuotaUsage(userId, usageRef.get());
                 })
                 .doOnError(e -> {
@@ -543,7 +543,7 @@ public class ChatService {
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordSuccess(channelId);
-                    channelMetrics.recordSuccess(channelId, latency);
+                    channelMetrics.recordSuccess(channelId, latency, fbm != null ? fbm : -1);
                     recordQuotaUsage(userId, usageRef.get());
                 });
     }
@@ -830,7 +830,7 @@ public class ChatService {
      * 公共前置: 解析 model -> 列出候选渠道（按优先级+权重排序）. 解析/路由失败抛 GatewayException.
      * 返回有序候选列表（ChatService 失败时按序 failover）.
      */
-    private Mono<List<SelectedChannel>> parseModelAndList(String rawBody, Long userId) {
+    private Mono<List<SelectedChannel>> parseModelAndList(String rawBody, Long userId, boolean streaming) {
         JsonNode root;
         try {
             root = objectMapper.readTree(rawBody);
@@ -841,7 +841,7 @@ public class ChatService {
         if (modelNode == null || modelNode.isNull()) {
             return Mono.error(new GatewayException(400, "invalid_request_error", "missing_model", "field 'model' is required"));
         }
-        return channelService.listCandidates(modelNode.asText(), userId);
+        return channelService.listCandidates(modelNode.asText(), userId, streaming);
     }
 
     private String parseGatewayModel(String rawBody) {

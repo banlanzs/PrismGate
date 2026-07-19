@@ -25,6 +25,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -104,7 +105,7 @@ class ChatServiceCancellationTest {
         channel.setBaseUrl("http://127.0.0.1:" + upstreamPort);
         channel.setApiKey("upstream-key");
         ChannelService channelService = mock(ChannelService.class);
-        when(channelService.listCandidates(eq("gateway-model"), any()))
+        when(channelService.listCandidates(eq("gateway-model"), any(), anyBoolean()))
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         when(channelService.selectByModel(eq("gateway-model"), any()))
                 .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));

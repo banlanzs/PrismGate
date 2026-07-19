@@ -2,6 +2,7 @@ package com.banlan.llmgateway.core.service;
 
 import com.banlan.llmgateway.admin.dto.SelectedChannel;
 import com.banlan.llmgateway.core.router.LoadBalanceStrategy;
+import com.banlan.llmgateway.core.router.ScoringEngine;
 import com.banlan.llmgateway.gateway.exception.GatewayException;
 import com.banlan.llmgateway.infra.entity.AppUser;
 import com.banlan.llmgateway.infra.entity.Channel;
@@ -14,6 +15,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -24,6 +26,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/**
+ * 渠道选择服务 (design-schedule.md: 能力过滤 → 熔断排除 → 评分排序 → 探索).
+ *
+ * <h3>调度流水线</h3>
+ * <ol>
+ *   <li>按网关模型 + 用户 scope 过滤模型映射 → 候选渠道池</li>
+ *   <li>剔除熔断 (status=-1) 和禁用 (status=0) 渠道</li>
+ *   <li>ScoringEngine 多因子评分排序（成功率/延迟或TTFT/并发利用率）</li>
+ *   <li>探索机制：定期给低流量健康渠道加分</li>
+ * </ol>
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -33,14 +46,27 @@ public class ChannelService {
     private final ChannelMapper channelMapper;
     private final AppUserMapper appUserMapper;
     private final LoadBalanceStrategy loadBalanceStrategy;
+    private final ScoringEngine scoringEngine;
+
+    /** 是否启用新版 ScoringEngine 排序（关闭时回退到 LoadBalanceStrategy）。 */
+    @Value("${gateway.schedule.scoring.enabled:true}")
+    private boolean scoringEnabled;
+
+    // ============================================================
+    // 单渠道选择（测试场/指定渠道用）
+    // ============================================================
 
     public Mono<SelectedChannel> selectByModel(String gatewayModel) {
-        return selectByModel(gatewayModel, null);
+        return selectByModel(gatewayModel, null, false);
     }
 
-    /** 返回按优先级+权重排序后的首选渠道（向后兼容）。 */
     public Mono<SelectedChannel> selectByModel(String gatewayModel, Long userId) {
-        return listCandidates(gatewayModel, userId)
+        return selectByModel(gatewayModel, userId, false);
+    }
+
+    /** 返回评分排序后的首选渠道。 */
+    public Mono<SelectedChannel> selectByModel(String gatewayModel, Long userId, boolean streaming) {
+        return listCandidates(gatewayModel, userId, streaming)
                 .map(list -> list.get(0));
     }
 
@@ -64,21 +90,42 @@ public class ChannelService {
                         : Mono.just(selected));
     }
 
-    /**
-     * 返回按优先级+权重排序后的有序候选列表（ChatService 失败时按序 failover）。
-     * 仅 status=1(CLOSED) 或 2(HALF_OPEN) 的渠道进入候选。
-     */
+    // ============================================================
+    // 候选列表（核心调度）
+    // ============================================================
+
+    /** @deprecated 使用 {@link #listCandidates(String, Long, boolean)} */
+    @Deprecated
     public Mono<List<SelectedChannel>> listCandidates(String gatewayModel, Long userId) {
+        return listCandidates(gatewayModel, userId, false);
+    }
+
+    /**
+     * 返回按综合得分降序排列的候选渠道列表（ChatService 失败时按序 failover）。
+     * <p>
+     * 仅 status=1(CLOSED) 或 2(HALF_OPEN) 的渠道进入候选。
+     *
+     * @param gatewayModel 网关模型名
+     * @param userId       用户 ID（可选，用于 scope 过滤）
+     * @param streaming    true=流式请求（评分侧重 TTFT），false=非流式（评分侧重总延迟）
+     */
+    public Mono<List<SelectedChannel>> listCandidates(String gatewayModel, Long userId, boolean streaming) {
         return Mono.fromCallable(() -> {
+            // 1. 用户 scope 过滤
             AppUser user = userId == null ? null : appUserMapper.selectById(userId);
             Set<String> allowedModels = stringScope(user == null ? null : user.getAllowedModels());
             Set<Long> allowedChannels = longScope(user == null ? null : user.getAllowedChannelIds());
             if (!allowedModels.isEmpty() && !allowedModels.contains(gatewayModel)) return List.<SelectedChannel>of();
+
+            // 2. 模型映射 → 候选渠道池
             List<ModelMapping> mappings = modelMappingMapper.selectList(new LambdaQueryWrapper<ModelMapping>()
                     .eq(ModelMapping::getGatewayModel, gatewayModel).eq(ModelMapping::getEnabled, 1));
             if (mappings.isEmpty()) return List.<SelectedChannel>of();
-            Map<Long, Channel> channels = channelMapper.selectBatchIds(mappings.stream().map(ModelMapping::getChannelId).toList())
+
+            Map<Long, Channel> channels = channelMapper.selectBatchIds(
+                    mappings.stream().map(ModelMapping::getChannelId).toList())
                     .stream().collect(Collectors.toMap(Channel::getId, channel -> channel));
+
             List<SelectedChannel> candidates = new ArrayList<>();
             for (ModelMapping mapping : mappings) {
                 if (!allowedChannels.isEmpty() && !allowedChannels.contains(mapping.getChannelId())) continue;
@@ -90,6 +137,11 @@ public class ChannelService {
                 }
             }
             if (candidates.isEmpty()) return List.<SelectedChannel>of();
+
+            // 3. 评分排序：优先用 ScoringEngine，回退到 LoadBalanceStrategy
+            if (scoringEnabled) {
+                return scoringEngine.rank(candidates, streaming);
+            }
             return loadBalanceStrategy.order(candidates, gatewayModel);
         }).subscribeOn(Schedulers.boundedElastic())
                 .flatMap(list -> list.isEmpty()
@@ -97,6 +149,10 @@ public class ChannelService {
                                 "No available channel for model: " + gatewayModel))
                         : Mono.just(list));
     }
+
+    // ============================================================
+    // scope 解析
+    // ============================================================
 
     private static Set<String> stringScope(String value) {
         if (value == null || value.isBlank()) return Set.of();

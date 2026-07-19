@@ -76,6 +76,22 @@ gateway:
     health-aware: true
     health-penalty-weight: 10
     health-min-samples: 20
+  # 渠道调度 (design-schedule.md §1-§7): 多因子评分 + 探索机制 + 错误类型区分
+  schedule:
+    scoring:
+      enabled: true                  # 启用 ScoringEngine（关则回退 LoadBalanceStrategy）
+      success-weight: 0.5            # 成功率权重
+      latency-weight: 0.3            # 延迟/TTFT 权重
+      inflight-weight: 0.2           # 并发利用率权重
+      success-threshold: 0.5         # 成功率阈值（低于此值二次惩罚）
+      exploration-interval: 20       # 探索间隔（每 N 个请求触发一次）
+      exploration-bonus: 0.15        # 探索加分值
+    metrics:
+      latency-alpha: 0.2             # 总延迟 EWMA 平滑因子 (α 越大近期权重越高)
+      ttft-alpha: 0.3                # TTFT EWMA 平滑因子
+      success-alpha: 0.1             # 成功率 EWMA 平滑因子
+    health:
+      auth-immediate-open: true      # 401/403 立即熔断（不等待 fail_count 阈值）
   log:
     retention-days: 30       # 日志保留天数，超过则由定时任务清理
     debug-enabled: true      # debug 采集开关：捕获上游 req/resp body 写入 debug_log 供排障

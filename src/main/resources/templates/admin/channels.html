@@ -360,18 +360,9 @@
                                 style="white-space:nowrap;display:none" onclick="copyEditApiKey()">复制 Key</button>
                     </div>
                 </div>
-                <div class="grid-2">
-                    <div class="form-field">
-                        <label>状态</label>
-                        <select name="status" id="editStatus">
-                            <option value="1">启用</option>
-                            <option value="0">禁用</option>
-                        </select>
-                    </div>
-                    <div class="form-field">
-                        <label>优先级</label>
-                        <input type="number" name="priority" id="editPriority" value="0">
-                    </div>
+                <div class="form-field">
+                    <label>优先级</label>
+                    <input type="number" name="priority" id="editPriority" value="0">
                 </div>
 
                 <!-- Models section：上游模型列改为 input，可手动输入，拉取结果也回填 input -->
@@ -539,7 +530,6 @@
         }
         form.weight.value = ch.weight || 1;
         form.priority.value = ch.priority || 0;
-        form.status.value = ch.status === 0 ? '0' : '1';
         ui.status.style.display = 'none';
         ui.status.textContent = '';
         setModelRows('edit', channelMappings[id] || []);
