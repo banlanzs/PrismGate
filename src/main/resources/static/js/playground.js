@@ -35,6 +35,41 @@
     });
   }
 
+  if (window.mermaid) {
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'default',
+      securityLevel: 'loose',
+      logLevel: 'error',
+      suppressErrors: true
+    });
+  }
+
+  /* ---- settings collapse ---- */
+  var settingsToggle = document.getElementById('playground-settings-toggle');
+  var settingsSidebar = document.querySelector('.playground-settings');
+  var settingsWorkbench = document.querySelector('.playground-workbench');
+  var settingsCollapsed = false;
+
+  function setSettingsCollapsed(collapsed) {
+    settingsCollapsed = collapsed;
+    settingsSidebar.classList.toggle('is-collapsed', collapsed);
+    settingsWorkbench.classList.toggle('is-settings-collapsed', collapsed);
+    settingsToggle.setAttribute('aria-label', collapsed ? '展开设置' : '折叠设置');
+    settingsToggle.title = collapsed ? '展开设置' : '折叠设置';
+    try { localStorage.setItem('gw-playground-settings-collapsed', collapsed ? '1' : '0'); } catch (_) { /* noop */ }
+  }
+
+  settingsToggle.addEventListener('click', function () {
+    setSettingsCollapsed(!settingsCollapsed);
+  });
+
+  try {
+    var saved = localStorage.getItem('gw-playground-settings-collapsed');
+    if (saved === '1') setSettingsCollapsed(true);
+  } catch (_) { /* noop */ }
+  /* ---- /settings collapse ---- */
+
   function setOptions(select, items, placeholder) {
     select.replaceChildren();
     if (!items.length) {
@@ -288,6 +323,33 @@
     return display ? ('$$' + escaped + '$$') : ('$' + escaped + '$');
   }
 
+  function renderDiagramBlocks(root) {
+    if (!root || !window.mermaid) return;
+    var blocks = root.querySelectorAll('pre code.language-mermaid, pre code.language-mm');
+    if (!blocks.length) return;
+    Array.from(blocks).forEach(function (codeBlock) {
+      var pre = codeBlock.parentElement;
+      if (!pre || pre.dataset.mermaidRendered === '1') return;
+      var code = (codeBlock.textContent || '').trim();
+      if (!code) return;
+      pre.dataset.mermaidRendered = '1';
+      var id = 'mermaid-' + Math.random().toString(36).slice(2, 9);
+      mermaid.render(id, code).then(function (result) {
+        var container = document.createElement('div');
+        container.className = 'playground-mermaid';
+        container.innerHTML = result.svg;
+        pre.replaceWith(container);
+      }).catch(function (err) {
+        pre.dataset.mermaidRendered = '0';
+        pre.classList.add('playground-mermaid-failed');
+        var errNote = document.createElement('div');
+        errNote.className = 'playground-mermaid-error';
+        errNote.textContent = 'Mermaid 渲染失败: ' + (err.message || err);
+        pre.insertAdjacentElement('afterend', errNote);
+      });
+    });
+  }
+
   function renderMath(root) {
     if (!root || !window.renderMathInElement) return;
     try {
@@ -337,9 +399,24 @@
             'math', 'annotation', 'semantics', 'mrow', 'mi', 'mo', 'mn',
             'msup', 'msub', 'msubsup', 'mfrac', 'msqrt', 'mroot', 'mtable',
             'mtr', 'mtd', 'mspace', 'mtext', 'mover', 'munder', 'munderover',
-            'span'
+            'span', 'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line',
+            'polyline', 'polygon', 'text', 'tspan', 'title', 'desc', 'defs',
+            'use', 'marker', 'linearGradient', 'radialGradient', 'stop',
+            'clipPath', 'filter', 'pattern', 'foreignObject'
           ],
-          ADD_ATTR: ['class', 'style', 'aria-hidden', 'focusable', 'role', 'xmlns']
+          ADD_ATTR: ['class', 'style', 'aria-hidden', 'focusable', 'role', 'xmlns',
+            'd', 'viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
+            'stroke-linejoin', 'transform', 'cx', 'cy', 'r', 'rx', 'ry',
+            'x', 'y', 'x1', 'y1', 'x2', 'y2', 'width', 'height',
+            'font-size', 'font-family', 'font-weight', 'text-anchor',
+            'dominant-baseline', 'marker-end', 'marker-start',
+            'id', 'href', 'xlink:href', 'gradientUnits', 'gradientTransform',
+            'offset', 'stop-color', 'stop-opacity', 'points', 'dx', 'dy',
+            'textLength', 'lengthAdjust', 'opacity', 'stroke-dasharray',
+            'stroke-dashoffset', 'clip-path', 'filterUnits',
+            'requiredExtensions', 'systemLanguage', 'alignment-baseline',
+            'preserveAspectRatio', 'overflow'
+          ]
         })
       : html;
   }
@@ -384,13 +461,19 @@
       if (message.content) {
         content.innerHTML = renderMarkdown(message.content);
         renderMath(content);
+        renderDiagramBlocks(content);
       } else if (message.pending) {
         content.innerHTML = '<span class="playground-typing">生成中<span class="playground-typing-dots"></span></span>';
       } else {
         content.textContent = '';
       }
     } else {
-      content.textContent = message.content || '';
+      content.classList.add('markdown-body');
+      if (message.content) {
+        content.innerHTML = renderMarkdown(message.content);
+        renderMath(content);
+        renderDiagramBlocks(content);
+      }
     }
     row.append(content);
     return row;

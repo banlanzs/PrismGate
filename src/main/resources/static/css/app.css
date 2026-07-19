@@ -982,6 +982,10 @@ input, select, textarea { font: inherit; color: inherit; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  transition: grid-template-columns 0.25s ease;
+}
+.playground-workbench.is-settings-collapsed {
+  grid-template-columns: 42px minmax(0, 1fr);
 }
 .playground-settings {
   display: flex;
@@ -990,6 +994,29 @@ input, select, textarea { font: inherit; color: inherit; }
   flex-direction: column;
   border-right: 1px solid var(--border);
   background: var(--surface);
+  transition: min-width 0.25s ease, flex 0.25s ease;
+  overflow: hidden;
+}
+.playground-settings.is-collapsed {
+  min-width: 0;
+  flex: 0 0 auto;
+  width: 42px;
+}
+.playground-settings.is-collapsed > * {
+  display: none;
+}
+.playground-settings.is-collapsed .playground-panel-header {
+  display: flex;
+  padding: 12px 8px;
+  border-bottom: none;
+  justify-content: center;
+  min-height: auto;
+}
+.playground-settings.is-collapsed .playground-panel-header h3 {
+  display: none;
+}
+.playground-settings.is-collapsed .playground-panel-header .btn-icon-only {
+  display: inline-flex;
 }
 .playground-panel-header {
   display: flex;
@@ -1003,6 +1030,29 @@ input, select, textarea { font: inherit; color: inherit; }
 .playground-panel-header h3 {
   font-size: var(--text-sm);
   font-weight: 700;
+}
+.playground-panel-header .btn-icon-only {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, transform 0.2s;
+}
+.playground-panel-header .btn-icon-only:hover {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+.playground-panel-header .btn-icon-only svg {
+  transition: transform 0.25s ease;
+}
+.playground-settings.is-collapsed .playground-panel-header .btn-icon-only svg {
+  transform: rotate(180deg);
 }
 .playground-settings-body {
   flex: 1 1 auto;
@@ -1119,7 +1169,9 @@ input, select, textarea { font: inherit; color: inherit; }
 .playground-message.user .playground-message-content {
   border-color: color-mix(in oklab, var(--accent), var(--border) 58%);
   background: color-mix(in oklab, var(--accent), var(--surface) 88%);
-  white-space: pre-wrap;
+}
+.playground-message.user .playground-message-content.markdown-body {
+  white-space: normal;
 }
 .playground-message.assistant .playground-message-content {
   white-space: normal;
@@ -1305,6 +1357,26 @@ input, select, textarea { font: inherit; color: inherit; }
   font-size: 1.05em;
 }
 
+.playground-mermaid {
+  margin: 0.6em 0;
+  overflow-x: auto;
+  text-align: center;
+}
+.playground-mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+.playground-mermaid-error {
+  margin: 0.6em 0;
+  padding: 0.6em 0.8em;
+  border-radius: var(--radius-sm);
+  background: var(--bg-warning, #fff3cd);
+  color: var(--text-warning, #856404);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 @media (max-width: 980px) {
   .playground-workbench { grid-template-columns: minmax(240px, 280px) minmax(0, 1fr); }
 }
@@ -1349,4 +1421,5 @@ input, select, textarea { font: inherit; color: inherit; }
   .playground-message { max-width: 90%; }
   .playground-composer { padding: 12px 14px 14px; }
   .playground-selection { max-width: 56vw; }
+  .playground-settings.is-collapsed { width: 38px; }
 }
