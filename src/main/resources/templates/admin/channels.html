@@ -90,6 +90,7 @@
                                     <th>协议</th>
                                     <th>Base URL</th>
                                     <th>模型</th>
+                                    <th title="channel_key 表中的 Key 数量（含禁用/熔断）">Key 数</th>
                                     <th>权重</th>
                                     <th>状态</th>
                                     <th title="连续渠道级失败次数（5xx/网络/401/403/429 等）；成功清零；熔断后保留">连续失败</th>
@@ -122,6 +123,10 @@
                                         <span th:if="${channelGatewayModelsMap.get(ch.id) == null or channelGatewayModelsMap.get(ch.id).isEmpty()}"
                                               style="font-size:12px;color:var(--muted)">-</span>
                                     </td>
+                                    <td>
+                                        <span class="badge" style="font-size:11px;background:var(--surface-2);color:var(--fg);font-family:var(--font-mono)"
+                                              th:text="${ch.keys != null ? #lists.size(ch.keys) : 0}">0</span>
+                                    </td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${ch.weight}">1</td>
                                     <td>
                                         <span class="badge healthy" th:if="${ch.status == 1}"><span class="dot"></span>在线</span>
@@ -148,7 +153,7 @@
                                     </td>
                                 </tr>
                                 <tr th:if="${#lists.isEmpty(channels)}">
-                                    <td colspan="8" style="text-align:center;color:var(--muted);padding:32px">暂无渠道</td>
+                                    <td colspan="9" style="text-align:center;color:var(--muted);padding:32px">暂无渠道</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -234,11 +239,15 @@
                     <input type="url" name="baseUrl" placeholder="https://api.openai.com/v1" required>
                 </div>
                 <div class="form-field">
-                    <label>API Key <span style="color:var(--danger)">*</span></label>
+                    <label>API Key <span style="color:var(--danger)">*</span>
+                        <span style="font-weight:400;color:var(--muted);font-size:12px">（支持多行，每行一条）</span>
+                    </label>
                     <div class="secret-input-wrap">
-                        <input type="text" name="apiKey" id="createApiKey" class="secret-masked"
-                               placeholder="sk-..." required autocomplete="one-time-code"
-                               autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-bwignore="true">
+                        <textarea name="apiKey" id="createApiKey" class="secret-masked"
+                                  placeholder="sk-key-1&#10;sk-key-2&#10;sk-key-3" required rows="3"
+                                  autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
+                                  data-lpignore="true" data-1p-ignore data-bwignore="true"
+                                  style="width:100%;resize:vertical;font-family:var(--font-mono);font-size:13px"></textarea>
                         <button type="button" class="secret-toggle" id="createApiKeyToggle"
                                 aria-controls="createApiKey" aria-pressed="false"
                                 aria-label="显示 API Key" title="显示 API Key"
@@ -255,6 +264,7 @@
                             </svg>
                         </button>
                     </div>
+                    <div style="font-size:12px;color:var(--muted);margin-top:4px">保存后每行会作为独立 Key 进入 Key 池，支持 Per-Key 熔断与 Trace-Sticky 调度。</div>
                 </div>
                 <div class="grid-2">
                     <div class="form-field">
@@ -359,14 +369,24 @@
                     <input type="url" name="baseUrl" id="editBaseUrl" required>
                 </div>
                 <div class="form-field">
-                    <label>API Key</label>
-                    <div style="display:flex;gap:8px;align-items:center">
-                        <input type="text" name="apiKey" id="editApiKey" class="secret-masked"
-                               autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
-                               data-lpignore="true" data-1p-ignore data-bwignore="true"
-                               style="flex:1">
-                        <button type="button" class="btn btn-ghost btn-sm" id="editApiKeyCopy"
-                                style="white-space:nowrap;display:none" onclick="copyEditApiKey()">复制 Key</button>
+                    <label>Key 池
+                        <span style="font-weight:400;color:var(--muted);font-size:12px">（多 Key 调度 / Per-Key 熔断）</span>
+                    </label>
+                    <div id="editKeysList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px">
+                        <div style="font-size:12px;color:var(--muted)">加载中…</div>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:flex-start">
+                        <textarea id="editNewKeys" rows="2" placeholder="追加新 Key，每行一条（保存渠道时写入）"
+                                  autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
+                                  data-lpignore="true" data-1p-ignore data-bwignore="true"
+                                  style="flex:1;resize:vertical;font-family:var(--font-mono);font-size:13px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg)"></textarea>
+                        <button type="button" class="btn btn-ghost btn-sm" style="white-space:nowrap;margin-top:2px"
+                                onclick="addKeysNow()">立即添加</button>
+                    </div>
+                    <!-- 兼容旧表单字段: submit 时把 editNewKeys 内容写入 name=apiKey 追加到 channel_key -->
+                    <input type="hidden" name="apiKey" id="editApiKey" value="">
+                    <div style="font-size:12px;color:var(--muted);margin-top:4px">
+                        「立即添加」不关闭弹窗；也可填好后点底部「保存渠道」一并追加。已有 Key 的启用/禁用/删除/复制在上方列表操作。
                     </div>
                 </div>
                 <div class="form-field">
@@ -484,7 +504,7 @@
         document.getElementById('createChannelTitle').textContent = '新建渠道';
         document.getElementById('createSourceChannelId').value = '';
         form.apiKey.required = true;
-        form.apiKey.placeholder = 'sk-...';
+        form.apiKey.placeholder = 'sk-key-1\nsk-key-2';
         resetCreateApiKeyVisibility();
         ui.modelsEl.value = '';
         ui.mappingsJsonEl.value = '';
@@ -509,7 +529,7 @@
         form.baseUrl.value = ch.baseUrl || '';
         form.apiKey.value = '';
         form.apiKey.required = false;
-        form.apiKey.placeholder = '留空沿用原渠道 API Key';
+        form.apiKey.placeholder = '留空则复制原渠道全部 Key；也可粘贴新 Key（每行一条）';
         form.weight.value = ch.weight || 1;
         form.priority.value = ch.priority || 0;
         form.status.value = ch.status === 0 ? '0' : '1';
@@ -534,45 +554,134 @@
         form.providerType.value = ch.providerType || 'OPENAI';
         form.protocol.value = ch.protocol || 'OPENAI_CHAT';
         form.baseUrl.value = ch.baseUrl || '';
-        form.apiKey.value = '';
-        form.apiKey.placeholder = ch.apiKey
-            ? ch.apiKey + '（留空不修改）'
-            : '已保存，留空不修改';
-        const copyBtn = document.getElementById('editApiKeyCopy');
-        if (ch.apiKey) {
-            copyBtn.style.display = '';
-            copyBtn.dataset.channelId = id;
-        } else {
-            copyBtn.style.display = 'none';
-            delete copyBtn.dataset.channelId;
-        }
+        // 多 Key 池: 隐藏域清空; 追加 textarea 清空; 列表走 JSON API 刷新
+        const hiddenApi = document.getElementById('editApiKey');
+        if (hiddenApi) hiddenApi.value = '';
+        const newKeysEl = document.getElementById('editNewKeys');
+        if (newKeysEl) newKeysEl.value = '';
         form.weight.value = ch.weight || 1;
         form.priority.value = ch.priority || 0;
         ui.status.style.display = 'none';
         ui.status.textContent = '';
         setModelRows('edit', channelMappings[id] || []);
+        renderKeysList(id, ch.keys || []);
+        loadChannelKeys(id);
         GW.openOverlay('#channel-edit-modal');
     }
 
-    async function copyEditApiKey() {
-        const btn = document.getElementById('editApiKeyCopy');
-        const channelId = btn.dataset.channelId;
-        if (!channelId) return;
-        const orig = btn.textContent;
-        btn.textContent = '获取中…';
-        btn.disabled = true;
+    function keyStatusMeta(status) {
+        if (status === 1) return { cls: 'healthy', text: '启用' };
+        if (status === 0) return { cls: 'disabled', text: '禁用' };
+        if (status === -1) return { cls: 'circuit-open', text: '熔断' };
+        if (status === 2) return { cls: 'degraded', text: '试探' };
+        return { cls: 'disabled', text: '未知' };
+    }
+
+    function renderKeysList(channelId, keys) {
+        const box = document.getElementById('editKeysList');
+        if (!box) return;
+        if (!keys || keys.length === 0) {
+            box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:8px 0">暂无 Key（可在下方追加）</div>';
+            return;
+        }
+        box.innerHTML = keys.map(k => {
+            const meta = keyStatusMeta(k.status);
+            const mask = k.keyMask || ('#' + (k.keyIndex != null ? k.keyIndex : k.id));
+            const fail = k.failCount != null ? k.failCount : 0;
+            const enabled = k.status === 1 || k.status === 2;
+            return '<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2)">'
+                + '<span class="badge ' + meta.cls + '" style="font-size:11px;white-space:nowrap"><span class="dot"></span>' + meta.text + '</span>'
+                + '<code style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="index=' + (k.keyIndex != null ? k.keyIndex : '-') + '">' + esc(mask) + '</code>'
+                + '<span style="font-size:11px;color:var(--muted);font-family:var(--font-mono)" title="连续失败">fail ' + fail + '</span>'
+                + '<button type="button" class="btn btn-ghost btn-sm" style="white-space:nowrap" onclick="copyChannelKey(' + channelId + ',' + k.id + ', this)">复制</button>'
+                + '<button type="button" class="btn btn-ghost btn-sm" style="white-space:nowrap" onclick="toggleChannelKey(' + channelId + ',' + k.id + ',' + (!enabled) + ')">'
+                + (enabled ? '禁用' : '启用') + '</button>'
+                + '<button type="button" class="btn btn-ghost btn-sm" style="white-space:nowrap;color:var(--danger)" onclick="deleteChannelKey(' + channelId + ',' + k.id + ')">删除</button>'
+                + '</div>';
+        }).join('');
+    }
+
+    async function loadChannelKeys(channelId) {
+        const box = document.getElementById('editKeysList');
         try {
-            const resp = await fetch('/api/channels/' + channelId + '/key');
+            const resp = await fetch('/api/channels/' + channelId + '/keys');
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const keys = await resp.json();
+            // 同步到内存 channels 数组, 列表 Key 数徽章下次打开仍准
+            const ch = channels.find(c => c.id === channelId);
+            if (ch) ch.keys = keys;
+            renderKeysList(channelId, keys);
+        } catch (e) {
+            if (box) box.innerHTML = '<div style="font-size:12px;color:var(--danger)">加载 Key 失败: ' + esc(e.message) + '</div>';
+        }
+    }
+
+    async function addKeysNow() {
+        const form = document.getElementById('editForm');
+        const channelId = form && form.dataset.channelId;
+        const ta = document.getElementById('editNewKeys');
+        if (!channelId || !ta) return;
+        const lines = ta.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        if (lines.length === 0) { alert('请先输入要添加的 Key（每行一条）'); return; }
+        try {
+            const resp = await fetch('/api/channels/' + channelId + '/keys', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(lines)
+            });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const data = await resp.json();
-            if (!data.apiKey) throw new Error('Key 不存在');
-            await navigator.clipboard.writeText(data.apiKey);
-            btn.textContent = '已复制';
-            setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500);
+            ta.value = '';
+            await loadChannelKeys(Number(channelId));
+            if (data.added != null) {
+                // 轻提示
+            }
+        } catch (e) {
+            alert('添加 Key 失败: ' + e.message);
+        }
+    }
+
+    async function deleteChannelKey(channelId, keyId) {
+        if (!confirm('确定删除该 Key？删除后不可恢复。')) return;
+        try {
+            const resp = await fetch('/api/channels/' + channelId + '/keys/' + keyId, { method: 'DELETE' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            await loadChannelKeys(channelId);
+        } catch (e) {
+            alert('删除失败: ' + e.message);
+        }
+    }
+
+    async function toggleChannelKey(channelId, keyId, enabled) {
+        try {
+            const resp = await fetch('/api/channels/' + channelId + '/keys/' + keyId + '/status', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: !!enabled })
+            });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            await loadChannelKeys(channelId);
+        } catch (e) {
+            alert('更新状态失败: ' + e.message);
+        }
+    }
+
+    async function copyChannelKey(channelId, keyId, btn) {
+        const orig = btn ? btn.textContent : '';
+        if (btn) { btn.textContent = '…'; btn.disabled = true; }
+        try {
+            const resp = await fetch('/api/channels/' + channelId + '/keys/' + keyId);
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            if (!data.keyValue) throw new Error('Key 不存在');
+            await navigator.clipboard.writeText(data.keyValue);
+            if (btn) {
+                btn.textContent = '已复制';
+                setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500);
+            }
         } catch (e) {
             alert('复制失败: ' + e.message);
-            btn.textContent = orig;
-            btn.disabled = false;
+            if (btn) { btn.textContent = orig; btn.disabled = false; }
         }
     }
 
@@ -581,12 +690,13 @@
         const toggle = document.getElementById('createApiKeyToggle');
         const eye = document.getElementById('createApiKeyEye');
         const eyeOff = document.getElementById('createApiKeyEyeOff');
+        if (!input || !toggle) return;
         input.classList.add('secret-masked');
         toggle.setAttribute('aria-pressed', 'false');
         toggle.setAttribute('aria-label', '显示 API Key');
         toggle.title = '显示 API Key';
-        eye.hidden = false;
-        eyeOff.hidden = true;
+        if (eye) eye.hidden = false;
+        if (eyeOff) eyeOff.hidden = true;
     }
 
     function toggleCreateApiKeyVisibility() {
@@ -594,20 +704,30 @@
         const toggle = document.getElementById('createApiKeyToggle');
         const eye = document.getElementById('createApiKeyEye');
         const eyeOff = document.getElementById('createApiKeyEyeOff');
+        if (!input || !toggle) return;
         const show = input.classList.contains('secret-masked');
         input.classList.toggle('secret-masked', !show);
         toggle.setAttribute('aria-pressed', String(show));
         toggle.setAttribute('aria-label', show ? '隐藏 API Key' : '显示 API Key');
         toggle.title = show ? '隐藏 API Key' : '显示 API Key';
-        eye.hidden = show;
-        eyeOff.hidden = !show;
+        if (eye) eye.hidden = show;
+        if (eyeOff) eyeOff.hidden = !show;
     }
 
     async function fetchModels(mode = 'edit') {
         const ui = channelForm(mode);
         const form = ui.form;
         const baseUrl = form.baseUrl.value.trim();
-        const apiKey = form.apiKey.value.trim();
+        let apiKey = '';
+        if (mode === 'create') {
+            apiKey = (form.apiKey.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || '';
+        } else {
+            // 编辑: 优先用「追加新 Key」首行; 否则后端按 channelId 解析 channel_key / fallback
+            const newKeysEl = document.getElementById('editNewKeys');
+            apiKey = newKeysEl
+                ? ((newKeysEl.value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || '')
+                : '';
+        }
         const channelId = form.dataset.channelId || '';
         const protocol = form.protocol.value;
         if (!baseUrl || (!apiKey && !channelId)) { alert('请先填写 Base URL 和 API Key'); return; }
@@ -627,13 +747,32 @@
             const models = result.models || [];
             if (models.length === 0) {
                 ui.status.style.color = 'var(--warn)';
-                ui.status.textContent = '上游未返回模型列表';
-                setModelRows(mode, []);
-            } else {
-                ui.status.style.color = 'var(--success)';
-                ui.status.innerHTML = '拉取到 <strong>' + models.length + '</strong> 个模型：';
-                setModelRows(mode, models.map(model => ({ upstreamModel: model, gatewayModel: model })));
+                ui.status.textContent = '上游未返回模型';
+                return;
             }
+            // 保留已有勾选/映射, 新模型默认勾选
+            const existing = {};
+            ui.tbody.querySelectorAll('tr').forEach(row => {
+                const up = row.querySelector('.upstream-model-input')?.value?.trim();
+                const gw = row.querySelector('.gateway-model-input')?.value?.trim();
+                const ck = row.querySelector('input[type=checkbox]');
+                if (up) existing[up] = { gatewayModel: gw || up, checked: !ck || ck.checked };
+            });
+            const rows = models.map(m => {
+                const prev = existing[m];
+                return modelRow(m, prev ? prev.gatewayModel : m, prev ? prev.checked : true);
+            });
+            // 手工添加但不在上游列表中的行保留
+            Object.keys(existing).forEach(up => {
+                if (!models.includes(up)) {
+                    rows.push(modelRow(up, existing[up].gatewayModel, existing[up].checked));
+                }
+            });
+            ui.tbody.innerHTML = rows.join('');
+            ui.selection.style.display = 'block';
+            ui.status.style.color = 'var(--success)';
+            ui.status.textContent = '已拉取 ' + models.length + ' 个模型';
+            syncModelSelectAll(mode);
         } catch (e) {
             ui.status.style.color = 'var(--danger)';
             ui.status.textContent = '拉取失败: ' + e.message;
@@ -642,11 +781,13 @@
 
     /**
      * 渲染模型行：upstream / gateway 都是 input，可编辑。
+     * @param checked 默认 true
      */
-    function modelRow(upstreamModel, gatewayModel) {
+    function modelRow(upstreamModel, gatewayModel, checked = true) {
         const s = 'font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--input-bg);width:100%';
+        const ck = checked === false ? '' : ' checked';
         return `<tr>
-            <td><input type="checkbox" class="model-enabled" checked onchange="updateModelCheck(this)"/></td>
+            <td><input type="checkbox" class="model-enabled"${ck} onchange="updateModelCheck(this)"/></td>
             <td><input type="text" class="upstream-model-input" value="${upstreamModel}" placeholder="上游模型名" style="${s}"></td>
             <td><input type="text" class="gateway-model-input" value="${gatewayModel || upstreamModel}" placeholder="对外模型名" style="${s}"></td>
         </tr>`;
@@ -712,6 +853,12 @@
 
     function submitChannel(mode) {
         const ui = channelForm(mode);
+        // 编辑模式: 把「追加新 Key」textarea 写入隐藏 name=apiKey, 保存时后端 split 追加到 channel_key
+        if (mode === 'edit') {
+            const ta = document.getElementById('editNewKeys');
+            const hidden = document.getElementById('editApiKey');
+            if (ta && hidden) hidden.value = ta.value || '';
+        }
         const checked = ui.tbody.querySelectorAll('input[type=checkbox]:checked');
         const rows = ui.tbody.querySelectorAll('tr');
         if (checked.length > 0) {

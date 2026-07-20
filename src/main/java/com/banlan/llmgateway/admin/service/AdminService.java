@@ -92,6 +92,19 @@ public class AdminService {
                             channelMapper.updateById(repair);
                         }
                         channel.setApiKey(maskSecret(channel.getApiKey()));
+                        // W14: 列表页挂 keys 元数据 (不含明文, 供 Key 数徽章 + 编辑弹窗初次渲染)
+                        List<ChannelKey> keys = channelKeyService.listByChannel(channel.getId());
+                        List<ChannelKey> safe = new ArrayList<>();
+                        for (ChannelKey k : keys) {
+                            ChannelKey s = new ChannelKey();
+                            s.setId(k.getId());
+                            s.setKeyIndex(k.getKeyIndex());
+                            s.setStatus(k.getStatus());
+                            s.setFailCount(k.getFailCount());
+                            s.setOpenCount(k.getOpenCount());
+                            safe.add(s);
+                        }
+                        channel.setKeys(safe);
                     }
                     return channels;
                 })
@@ -102,16 +115,20 @@ public class AdminService {
      * 获取单个渠道的未脱敏 API Key（供前端复制按钮使用）.
      */
     public Mono<String> getChannelApiKey(Long channelId) {
-        return Mono.fromCallable(() -> {
-            Channel channel = channelMapper.selectById(channelId);
-            return channel == null ? null : channel.getApiKey();
-        }).subscribeOn(Schedulers.boundedElastic());
+        return Mono.fromCallable(() -> resolveAnyKeyValue(channelId))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     public Mono<Channel> createChannel(Channel channel) {
         return Mono.fromCallable(() -> {
             channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
+            // 表单 apiKey 支持多行: 每行一条, 首条写入 channel.apiKey (fallback), 全部写入 channel_key
+            List<String> keys = splitApiKeys(channel.getApiKey());
+            channel.setApiKey(keys.isEmpty() ? null : keys.get(0));
             channelMapper.insert(channel);
+            for (String key : keys) {
+                channelKeyService.addKey(channel.getId(), key);
+            }
             return channel;
         }).subscribeOn(Schedulers.boundedElastic());
     }
@@ -126,10 +143,28 @@ public class AdminService {
             }
             channel.setId(null);
             channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
-            if (channel.getApiKey() == null || channel.getApiKey().isBlank()) {
+            List<String> formKeys = splitApiKeys(channel.getApiKey());
+            if (formKeys.isEmpty()) {
+                // 留空: 复制源渠道 channel.apiKey + 全部 channel_key
                 channel.setApiKey(source.getApiKey());
+                channelMapper.insert(channel);
+                List<ChannelKey> sourceKeys = channelKeyService.listByChannel(sourceChannelId);
+                if (sourceKeys.isEmpty() && source.getApiKey() != null && !source.getApiKey().isBlank()) {
+                    channelKeyService.addKey(channel.getId(), source.getApiKey());
+                } else {
+                    for (ChannelKey sk : sourceKeys) {
+                        if (sk.getKeyValue() != null && !sk.getKeyValue().isBlank()) {
+                            channelKeyService.addKey(channel.getId(), sk.getKeyValue());
+                        }
+                    }
+                }
+            } else {
+                channel.setApiKey(formKeys.get(0));
+                channelMapper.insert(channel);
+                for (String key : formKeys) {
+                    channelKeyService.addKey(channel.getId(), key);
+                }
             }
-            channelMapper.insert(channel);
             return channel;
         }).subscribeOn(Schedulers.boundedElastic());
     }
@@ -138,8 +173,15 @@ public class AdminService {
         return Mono.fromCallable(() -> {
             channel.setId(id);
             channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
-            if (channel.getApiKey() != null && channel.getApiKey().isBlank()) {
-                channel.setApiKey(null);
+            // 编辑弹窗多 Key 走独立 JSON API; 此处 apiKey 非空时视为「追加新 Key」(兼容旧单行提交)
+            List<String> newKeys = splitApiKeys(channel.getApiKey());
+            if (newKeys.isEmpty()) {
+                channel.setApiKey(null); // MyBatis-Plus 默认 null 字段不更新, 保留原 apiKey
+            } else {
+                channel.setApiKey(newKeys.get(0)); // 同步 fallback 字段为首条
+                for (String key : newKeys) {
+                    channelKeyService.addKey(id, key);
+                }
             }
             if (channel.getModels() != null && channel.getModels().isBlank()) {
                 channel.setModels(null);
@@ -147,6 +189,17 @@ public class AdminService {
             channelMapper.updateById(channel);
             return channel;
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 把表单 apiKey (单行或多行) 拆成非空 key 列表. */
+    private static List<String> splitApiKeys(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.isBlank()) return out;
+        for (String line : raw.split("\\r?\\n")) {
+            String t = line.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
     }
 
     // ===== W14: ChannelKey CRUD =====
@@ -322,19 +375,40 @@ public class AdminService {
     public Mono<List<String>> fetchUpstreamModels(Long channelId, String baseUrl,
                                                    String apiKey, String protocol, String modelsPath) {
         if (apiKey != null && !apiKey.isBlank()) {
-            return fetchUpstreamModels(baseUrl, apiKey, protocol, modelsPath);
+            // 多行时取首条
+            List<String> keys = splitApiKeys(apiKey);
+            return fetchUpstreamModels(baseUrl, keys.isEmpty() ? apiKey.trim() : keys.get(0), protocol, modelsPath);
         }
         if (channelId == null) {
             return Mono.just(List.of());
         }
-        return Mono.fromCallable(() -> channelMapper.selectById(channelId))
+        return Mono.fromCallable(() -> resolveAnyKeyValue(channelId))
                 .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(channel -> {
-                    if (channel == null || channel.getApiKey() == null || channel.getApiKey().isBlank()) {
+                .flatMap(resolved -> {
+                    if (resolved == null || resolved.isBlank()) {
                         return Mono.just(List.of());
                     }
-                    return fetchUpstreamModels(baseUrl, channel.getApiKey(), protocol, modelsPath);
+                    return fetchUpstreamModels(baseUrl, resolved, protocol, modelsPath);
                 });
+    }
+
+    /**
+     * 解析渠道可用 Key: 优先 channel.apiKey fallback, 否则取 channel_key 表首个启用/任意 key.
+     */
+    private String resolveAnyKeyValue(Long channelId) {
+        Channel channel = channelMapper.selectById(channelId);
+        if (channel != null && channel.getApiKey() != null && !channel.getApiKey().isBlank()) {
+            return channel.getApiKey();
+        }
+        List<ChannelKey> enabled = channelKeyService.listEnabled(channelId);
+        if (!enabled.isEmpty() && enabled.get(0).getKeyValue() != null) {
+            return enabled.get(0).getKeyValue();
+        }
+        List<ChannelKey> all = channelKeyService.listByChannel(channelId);
+        if (!all.isEmpty() && all.get(0).getKeyValue() != null) {
+            return all.get(0).getKeyValue();
+        }
+        return null;
     }
 
     /**
