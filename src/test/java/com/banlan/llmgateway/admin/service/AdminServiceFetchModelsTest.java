@@ -57,7 +57,7 @@ class AdminServiceFetchModelsTest {
                         .body("{\"error\":{\"message\":\"invalid api key\"}}")
                         .build()))
                 .build();
-        AdminService service = new AdminService(null, null, null, null, null, null, webClient, null);
+        AdminService service = new AdminService(null, null, null, null, null, null, webClient, null, null, null);
 
         assertThatThrownBy(() -> service.fetchUpstreamModels(
                 "https://1.0.0.1", "bad-key", "OPENAI_CHAT").block())
@@ -75,6 +75,6 @@ class AdminServiceFetchModelsTest {
                             .build());
                 })
                 .build();
-        return new AdminService(null, null, null, null, null, null, webClient, null);
+        return new AdminService(null, null, null, null, null, null, webClient, null, null, null);
     }
 }

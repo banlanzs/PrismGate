@@ -5,7 +5,9 @@ import com.banlan.llmgateway.infra.entity.Channel;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.AppUserMapper;
+import com.banlan.llmgateway.infra.mapper.ChannelKeyMapper;
 import com.banlan.llmgateway.infra.mapper.ChannelMapper;
+import com.banlan.llmgateway.core.router.ChannelKeyService;
 import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
@@ -96,7 +98,7 @@ class AdminUiControllerTest {
         TestAdminService() {
             super(mock(ChannelMapper.class), mock(ModelMappingMapper.class),
                     mock(AppUserMapper.class), mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                    mock(SettingService.class), mock(WebClient.class), null);
+                    mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
         }
 
         @Override

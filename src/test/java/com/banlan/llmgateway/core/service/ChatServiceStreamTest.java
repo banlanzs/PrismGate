@@ -3,7 +3,9 @@ package com.banlan.llmgateway.core.service;
 import com.banlan.llmgateway.admin.dto.SelectedChannel;
 import com.banlan.llmgateway.core.codec.CodecRegistry;
 import com.banlan.llmgateway.core.codec.impl.anthropic.AnthropicCodec;
+import com.banlan.llmgateway.core.router.ChannelKeyService;
 import com.banlan.llmgateway.core.router.ChannelMetricsService;
+import com.banlan.llmgateway.core.router.KeySelector;
 import com.banlan.llmgateway.gateway.resilience.CacheKeyBuilder;
 import com.banlan.llmgateway.gateway.resilience.HealthService;
 import com.banlan.llmgateway.gateway.resilience.QuotaService;
@@ -95,7 +97,9 @@ class ChatServiceStreamTest {
                 rateLimiter,
                 settingService,
                 quotaService,
-                new ChannelMetricsService());
+                new ChannelMetricsService(),
+                mock(ChannelKeyService.class),
+                mock(KeySelector.class));
 
         List<ServerSentEvent<String>> events = chatService.chatStream(
                         AnthropicCodec.PROTOCOL,
@@ -159,7 +163,9 @@ class ChatServiceStreamTest {
                 rateLimiter,
                 settingService,
                 quotaService,
-                new ChannelMetricsService());
+                new ChannelMetricsService(),
+                mock(ChannelKeyService.class),
+                mock(KeySelector.class));
 
         HttpHeaders clientHeaders = new HttpHeaders();
         clientHeaders.set("User-Agent", "claude-code/2.1.196 (cli)");
@@ -241,7 +247,9 @@ class ChatServiceStreamTest {
                 rateLimiter,
                 settingService,
                 quotaService,
-                new ChannelMetricsService());
+                new ChannelMetricsService(),
+                mock(ChannelKeyService.class),
+                mock(KeySelector.class));
 
         assertThatThrownBy(() -> chatService.chatStream(
                         AnthropicCodec.PROTOCOL,

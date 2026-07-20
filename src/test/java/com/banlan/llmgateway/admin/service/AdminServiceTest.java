@@ -5,7 +5,9 @@ import com.banlan.llmgateway.infra.entity.AppUser;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.AppUserMapper;
+import com.banlan.llmgateway.infra.mapper.ChannelKeyMapper;
 import com.banlan.llmgateway.infra.mapper.ChannelMapper;
+import com.banlan.llmgateway.core.router.ChannelKeyService;
 import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
@@ -45,7 +47,9 @@ class AdminServiceTest {
                 mock(DebugLogMapper.class),
                 mock(SettingService.class),
                 mock(WebClient.class),
-                null);
+                null,
+                mock(ChannelKeyMapper.class),
+                mock(ChannelKeyService.class));
 
         List<UsageLog> result = service.listUsage(null, null, 100).block();
 
@@ -69,7 +73,7 @@ class AdminServiceTest {
 
         AdminService service = new AdminService(
                 channelMapper, mappingMapper, mock(AppUserMapper.class), mock(UsageLogMapper.class),
-                mock(DebugLogMapper.class), mock(SettingService.class), mock(WebClient.class), null);
+                mock(DebugLogMapper.class), mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
 
         Channel result = service.listChannels().block().getFirst();
 
@@ -87,7 +91,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class), null);
+                mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
         Channel copy = new Channel();
         copy.setApiKey("");
         copy.setBaseUrl("https://api.example.com/v1/");
@@ -109,7 +113,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 mock(ChannelMapper.class), mock(ModelMappingMapper.class), mock(AppUserMapper.class),
                 usageLogMapper, mock(DebugLogMapper.class),
-                settingService, mock(WebClient.class), null);
+                settingService, mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
 
         Integer deleted = service.clearUsageLogs().block();
 
@@ -136,7 +140,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), userMapper,
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                settingService, mock(WebClient.class), null);
+                settingService, mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
 
         Map<String, Object> result = service.exportData(java.util.Set.of("channels", "settings", "tokens"), true).block();
 
@@ -164,7 +168,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), userMapper,
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class), null);
+                mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
 
         Map<String, Object> result = service.exportData(java.util.Set.of("channels", "tokens"), false).block();
 
@@ -192,7 +196,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), userMapper,
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class), null);
+                mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
         Channel backupChannel = new Channel();
         backupChannel.setId(12L);
         backupChannel.setName("restored-channel");
@@ -232,7 +236,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 mock(ChannelMapper.class), mappingMapper, mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class), null);
+                mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
 
         Map<Long, List<ModelMapping>> result = service.mappingsByChannel().block();
 
@@ -249,7 +253,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class), null);
+                mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
         Channel update = new Channel();
         update.setApiKey("");
         update.setModels("");
@@ -272,7 +276,8 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class), null) {
+                mock(SettingService.class), mock(WebClient.class), null,
+                mock(ChannelKeyMapper.class), mock(ChannelKeyService.class)) {
             @Override
             public reactor.core.publisher.Mono<List<String>> fetchUpstreamModels(
                     String baseUrl, String apiKey, String protocol, String modelsPath) {
@@ -296,7 +301,7 @@ class AdminServiceTest {
         AdminService service = new AdminService(
                 mock(ChannelMapper.class), mock(ModelMappingMapper.class), mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                settingService, mock(WebClient.class), null);
+                settingService, mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
 
         Map<String, String> result = service.updateSettings(
                 Map.of("request_log_clear_interval_days", "90")).block();
@@ -370,6 +375,6 @@ class AdminServiceTest {
         return new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), appUserMapper,
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
-                mock(SettingService.class), mock(WebClient.class), null);
+                mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
     }
 }

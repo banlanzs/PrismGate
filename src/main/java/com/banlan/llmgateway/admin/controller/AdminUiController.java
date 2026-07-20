@@ -504,6 +504,78 @@ public class AdminUiController {
                         : ResponseEntity.ok(Map.of("apiKey", key)));
     }
 
+    // ===== W14: 多 Key CRUD JSON API =====
+
+    /** 列出某 channel 的全部 key (含禁用/熔断). GET /admin/ui/api/channels/{id}/keys */
+    @GetMapping(value = "/api/channels/{id}/keys", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public java.util.List<java.util.Map<String, Object>> listKeys(@PathVariable("id") Long id) {
+        java.util.List<com.banlan.llmgateway.infra.entity.ChannelKey> keys = adminService.listChannelKeys(id);
+        java.util.List<java.util.Map<String, Object>> out = new java.util.ArrayList<>();
+        for (com.banlan.llmgateway.infra.entity.ChannelKey k : keys) {
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("id", k.getId());
+            m.put("keyIndex", k.getKeyIndex());
+            m.put("status", k.getStatus());
+            m.put("failCount", k.getFailCount());
+            m.put("openCount", k.getOpenCount());
+            m.put("lastCheckTime", k.getLastCheckTime() == null ? null : k.getLastCheckTime().toString());
+            // 脱敏展示: 仅 prefix/suffix, 复制按钮走 /keys/{keyId} 完整拉取
+            String v = k.getKeyValue();
+            if (v != null) {
+                String masked = v.length() <= 8 ? "******"
+                        : v.substring(0, Math.min(5, v.length() - 4)) + "******"
+                                + v.substring(v.length() - 4);
+                m.put("keyMask", masked);
+            } else {
+                m.put("keyMask", "******");
+            }
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** 批量新增 key. POST /admin/ui/api/channels/{id}/keys body: ["sk-1","sk-2"] */
+    @PostMapping(value = "/api/channels/{id}/keys", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public java.util.Map<String, Object> addKeys(@PathVariable("id") Long id,
+                                                @RequestBody java.util.List<String> rawKeys) {
+        java.util.List<Long> ids = adminService.addKeys(id, rawKeys == null ? java.util.List.of() : rawKeys);
+        return java.util.Map.of("ok", true, "added", ids.size(), "ids", ids);
+    }
+
+    /** 删除单 key. DELETE /admin/ui/api/channels/{id}/keys/{keyId} */
+    @org.springframework.web.bind.annotation.DeleteMapping(value = "/api/channels/{id}/keys/{keyId}",
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public java.util.Map<String, Object> deleteKey(@PathVariable("id") Long id,
+                                                   @PathVariable("keyId") Long keyId) {
+        adminService.removeKey(keyId);
+        return java.util.Map.of("ok", true);
+    }
+
+    /** 启用/禁用 key. POST /admin/ui/api/channels/{id}/keys/{keyId}/status body: {"enabled":true} */
+    @PostMapping(value = "/api/channels/{id}/keys/{keyId}/status", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public java.util.Map<String, Object> setKeyStatus(@PathVariable("id") Long id,
+                                                      @PathVariable("keyId") Long keyId,
+                                                      @RequestBody java.util.Map<String, Object> body) {
+        boolean enabled = Boolean.TRUE.equals(body == null ? null : body.get("enabled"));
+        adminService.setKeyEnabled(keyId, enabled);
+        return java.util.Map.of("ok", true, "enabled", enabled);
+    }
+
+    /** 复制按钮: 拉取完整 key 明文. GET /admin/ui/api/channels/{id}/keys/{keyId} */
+    @GetMapping(value = "/api/channels/{id}/keys/{keyId}", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public ResponseEntity<java.util.Map<String, String>> getKeyValue(@PathVariable("id") Long id,
+                                                                    @PathVariable("keyId") Long keyId) {
+        String v = adminService.getChannelKeyValue(keyId);
+        return v == null
+                ? ResponseEntity.notFound().<java.util.Map<String, String>>build()
+                : ResponseEntity.ok(java.util.Map.of("keyValue", v));
+    }
+
     /**
      * 用量仪表盘数据 (JSON). GET /admin/ui/api/usage-dashboard
      * 供前端轮询实现实时刷新.

@@ -3,11 +3,14 @@ package com.banlan.llmgateway.admin.service;
 import com.banlan.llmgateway.admin.dto.UsageAggregate;
 import com.banlan.llmgateway.infra.entity.AppUser;
 import com.banlan.llmgateway.infra.entity.Channel;
+import com.banlan.llmgateway.infra.entity.ChannelKey;
 import com.banlan.llmgateway.infra.entity.DebugLog;
 import com.banlan.llmgateway.infra.entity.ModelMapping;
 import com.banlan.llmgateway.infra.entity.UsageLog;
 import com.banlan.llmgateway.infra.mapper.AppUserMapper;
+import com.banlan.llmgateway.infra.mapper.ChannelKeyMapper;
 import com.banlan.llmgateway.infra.mapper.ChannelMapper;
+import com.banlan.llmgateway.core.router.ChannelKeyService;
 import com.banlan.llmgateway.infra.mapper.DebugLogMapper;
 import com.banlan.llmgateway.infra.mapper.ModelMappingMapper;
 import com.banlan.llmgateway.infra.mapper.UsageLogMapper;
@@ -59,6 +62,8 @@ public class AdminService {
     private final SettingService settingService;
     private final WebClient webClient;
     private final AuthFilter authFilter; // 缓存失效通知；测试中可为 null
+    private final ChannelKeyMapper channelKeyMapper;   // W14
+    private final ChannelKeyService channelKeyService;  // W14
 
     // 代理配置持有者；Spring 注入，测试可为 null（此时按“未启用代理”处理）
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -142,6 +147,43 @@ public class AdminService {
             channelMapper.updateById(channel);
             return channel;
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    // ===== W14: ChannelKey CRUD =====
+
+    /** 列出某 channel 的所有 key (含禁用/熔断). 供管理后台 UI. */
+    public java.util.List<ChannelKey> listChannelKeys(Long channelId) {
+        return channelKeyService.listByChannel(channelId);
+    }
+
+    /** 多 Key 批量新增. rawKeys 每行一个, 跳过空行. */
+    public java.util.List<Long> addKeys(Long channelId, java.util.List<String> rawKeys) {
+        java.util.List<Long> ids = new java.util.ArrayList<>();
+        for (String raw : rawKeys) {
+            if (raw == null) continue;
+            String trimmed = raw.trim();
+            if (trimmed.isEmpty()) continue;
+            ids.add(channelKeyService.addKey(channelId, trimmed));
+        }
+        return ids;
+    }
+
+    /** 切换 key 启用/禁用. */
+    public void setKeyEnabled(Long keyId, boolean enabled) {
+        channelKeyService.markEnabled(keyId, enabled);
+    }
+
+    /** 物理删除单 key. */
+    public void removeKey(Long keyId) {
+        channelKeyService.removeKey(keyId);
+    }
+
+    /**
+     * 取单 key 完整值 (仅 admin AJAX 用). 返回完整明文, 走 LRU 缓存防频繁读取.
+     * 复制按钮场景, 与原有 getChannelApiKey 一致.
+     */
+    public String getChannelKeyValue(Long keyId) {
+        return channelKeyService.findById(keyId).map(ChannelKey::getKeyValue).orElse(null);
     }
 
     public Mono<Channel> updateChannelStatus(Long id, Integer status) {

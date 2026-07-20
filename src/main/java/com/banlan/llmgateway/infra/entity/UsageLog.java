@@ -25,6 +25,8 @@ public class UsageLog {
     /** token 用户 ID；测试场等控制台来源可为 null。 */
     private Long userId;
     private Long channelId;
+    /** W11+: 实际使用的 ChannelKey.id; null=走 channel.apiKey fallback (旧渠道/单 key). */
+    private Long channelKeyId;
     /** 上游 HTTP 状态码 (200/4xx/5xx)；失败时区别于 boolean status 便于排障。null = 透传未解析。 */
     private Integer statusCode;
     private String ingressProtocol;

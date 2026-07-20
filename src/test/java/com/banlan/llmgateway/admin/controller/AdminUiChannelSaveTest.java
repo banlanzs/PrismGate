@@ -130,7 +130,7 @@ class AdminUiChannelSaveTest {
         private Channel copiedChannel;
 
         private RecordingAdminService() {
-            super(null, null, null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, null, null, null);
         }
 
         @Override
