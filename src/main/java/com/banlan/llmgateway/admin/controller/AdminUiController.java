@@ -137,12 +137,7 @@ public class AdminUiController {
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
     }
     @GetMapping("/landing")
-    public String landing() {
-        return "redirect:/dashboard";
-    }
-
-    @GetMapping
-    public Mono<String> index(Model model) {
+    public Mono<String> landing(Model model) {
         return Mono.zip(
                 adminService.listChannels(),
                 adminService.listUsers()
@@ -151,6 +146,11 @@ public class AdminUiController {
             model.addAttribute("users", tuple.getT2());
             model.addAttribute("active", "index");
         }).thenReturn("admin/index");
+    }
+
+    @GetMapping
+    public String index() {
+        return "redirect:/dashboard";
     }
 
     @GetMapping("/dashboard")

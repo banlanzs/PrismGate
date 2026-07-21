@@ -31,8 +31,9 @@ public class AdminBasicAuthFilter implements WebFilter {
     }
 
     private static boolean isConsolePath(String path) {
-        return "/".equals(path) || path.startsWith("/dashboard") || path.startsWith("/channels")
-                || path.startsWith("/playground") || path.startsWith("/tokens") || path.startsWith("/usage") || path.startsWith("/logs")
+        return "/".equals(path) || "/landing".equals(path) || path.startsWith("/dashboard") || path.startsWith("/channels")
+                || path.startsWith("/playground") || path.startsWith("/tokens") || path.startsWith("/users")
+                || path.startsWith("/usage") || path.startsWith("/logs")
                 || path.startsWith("/prices") || path.startsWith("/settings") || "/logout".equals(path) || path.startsWith("/api/");
     }
 }

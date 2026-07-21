@@ -29,6 +29,15 @@ class AdminUiControllerTest {
     private final AdminUiController controller = new AdminUiController(adminService, null);
 
     @Test
+    void root_redirectsToDashboardAndLandingKeepsProjectNavigation() {
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        assertThat(controller.index()).isEqualTo("redirect:/dashboard");
+        assertThat(controller.landing(model).block()).isEqualTo("admin/index");
+        assertThat(model.get("active")).isEqualTo("index");
+    }
+
+    @Test
     void logs_returnsDedicatedPage() {
         assertThat(controller.logs()).isEqualTo("admin/logs");
     }

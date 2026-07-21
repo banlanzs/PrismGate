@@ -65,4 +65,19 @@ class AuthFilterTest {
 
         verify(chain).filter(exchange);
     }
+
+    @Test
+    void managementAliases_skipApiKeyAuthentication() {
+        AppUserMapper mapper = mock(AppUserMapper.class);
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        WebFilterChain chain = mock(WebFilterChain.class);
+        when(chain.filter(any())).thenReturn(Mono.empty());
+
+        for (MockServerHttpRequest.BaseBuilder<?> request : new MockServerHttpRequest.BaseBuilder[]{
+                MockServerHttpRequest.post("/users"), MockServerHttpRequest.get("/landing")}) {
+            MockServerWebExchange exchange = MockServerWebExchange.from(request.build());
+            filter.filter(exchange, chain).block();
+            verify(chain).filter(exchange);
+        }
+    }
 }

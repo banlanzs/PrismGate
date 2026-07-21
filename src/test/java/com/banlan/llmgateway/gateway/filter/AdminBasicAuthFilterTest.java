@@ -42,4 +42,16 @@ class AdminBasicAuthFilterTest {
         WebFilterChain chain = mock(WebFilterChain.class); when(chain.filter(exchange)).thenReturn(Mono.empty());
         filter.filter(exchange, chain).block(); verify(chain).filter(exchange);
     }
+
+    @Test void managementAliases_requireAdminSessionInsteadOfApiKey() {
+        for (MockServerHttpRequest.BaseBuilder<?> request : new MockServerHttpRequest.BaseBuilder[]{
+                MockServerHttpRequest.post("/users"), MockServerHttpRequest.get("/landing")}) {
+            MockServerWebExchange exchange = MockServerWebExchange.from(request.build());
+            WebFilterChain chain = mock(WebFilterChain.class);
+            when(chain.filter(exchange)).thenReturn(Mono.empty());
+            filter.filter(exchange, chain).block();
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FOUND);
+            assertThat(exchange.getResponse().getHeaders().getLocation()).hasPath("/login");
+        }
+    }
 }

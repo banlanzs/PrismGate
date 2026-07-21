@@ -18,15 +18,31 @@ class AdminTemplateStructureTest {
     }
 
     @Test
-    void sidebarBrandOwnsProjectNavigationLink() throws Exception {
+    void sidebarBrand_returnsToDashboard() throws Exception {
         String html = readLayout();
         char quote = '"';
-        String brandLink = "<a th:href=" + quote + "@{/}" + quote
+        String brandLink = "<a th:href=" + quote + "@{/dashboard}" + quote
                 + " class=" + quote + "sidebar-brand" + quote;
 
         assertThat(html).contains(brandLink);
-        assertThat(html).contains("activePage == 'index'");
+        assertThat(html).contains("activePage == 'dashboard'");
         assertThat(countOccurrences(html, ">项目导航<")).isZero();
+    }
+
+    @Test
+    void sharedShell_exposesAccessibleNavigationAndOverlayRuntime() throws Exception {
+        String layout = readLayout();
+        String javascript = readTemplate("/static/js/app.js");
+        String css = readTemplate("/static/css/app.css");
+
+        assertThat(layout).contains("class=\"mobile-menu-btn\" data-toggle=\"sidebar\" aria-label=\"打开导航\" aria-expanded=\"false\"");
+        assertThat(layout).contains("data-toggle=\"theme\" title=\"切换主题\" aria-label=\"切换主题\"");
+        assertThat(javascript).contains("function trapOverlayFocus(event)");
+        assertThat(javascript).contains("lastOverlayTrigger.focus()");
+        assertThat(javascript).contains("setAttribute('aria-selected'");
+        assertThat(javascript).contains("setMobileSidebarOpen(false)");
+        assertThat(css).contains("@media (prefers-reduced-motion: reduce)");
+        assertThat(css).contains(".sidebar-backdrop:not([hidden])");
     }
 
     @Test

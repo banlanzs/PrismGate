@@ -17,7 +17,7 @@
   }
   function updateThemeIcon() {
     const el = document.getElementById('theme-icon');
-    if (el) el.textContent = currentTheme() === 'dark' ? '◑' : '◐';
+    if (el) el.dataset.theme = currentTheme();
   }
   function toggleTheme() {
     const next = currentTheme() === 'dark' ? 'light' : 'dark';
@@ -28,23 +28,64 @@
   }
 
   /* ─── Mobile sidebar ────────────────────────────────────────── */
+  let mobileSidebarBackdrop = null;
+  function setMobileSidebarOpen(open) {
+    const sidebar = document.querySelector('.sidebar');
+    const trigger = document.querySelector('.mobile-menu-btn');
+    if (!sidebar) return;
+    sidebar.classList.toggle('mobile-open', open);
+    document.body.classList.toggle('sidebar-mobile-open', open);
+    if (trigger) trigger.setAttribute('aria-expanded', String(open));
+    if (mobileSidebarBackdrop) mobileSidebarBackdrop.hidden = !open;
+  }
   function toggleSidebar() {
-    document.querySelector('.sidebar')?.classList.toggle('mobile-open');
+    const sidebar = document.querySelector('.sidebar');
+    if (sidebar) setMobileSidebarOpen(!sidebar.classList.contains('mobile-open'));
+  }
+  function initMobileSidebar() {
+    const sidebar = document.querySelector('.sidebar');
+    if (!sidebar || mobileSidebarBackdrop) return;
+    mobileSidebarBackdrop = document.createElement('button');
+    mobileSidebarBackdrop.type = 'button';
+    mobileSidebarBackdrop.className = 'sidebar-backdrop';
+    mobileSidebarBackdrop.setAttribute('aria-label', '关闭导航');
+    mobileSidebarBackdrop.hidden = true;
+    mobileSidebarBackdrop.addEventListener('click', () => setMobileSidebarOpen(false));
+    document.body.appendChild(mobileSidebarBackdrop);
+    sidebar.querySelectorAll('a').forEach(link => link.addEventListener('click', () => setMobileSidebarOpen(false)));
+    const media = window.matchMedia('(max-width: 820px)');
+    const sync = () => {
+      if (!media.matches) setMobileSidebarOpen(false);
+    };
+    media.addEventListener?.('change', sync);
   }
 
   /* ─── Sidebar collapse ─────────────────────────────────────── */
-  function applySidebarCollapsed(state) {
+  function applySidebarCollapsed(state, persist = true) {
     var sidebar = document.querySelector('.sidebar');
     var shell = document.querySelector('.app-shell');
     var icon = document.getElementById('sidebarToggleIcon');
+    var button = document.getElementById('sidebarToggleBtn');
     if (sidebar) sidebar.classList.toggle('collapsed', state);
     if (shell) shell.classList.toggle('sidebar-collapsed', state);
-    if (icon) icon.textContent = state ? '▶' : '◀';
-    localStorage.setItem('gw-sidebar-collapsed', state ? '1' : '0');
+    if (icon) {
+      icon.querySelector('[data-sidebar-icon="collapse"]')?.toggleAttribute('hidden', state);
+      icon.querySelector('[data-sidebar-icon="expand"]')?.toggleAttribute('hidden', !state);
+    }
+    if (button) {
+      button.setAttribute('aria-expanded', String(!state));
+      button.setAttribute('aria-label', state ? '展开侧边栏' : '折叠侧边栏');
+      button.title = state ? '展开侧边栏' : '折叠侧边栏';
+    }
+    if (persist) localStorage.setItem('gw-sidebar-collapsed', state ? '1' : '0');
   }
   function initSidebarCollapse() {
     var saved = localStorage.getItem('gw-sidebar-collapsed') === '1';
-    applySidebarCollapsed(saved);
+    var media = window.matchMedia('(max-width: 820px)');
+    applySidebarCollapsed(media.matches ? false : saved, false);
+    media.addEventListener?.('change', function(e) {
+      applySidebarCollapsed(e.matches ? false : localStorage.getItem('gw-sidebar-collapsed') === '1', false);
+    });
     var btn = document.getElementById('sidebarToggleBtn');
     if (btn) {
       btn.addEventListener('click', function() {
@@ -76,7 +117,14 @@
   /* ─── Toast ─────────────────────────────────────────────────── */
   function toast(msg) {
     let c = document.querySelector('.toast-container');
-    if (!c) { c = document.createElement('div'); c.className = 'toast-container'; document.body.appendChild(c); }
+    if (!c) {
+      c = document.createElement('div');
+      c.className = 'toast-container';
+      c.setAttribute('role', 'status');
+      c.setAttribute('aria-live', 'polite');
+      c.setAttribute('aria-atomic', 'true');
+      document.body.appendChild(c);
+    }
     const t = document.createElement('div');
     t.className = 'toast';
     t.textContent = msg;
@@ -96,53 +144,135 @@
   // modal:  .modal-overlay > .modal（嵌套）
   // drawer: .drawer-overlay + .drawer（兄弟）
   // open 只加在 overlay 上；drawer 靠 CSS `.drawer-overlay.open ~ .drawer` 联动
+  const focusableSelector = [
+    'a[href]', 'button:not([disabled])', 'input:not([disabled])',
+    'select:not([disabled])', 'textarea:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])'
+  ].join(',');
+  let lastOverlayTrigger = null;
+
+  function overlayParts(el) {
+    if (el.classList.contains('modal')) {
+      const container = el.closest('.modal-overlay') || el;
+      return { container, dialog: el };
+    }
+    if (el.classList.contains('drawer')) {
+      return { container: el.previousElementSibling, dialog: el };
+    }
+    if (el.classList.contains('drawer-overlay')) {
+      return { container: el, dialog: el.nextElementSibling };
+    }
+    return { container: el, dialog: el.querySelector('.modal') || el };
+  }
+
+  function setOverlayAccessibility(parts, open) {
+    if (!parts.container || !parts.dialog) return;
+    parts.container.inert = !open;
+    parts.container.setAttribute('aria-hidden', String(!open));
+    if (parts.dialog !== parts.container) {
+      parts.dialog.inert = !open;
+      parts.dialog.setAttribute('aria-hidden', String(!open));
+    }
+    parts.dialog.setAttribute('role', 'dialog');
+    parts.dialog.setAttribute('aria-modal', 'true');
+    if (!parts.dialog.hasAttribute('tabindex')) parts.dialog.tabIndex = -1;
+  }
+
+  function focusOverlay(parts) {
+    const preferred = parts.dialog.querySelector('[autofocus]');
+    const first = preferred || Array.from(parts.dialog.querySelectorAll(focusableSelector))
+      .find(node => !node.hidden && node.getClientRects().length > 0);
+    (first || parts.dialog).focus();
+  }
+
+  function activeOverlayParts() {
+    const open = Array.from(document.querySelectorAll('.modal-overlay.open, .drawer-overlay.open')).pop();
+    return open ? overlayParts(open) : null;
+  }
+
+  function trapOverlayFocus(event) {
+    if (event.key !== 'Tab') return;
+    const parts = activeOverlayParts();
+    if (!parts) return;
+    const items = Array.from(parts.dialog.querySelectorAll(focusableSelector))
+      .filter(node => !node.hidden && node.getClientRects().length > 0);
+    if (!items.length) {
+      event.preventDefault();
+      parts.dialog.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function initOverlays() {
+    document.querySelectorAll('.modal-overlay, .drawer-overlay').forEach(el => {
+      setOverlayAccessibility(overlayParts(el), false);
+    });
+  }
+
   function openOverlay(selector) {
     const el = document.querySelector(selector);
     if (!el) return;
-    el.classList.add('open');
-    // drawer 结构：若 selector 直接指向 drawer，也给 sibling overlay 加 open
-    if (el.classList.contains('drawer')) {
-      const overlay = el.previousElementSibling;
-      if (overlay?.classList.contains('drawer-overlay')) overlay.classList.add('open');
-    }
+    const parts = overlayParts(el);
+    lastOverlayTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    parts.container?.classList.add('open');
+    if (parts.dialog?.classList.contains('drawer')) parts.dialog.classList.add('open');
+    setOverlayAccessibility(parts, true);
     document.body.style.overflow = 'hidden';
+    requestAnimationFrame(() => focusOverlay(parts));
   }
   function closeOverlay(el) {
     if (!el) return;
-    // 归一到顶层容器：内层 .modal 找父级 overlay；.drawer 找兄弟 overlay
-    let target = el;
-    if (el.classList.contains('modal')) {
-      target = el.closest('.modal-overlay') || el;
-    } else if (el.classList.contains('drawer')) {
-      const overlay = el.previousElementSibling;
-      if (overlay?.classList.contains('drawer-overlay')) {
-        overlay.classList.remove('open');
-      }
-      el.classList.remove('open');
-      document.body.style.overflow = '';
-      return;
-    }
-    target.classList.remove('open');
-    // drawer-overlay 关掉时，同步关掉兄弟 drawer 的 open 类
-    if (target.classList.contains('drawer-overlay')) {
-      const drawer = target.nextElementSibling;
-      if (drawer?.classList.contains('drawer')) drawer.classList.remove('open');
-    }
-    document.body.style.overflow = '';
+    const parts = overlayParts(el);
+    parts.container?.classList.remove('open');
+    if (parts.dialog?.classList.contains('drawer')) parts.dialog.classList.remove('open');
+    setOverlayAccessibility(parts, false);
+    document.body.style.overflow = document.querySelector('.modal-overlay.open, .drawer-overlay.open') ? 'hidden' : '';
+    if (lastOverlayTrigger?.isConnected) lastOverlayTrigger.focus();
+    lastOverlayTrigger = null;
   }
 
   /* ─── Tabs ──────────────────────────────────────────────────── */
   function initTabs(root) {
     root.querySelectorAll('[data-tab-group]').forEach(group => {
       const groupName = group.dataset.tabGroup;
-      const tabs = group.querySelectorAll('.tab');
-      tabs.forEach(tab => {
-        tab.addEventListener('click', () => {
-          tabs.forEach(t => t.classList.remove('active'));
-          tab.classList.add('active');
-          document.querySelectorAll(`[data-tab-panel="${groupName}"]`).forEach(p => p.hidden = true);
-          const target = document.querySelector(`[data-tab-panel="${groupName}"][data-tab-id="${tab.dataset.tab}"]`);
-          if (target) target.hidden = false;
+      const tabs = Array.from(group.querySelectorAll('.tab'));
+      group.setAttribute('role', 'tablist');
+      group.setAttribute('aria-label', group.getAttribute('aria-label') || '视图切换');
+      function activate(tab, moveFocus) {
+        tabs.forEach(item => {
+          const active = item === tab;
+          item.classList.toggle('active', active);
+          item.setAttribute('aria-selected', String(active));
+          item.tabIndex = active ? 0 : -1;
+        });
+        const panels = document.querySelectorAll('[data-tab-panel="' + groupName + '"]');
+        panels.forEach(panel => panel.hidden = panel.dataset.tabId !== tab.dataset.tab);
+        if (moveFocus) tab.focus();
+      }
+      tabs.forEach((tab, index) => {
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-selected', String(tab.classList.contains('active')));
+        tab.tabIndex = tab.classList.contains('active') ? 0 : -1;
+        tab.addEventListener('click', () => activate(tab, false));
+        tab.addEventListener('keydown', event => {
+          let next = null;
+          if (event.key === 'ArrowRight') next = tabs[(index + 1) % tabs.length];
+          if (event.key === 'ArrowLeft') next = tabs[(index - 1 + tabs.length) % tabs.length];
+          if (event.key === 'Home') next = tabs[0];
+          if (event.key === 'End') next = tabs[tabs.length - 1];
+          if (!next) return;
+          event.preventDefault();
+          activate(next, true);
+          next.click();
         });
       });
     });
@@ -374,9 +504,15 @@
     if (kind === 'action') return toast(t.dataset.action ? `已执行：${t.dataset.action}` : '操作完成');
   });
   document.addEventListener('keydown', (e) => {
+    trapOverlayFocus(e);
     if (e.key === 'Escape') {
       closeAccountMenus();
-      document.querySelectorAll('.drawer.open, .modal.open, .modal-overlay.open').forEach(closeOverlay);
+      const active = activeOverlayParts();
+      if (active) {
+        closeOverlay(active.container);
+        return;
+      }
+      setMobileSidebarOpen(false);
     }
   });
   // click on overlay backdrop closes
@@ -388,7 +524,10 @@
 
   /* ─── Boot ──────────────────────────────────────────────────── */
   function boot() {
+    updateThemeIcon();
+    initMobileSidebar();
     initSidebarCollapse();
+    initOverlays();
     initTabs(document);
     // wire table search inputs declared with data-search-table
     document.querySelectorAll('[data-search-table]').forEach(input => {

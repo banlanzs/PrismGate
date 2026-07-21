@@ -241,6 +241,13 @@ input, select, textarea { font: inherit; color: inherit; }
   color: var(--fg);
   transform: translateX(3px);
 }
+.sidebar nav a:focus-visible,
+.account-trigger:focus-visible,
+.mobile-menu-btn:focus-visible,
+.sidebar-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 .sidebar nav a.active {
   background: var(--accent-bg);
   color: var(--accent);
@@ -400,6 +407,10 @@ input, select, textarea { font: inherit; color: inherit; }
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent), transparent 80%);
 }
+.sidebar-toggle #sidebarToggleIcon,
+.sidebar-toggle #sidebarToggleIcon svg:not([hidden]),
+.mobile-menu-btn svg { display: block; }
+.sidebar-toggle #sidebarToggleIcon svg[hidden] { display: none; }
 
 
 /* ─── Main Content ────────────────────────────────────────────── */
@@ -1157,6 +1168,21 @@ input, select, textarea { font: inherit; color: inherit; }
   font-size: 18px;
   color: var(--fg);
 }
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 190;
+  border: 0;
+  background: rgba(0,0,0,.42);
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+.sidebar-backdrop:not([hidden]) {
+  display: block;
+  opacity: 1;
+}
+body.sidebar-mobile-open { overflow: hidden; }
 
 /* ─── Filter Bar ─────────────────────────────────────────────── */
 .filter-bar {
@@ -1551,6 +1577,8 @@ input, select, textarea { font: inherit; color: inherit; }
     width: 260px;
     transform: translateX(-100%);
   }
+  .sidebar.collapsed { width: 260px; }
+  .sidebar-toggle { display: none; }
   .sidebar.mobile-open { transform: translateX(0); }
   .main-content { margin-left: 0; }
   .mobile-menu-btn { display: inline-flex; }
@@ -1563,6 +1591,15 @@ input, select, textarea { font: inherit; color: inherit; }
   .filter-bar-actions { margin-left: 0; width: 100%; }
   .pagination { padding: 12px 16px; }
   .summary-strip { padding: 12px 16px; gap: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 @media (max-width: 640px) {
   .kpi-grid { grid-template-columns: 1fr; }
