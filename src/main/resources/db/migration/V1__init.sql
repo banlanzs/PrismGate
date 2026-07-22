@@ -1,4 +1,4 @@
--- LLM Gateway 初始 schema
+-- PrismGate 初始 schema
 -- 五表：channel / model_mapping / app_user / usage_log / model_price
 
 -- 渠道：一个渠道 = 一个上游 API Key + base_url + 上游协议类型

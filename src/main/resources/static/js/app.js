@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
- * app.js — LLM Gateway Admin Console shared runtime
+ * app.js — PrismGate Admin Console shared runtime
  * Theme · charts (pure SVG) · interactions · drawer/modal
  * Shell (sidebar + topbar) is now server-rendered by Thymeleaf.
  * ═══════════════════════════════════════════════════════════════ */

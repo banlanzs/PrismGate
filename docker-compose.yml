@@ -7,7 +7,7 @@ x-logging: &default-logging
 services:
   mysql:
     image: mysql:8.0
-    container_name: llm-gateway-mysql
+    container_name: prism-gate-mysql
     command:
       - --max-connections=50
       - --performance-schema=OFF
@@ -16,7 +16,7 @@ services:
       - --binlog-expire-logs-seconds=604800
     environment:
       MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: llm_gateway
+      MYSQL_DATABASE: prism_gate
       TZ: Asia/Shanghai
     # 宿主 3307 避免与本地 scoop mysql 9.6 的 3306 冲突
     ports:
@@ -37,7 +37,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: llm-gateway-redis
+    container_name: prism-gate-redis
     command: redis-server --save "" --appendonly no --maxmemory 64mb --maxmemory-policy volatile-lru
     # 宿主 6380 避免与本地 redis 冲突
     ports:
@@ -65,7 +65,7 @@ services:
       extra_hosts:
         # build 阶段解析宿主代理：Clash fake-ip 劫持容器 DNS，需走 host.docker.internal:7890 代理
         - "host.docker.internal:host-gateway"
-    container_name: llm-gateway
+    container_name: prism-gate
     depends_on:
       mysql:
         condition: service_healthy
@@ -73,14 +73,14 @@ services:
         condition: service_healthy
     environment:
       # 覆盖 application.yml：指向 compose 内的 mysql/redis 服务
-      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/llm_gateway?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/prism_gate?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: root
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
       SPRING_THYMELEAF_CACHE: "true"
       MYBATIS_PLUS_CONFIGURATION_LOG_IMPL: org.apache.ibatis.logging.nologging.NoLoggingImpl
-      LOGGING_LEVEL_COM_BANLAN_LLMGATEWAY: info
+      LOGGING_LEVEL_COM_BANLAN_PRISMGATE: info
       JAVA_TOOL_OPTIONS: >-
         -XX:MaxRAMPercentage=50.0
         -XX:InitialRAMPercentage=10.0

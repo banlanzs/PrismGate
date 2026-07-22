@@ -1,4 +1,4 @@
-# LLM Gateway
+# PrismGate
 
 [English](README.md) | [中文](README.zh-CN.md)
 
@@ -70,7 +70,7 @@ curl -s http://localhost:8899/v1/chat/completions \
 ## 结构
 
 ```
-com.banlan.llmgateway/
+com.banlan.prismgate/
 ├── core/       # IR、Codec、路由、ChatService
 ├── gateway/    # 鉴权、限流、熔断、缓存
 ├── admin/      # REST + Thymeleaf 管理台

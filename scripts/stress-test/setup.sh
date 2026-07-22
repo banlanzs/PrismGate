@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# LLM Gateway 压测环境准备 (Shell 版)
+# PrismGate 压测环境准备 (Shell 版)
 # ==============================================================================
 # Windows Git Bash 用户注意: 若遇到 "docker.sock" 连接错误,请改用纯 Python 版:
 #   python setup.py 1000
@@ -23,7 +23,7 @@ YLW="\033[0;33m"
 NC="\033[0m"
 
 echo "=============================================="
-echo " LLM Gateway 压测环境准备 (Shell)"
+echo " PrismGate 压测环境准备 (Shell)"
 echo " 目标用户数: $N"
 echo "=============================================="
 
@@ -57,21 +57,21 @@ if ! _docker ps --format '{{.Names}}' &>/dev/null; then
 fi
 echo -e "${GRN}[OK]${NC} docker CLI 可用"
 
-MYSQL="_docker exec llm-gateway-mysql mysql -uroot -proot llm_gateway --skip-column-names -N"
+MYSQL="_docker exec prism-gate-mysql mysql -uroot -proot prism_gate --skip-column-names -N"
 
 # ---- 1) 检查容器 ----
 echo ""
 echo "[1/5] 检查 Docker 容器状态..."
 
-if ! _docker ps --format '{{.Names}}' | grep -q llm-gateway-mysql; then
-    echo -e "${RED}[ERROR]${NC} llm-gateway-mysql 容器未运行"
+if ! _docker ps --format '{{.Names}}' | grep -q prism-gate-mysql; then
+    echo -e "${RED}[ERROR]${NC} prism-gate-mysql 容器未运行"
     echo "  请先执行: docker compose up -d mysql"
     exit 1
 fi
 echo -e "${GRN}[OK]${NC} MySQL 容器运行中"
 
-if ! _docker ps --format '{{.Names}}' | grep -q llm-gateway; then
-    echo -e "${YLW}[WARN]${NC} llm-gateway 容器未运行,压测前记得启动"
+if ! _docker ps --format '{{.Names}}' | grep -q prism-gate; then
+    echo -e "${YLW}[WARN]${NC} prism-gate 容器未运行,压测前记得启动"
 fi
 
 # ---- 2) 检查 Python 依赖 ----

@@ -3,7 +3,7 @@
 <head th:fragment="head(title)">
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width,initial-scale=1"/>
-    <title th:text="${title} + ' · Gateway 控制台'">Gateway 控制台</title>
+    <title th:text="${title} + ' · PrismGate'">PrismGate</title>
     <link rel="icon" type="image/png" th:href="@{/favicon.png}"/>
     <link rel="stylesheet" th:href="@{/css/app.css}"/>
     <script>document.documentElement.setAttribute('data-theme', localStorage.getItem('gw-theme')||'dark');</script>
@@ -15,7 +15,7 @@
 <aside th:fragment="sidebar(activePage)" class="sidebar">
     <a th:href="@{/dashboard}" class="sidebar-brand" aria-label="返回概览">
         <img class="logo-icon" th:src="@{/favicon.png}" alt="" aria-hidden="true"/>
-        <div><h1>Gateway</h1><small>多协议 AI 网关</small></div>
+        <div><h1>PrismGate</h1><small>多协议 AI 网关</small></div>
     </a>
     <nav>
         <div class="sidebar-section-title">工作区</div>

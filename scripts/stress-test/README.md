@@ -1,8 +1,8 @@
-# LLM Gateway 并发压测方案
+# PrismGate 并发压测方案
 
 ## 概述
 
-对 LLM Gateway 进行**全面严谨的并发压测**，模拟 1000+ 用户同时访问的真实场景。压测工具链基于 Python asyncio + httpx 实现真异步并发（非线程池模拟），同时采集 Docker 容器资源指标，生成结构化报告。
+对 PrismGate 进行**全面严谨的并发压测**，模拟 1000+ 用户同时访问的真实场景。压测工具链基于 Python asyncio + httpx 实现真异步并发（非线程池模拟），同时采集 Docker 容器资源指标，生成结构化报告。
 
 ## 核心设计
 
@@ -50,7 +50,7 @@
                        │
                        ▼
          ┌─────────────────────────┐
-         │   LLM Gateway (Docker)  │
+         │   PrismGate (Docker)  │
          │   port 8899             │
          │   mem_limit: 768m       │
          │   cpus: 2.0             │
@@ -158,9 +158,9 @@ ls results/
 
 | 容器 | 指标 | 采集方式 |
 |------|------|----------|
-| llm-gateway | CPU% / MEM / NET IO / BLOCK IO / PIDs | `docker stats --no-stream` |
-| llm-gateway-mysql | 同上 | 同上 |
-| llm-gateway-redis | 同上 | 同上 |
+| prism-gate | CPU% / MEM / NET IO / BLOCK IO / PIDs | `docker stats --no-stream` |
+| prism-gate-mysql | 同上 | 同上 |
+| prism-gate-redis | 同上 | 同上 |
 
 ### 衍生分析
 
@@ -268,7 +268,7 @@ bash setup.sh 1000    # 先创建测试用户
 pip install httpx
 ```
 
-### "llm-gateway-mysql 容器未运行"
+### "prism-gate-mysql 容器未运行"
 
 ```bash
 docker compose up -d mysql

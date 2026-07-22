@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-LLM Gateway 压测环境准备 (纯 Python 版)
+PrismGate 压测环境准备 (纯 Python 版)
 =========================================
 功能:
   1. 创建 N 个测试用户 (每人独立 API Key),规避用户级限流 (60/min/key)
@@ -57,7 +57,7 @@ DB_HOST = "127.0.0.1"
 DB_PORT = 3307       # 宿主端口 (compose 映射)
 DB_USER = "root"
 DB_PASS = "root"
-DB_NAME = "llm_gateway"
+DB_NAME = "prism_gate"
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
 CLEAN = "--clean" in sys.argv
@@ -75,7 +75,7 @@ def get_conn():
 
 def main():
     print("=" * 60)
-    print(f" LLM Gateway 压测环境准备 (Python)")
+    print(f" PrismGate 压测环境准备 (Python)")
     print(f" 目标用户数: {N}")
     print(f" DB: {DB_HOST}:{DB_PORT}")
     print("=" * 60)

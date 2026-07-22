@@ -12,10 +12,10 @@
     </parent>
 
     <groupId>com.banlan</groupId>
-    <artifactId>llm-gateway</artifactId>
+    <artifactId>prism-gate</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>llm-gateway</name>
-    <description>多协议 AI API 网关：OpenAI/Anthropic/Gemini 三协议互转</description>
+    <name>prism-gate</name>
+    <description>PrismGate：多协议 AI API 网关（OpenAI/Anthropic/Gemini/Responses 互转）</description>
 
     <properties>
         <java.version>21</java.version>

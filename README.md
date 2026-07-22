@@ -1,4 +1,4 @@
-# LLM Gateway
+# PrismGate
 
 [English](README.md) | [中文](README.zh-CN.md)
 
@@ -70,7 +70,7 @@ Auth: `Authorization: Bearer <gateway api_key>`
 ## Layout
 
 ```
-com.banlan.llmgateway/
+com.banlan.prismgate/
 ├── core/       # IR, codecs, router, ChatService
 ├── gateway/    # auth, rate limit, health, cache
 ├── admin/      # REST + Thymeleaf UI

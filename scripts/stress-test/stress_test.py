@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-LLM Gateway 全面并发压测工具
+PrismGate 全面并发压测工具
 ===============================
 特性:
   - 异步 HTTP 客户端 (httpx + asyncio),真并发非线程池模拟
@@ -119,7 +119,7 @@ def discover_models() -> Dict[str, List[str]]:
         import pymysql
         conn = pymysql.connect(
             host="127.0.0.1", port=3307, user="root", password="root",
-            database="llm_gateway", charset="utf8mb4",
+            database="prism_gate", charset="utf8mb4",
         )
         try:
             with conn.cursor() as cur:
@@ -278,7 +278,7 @@ class DockerMonitor(threading.Thread):
                     proc = subprocess.run(
                         ["docker", "stats", "--no-stream",
                          "--format", fmt,
-                         "llm-gateway", "llm-gateway-mysql", "llm-gateway-redis"],
+                         "prism-gate", "prism-gate-mysql", "prism-gate-redis"],
                         capture_output=True, text=True, timeout=15,
                     )
                     for line in proc.stdout.strip().split("\n"):
@@ -648,7 +648,7 @@ class StressRunner:
         )
 
         print(f"\n{'='*70}")
-        print(f"  LLM Gateway 并发压测")
+        print(f"  PrismGate 并发压测")
         print(f"  目标: {self.cfg.base_url}")
         print(f"  峰值并发: {self.cfg.max_concurrency} | 场景: {', '.join(scenarios)}")
         print(f"  时长: 爬坡 {self.cfg.ramp_up_seconds}s → 稳态 {self.cfg.sustain_seconds}s"
@@ -978,7 +978,7 @@ def generate_markdown_report(summary: Dict[str, Any], docker_csv: Optional[str],
     tl = summary["timeline"]
 
     lines = []
-    lines.append(f"# LLM Gateway 并发压测报告\n")
+    lines.append(f"# PrismGate 并发压测报告\n")
     lines.append(f"**生成时间**: {datetime.now(timezone.utc).isoformat(timespec='seconds')}Z\n")
     lines.append(f"**目标**: `{cfg['base_url']}`\n")
     lines.append(f"**场景**: {', '.join(cfg['scenarios'])}\n")
@@ -1190,7 +1190,7 @@ def load_api_keys(path: str) -> List[str]:
 
 def parse_args() -> Config:
     p = argparse.ArgumentParser(
-        description="LLM Gateway 全面并发压测工具",
+        description="PrismGate 全面并发压测工具",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent("""\
         示例:
