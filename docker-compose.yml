@@ -1,3 +1,7 @@
+# 固定 Compose 项目名，避免沿用目录名 llm-gateway 生成
+# 镜像/网络/volume 前缀（llm-gateway-gateway、llm-gateway_mysql_data 等）
+name: prism-gate
+
 x-logging: &default-logging
   driver: json-file
   options:

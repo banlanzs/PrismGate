@@ -221,6 +221,36 @@ class AdminServiceTest {
     }
 
     @Test
+    void importData_regeneratesApiKeyWhenCreatingMaskedToken() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        AppUserMapper userMapper = mock(AppUserMapper.class);
+        when(userMapper.selectById(99L)).thenReturn(null);
+
+        AdminService service = new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), userMapper,
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class), null,
+                mock(ChannelKeyMapper.class), mock(ChannelKeyService.class));
+
+        AppUser backupUser = new AppUser();
+        backupUser.setId(99L);
+        backupUser.setUsername("fresh-user");
+        backupUser.setApiKey("sk-ab******wxyz"); // 脱敏备份，本地无对应用户
+        Map<String, Object> backup = Map.of("tokens", List.of(backupUser));
+
+        Map<String, Object> result = service.importData(backup).block();
+
+        ArgumentCaptor<AppUser> userCaptor = ArgumentCaptor.forClass(AppUser.class);
+        verify(userMapper).insert(userCaptor.capture());
+        assertThat(result).containsEntry("success", true);
+        assertThat(result).containsEntry("tokens", 1);
+        assertThat(result).containsEntry("tokensKeyRegenerated", 1);
+        assertThat(userCaptor.getValue().getApiKey()).startsWith("sk-");
+        assertThat(userCaptor.getValue().getApiKey()).doesNotContain("******");
+        assertThat(userCaptor.getValue().getApiKey()).isNotBlank();
+    }
+
+    @Test
     void mappingsByChannel_preservesMultipleGatewayModelsForOneUpstreamModel() {
         ModelMappingMapper mappingMapper = mock(ModelMappingMapper.class);
         ModelMapping first = new ModelMapping();

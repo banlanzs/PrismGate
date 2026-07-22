@@ -226,11 +226,28 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(backup)
             });
-            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-            const result = await resp.json();
-            if (result.success === false) throw new Error(result.error || '导入失败');
-            exportMsg.textContent = '导入完成：渠道 ' + (result.channels || 0) + '，日志 ' + (result.logs || 0) + '，设置 ' + (result.settings || 0) + '，令牌 ' + (result.tokens || 0);
-            exportMsg.style.color = 'var(--success)';
+            const result = await resp.json().catch(() => ({}));
+            if (!resp.ok && result.success === false) {
+                throw new Error(result.error || ('HTTP ' + resp.status));
+            }
+            if (!resp.ok && !result.success) {
+                throw new Error(result.error || ('HTTP ' + resp.status));
+            }
+            let msg = '导入完成：渠道 ' + (result.channels || 0)
+                + '，日志 ' + (result.logs || 0)
+                + '，设置 ' + (result.settings || 0)
+                + '，令牌 ' + (result.tokens || 0);
+            if (result.tokensKeyRegenerated) {
+                msg += '（' + result.tokensKeyRegenerated + ' 个令牌因脱敏备份已重新生成 Key）';
+            }
+            if (Array.isArray(result.errors) && result.errors.length) {
+                msg += '；部分失败 ' + result.errors.length + ' 项：' + result.errors.slice(0, 3).join('；');
+                if (result.errors.length > 3) msg += '…';
+                exportMsg.style.color = 'var(--warning, #d97706)';
+            } else {
+                exportMsg.style.color = 'var(--success)';
+            }
+            exportMsg.textContent = msg;
             importFile.value = '';
         } catch (e) {
             exportMsg.textContent = '导入失败：' + e.message;

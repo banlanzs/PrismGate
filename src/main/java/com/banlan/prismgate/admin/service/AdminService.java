@@ -903,9 +903,11 @@ public class AdminService {
     public Mono<Map<String, Object>> importData(Map<String, Object> backup) {
         return Mono.fromCallable(() -> {
             Map<String, Object> summary = new java.util.LinkedHashMap<>();
+            List<String> errors = new ArrayList<>();
             if (backup == null || backup.isEmpty()) {
                 summary.put("success", false);
                 summary.put("error", "empty_backup");
+                summary.put("errors", List.of("empty_backup"));
                 return summary;
             }
             Object channelsNode = backup.get("channels");
@@ -914,16 +916,26 @@ public class AdminService {
                 Object items = channelData.get("items");
                 if (items instanceof List<?> values) {
                     for (Object value : values) {
-                        Channel channel = JSON.convertValue(value, Channel.class);
-                        upsertChannel(channel, isMaskedSecret(channel.getApiKey()));
-                        count++;
+                        try {
+                            Channel channel = JSON.convertValue(value, Channel.class);
+                            upsertChannel(channel, isMaskedSecret(channel.getApiKey()));
+                            count++;
+                        } catch (Exception e) {
+                            errors.add("channel: " + briefError(e));
+                            log.warn("import channel failed: {}", e.toString());
+                        }
                     }
                 }
                 Object mappings = channelData.get("modelMappings");
                 if (mappings instanceof List<?> values) {
                     for (Object value : values) {
-                        ModelMapping mapping = JSON.convertValue(value, ModelMapping.class);
-                        upsertModelMapping(mapping);
+                        try {
+                            ModelMapping mapping = JSON.convertValue(value, ModelMapping.class);
+                            upsertModelMapping(mapping);
+                        } catch (Exception e) {
+                            errors.add("modelMapping: " + briefError(e));
+                            log.warn("import modelMapping failed: {}", e.toString());
+                        }
                     }
                 }
                 summary.put("channels", count);
@@ -932,9 +944,14 @@ public class AdminService {
             if (logsNode instanceof List<?> values) {
                 int count = 0;
                 for (Object value : values) {
-                    UsageLog log = JSON.convertValue(value, UsageLog.class);
-                    upsertUsageLog(log);
-                    count++;
+                    try {
+                        UsageLog logRow = JSON.convertValue(value, UsageLog.class);
+                        upsertUsageLog(logRow);
+                        count++;
+                    } catch (Exception e) {
+                        errors.add("log: " + briefError(e));
+                        log.warn("import usage_log failed: {}", e.toString());
+                    }
                 }
                 summary.put("logs", count);
             }
@@ -945,23 +962,48 @@ public class AdminService {
                     if (entry.getKey() == null || entry.getValue() == null) continue;
                     String key = String.valueOf(entry.getKey());
                     if ("admin_ui_username".equals(key) || "admin_ui_password_hash".equals(key)) continue;
-                    settingService.set(key, String.valueOf(entry.getValue()));
-                    count++;
+                    try {
+                        settingService.set(key, String.valueOf(entry.getValue()));
+                        count++;
+                    } catch (Exception e) {
+                        errors.add("setting " + key + ": " + briefError(e));
+                        log.warn("import setting {} failed: {}", key, e.toString());
+                    }
                 }
                 summary.put("settings", count);
             }
             Object tokensNode = backup.get("tokens");
             if (tokensNode instanceof List<?> values) {
                 int count = 0;
+                int regeneratedKeys = 0;
                 for (Object value : values) {
-                    AppUser user = JSON.convertValue(value, AppUser.class);
-                    upsertUser(user, isMaskedSecret(user.getApiKey()));
-                    count++;
+                    try {
+                        AppUser user = JSON.convertValue(value, AppUser.class);
+                        if (upsertUser(user, isMaskedSecret(user.getApiKey()))) {
+                            regeneratedKeys++;
+                        }
+                        count++;
+                    } catch (Exception e) {
+                        errors.add("token: " + briefError(e));
+                        log.warn("import token failed: {}", e.toString());
+                    }
                 }
                 invalidateAuthCache();
                 summary.put("tokens", count);
+                if (regeneratedKeys > 0) {
+                    summary.put("tokensKeyRegenerated", regeneratedKeys);
+                }
             }
-            summary.put("success", true);
+            // 有成功写入即 success；错误只进 errors，避免整单 500 掩盖已恢复数据
+            boolean any = summary.containsKey("channels") || summary.containsKey("logs")
+                    || summary.containsKey("settings") || summary.containsKey("tokens");
+            summary.put("success", any || errors.isEmpty());
+            if (!errors.isEmpty()) {
+                summary.put("errors", errors);
+                if (!any) {
+                    summary.put("error", errors.get(0));
+                }
+            }
             return summary;
         }).subscribeOn(Schedulers.boundedElastic());
     }
@@ -969,16 +1011,17 @@ public class AdminService {
     private void upsertChannel(Channel channel, boolean maskedSecret) {
         Channel existing = channel.getId() == null ? null : channelMapper.selectById(channel.getId());
         if (existing != null) {
-            if (maskedSecret) {
+            if (maskedSecret || isBlank(channel.getApiKey())) {
                 channel.setApiKey(existing.getApiKey());
             }
             channelMapper.updateById(channel);
-        } else {
-            if (maskedSecret) {
-                channel.setApiKey(null);
-            }
-            channelMapper.insert(channel);
+            return;
         }
+        // 新建：api_key NOT NULL；脱敏/空密钥用占位，避免 insert 500
+        if (maskedSecret || isBlank(channel.getApiKey())) {
+            channel.setApiKey("");
+        }
+        channelMapper.insert(channel);
     }
 
     private void upsertModelMapping(ModelMapping mapping) {
@@ -997,23 +1040,59 @@ public class AdminService {
         }
     }
 
-    private void upsertUser(AppUser user, boolean maskedSecret) {
+    /**
+     * @return true 表示新建时因脱敏/空密钥重新生成了 api_key
+     */
+    private boolean upsertUser(AppUser user, boolean maskedSecret) {
         AppUser existing = user.getId() == null ? null : appUserMapper.selectById(user.getId());
         if (existing != null) {
-            if (maskedSecret) {
+            if (maskedSecret || isBlank(user.getApiKey())) {
                 user.setApiKey(existing.getApiKey());
             }
             appUserMapper.updateById(user);
-        } else {
-            if (maskedSecret) {
-                user.setApiKey(null);
-            }
-            appUserMapper.insert(user);
+            return false;
         }
+        // 新建：api_key NOT NULL UNIQUE；脱敏备份无法还原明文，按 createUser 规则生成新 key
+        boolean regenerated = false;
+        if (maskedSecret || isBlank(user.getApiKey())) {
+            user.setApiKey("sk-" + UUID.randomUUID().toString().replace("-", ""));
+            regenerated = true;
+        }
+        if (user.getQuotaToken() == null) {
+            user.setQuotaToken(1_000_000L);
+        }
+        if (user.getStatus() == null) {
+            user.setStatus(1);
+        }
+        if (user.getUsedToken() == null) {
+            user.setUsedToken(0L);
+        }
+        appUserMapper.insert(user);
+        return regenerated;
     }
 
     private static boolean isMaskedSecret(String value) {
         return value != null && value.contains("******");
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static String briefError(Throwable e) {
+        Throwable c = e;
+        while (c.getCause() != null && c.getCause() != c) {
+            c = c.getCause();
+        }
+        String msg = c.getMessage();
+        if (msg == null || msg.isBlank()) {
+            msg = c.getClass().getSimpleName();
+        }
+        // 截断过长的 MyBatis 包装信息
+        if (msg.length() > 180) {
+            msg = msg.substring(0, 180) + "...";
+        }
+        return msg;
     }
     // ===== Settings =====
 
