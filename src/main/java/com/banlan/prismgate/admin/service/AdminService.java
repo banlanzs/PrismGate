@@ -17,6 +17,7 @@ import com.banlan.prismgate.infra.mapper.UsageLogMapper;
 import com.banlan.prismgate.gateway.filter.AuthFilter;
 import com.banlan.prismgate.gateway.exception.GatewayException;
 import com.banlan.prismgate.gateway.resilience.SettingService;
+import com.banlan.prismgate.gateway.resilience.ConcurrencyGuard;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -68,6 +69,8 @@ public class AdminService {
     // 代理配置持有者；Spring 注入，测试可为 null（此时按“未启用代理”处理）
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private WebClientProvider webClientProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ConcurrencyGuard concurrencyGuard;
 
     // ===== Channel =====
 
@@ -1154,6 +1157,7 @@ public class AdminService {
                     "concurrency_max"
             );
             boolean proxyChanged = false;
+            boolean concurrencyChanged = false;
             for (Map.Entry<String, String> e : updates.entrySet()) {
                 if (allowed.contains(e.getKey()) && e.getValue() != null) {
                     String value = e.getValue();
@@ -1170,11 +1174,18 @@ public class AdminService {
                     if ("proxy_mode".equals(e.getKey()) || "proxy_url".equals(e.getKey())) {
                         proxyChanged = true;
                     }
+                    if ("concurrency_max".equals(e.getKey())) {
+                        concurrencyChanged = true;
+                    }
                 }
             }
             // 代理设置变更后重建 WebClient，使其立即生效（无需重启）
             if (proxyChanged && webClientProvider != null) {
                 webClientProvider.refresh();
+            }
+            // 并发限制变更后立即生效（无需重启）
+            if (concurrencyChanged && concurrencyGuard != null) {
+                concurrencyGuard.refresh();
             }
             return settingService.getAll();
         }).subscribeOn(Schedulers.boundedElastic());

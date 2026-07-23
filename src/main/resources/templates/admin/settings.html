@@ -133,6 +133,23 @@
 
             <div class="card" style="max-width:640px;margin-top:20px">
                 <div class="card-header">
+                    <h3>并发限制</h3>
+                    <span class="badge disabled" id="concurrencyBadge"><span class="dot"></span><span id="concurrencyLabel">50</span> 并发</span>
+                </div>
+                <div style="padding:20px">
+                    <div class="form-field">
+                        <label style="font-size:13px;font-weight:500">最大并发请求数</label>
+                        <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+                            <input type="number" id="concurrencyMax" min="1" max="200" value="50"
+                                   style="width:100px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                            <span style="font-size:12px;color:var(--muted)">同时处理中请求数上限（1-200）。超限返回 429。</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="max-width:640px;margin-top:20px">
+                <div class="card-header">
                     <h3>数据导出</h3>
                     <span class="badge disabled"><span class="dot"></span>JSON</span>
                 </div>
@@ -202,6 +219,9 @@
     const uaBlocklist = document.getElementById('uaBlocklist');
     const uaBlockStatusText = document.getElementById('uaBlockStatusText');
     const uaBlockStatusBadge = document.getElementById('uaBlockStatusBadge');
+    const concurrencyMax = document.getElementById('concurrencyMax');
+    const concurrencyLabel = document.getElementById('concurrencyLabel');
+    const concurrencyBadge = document.getElementById('concurrencyBadge');
 
     function updateDebugBadge(enabled) {
         debugStatusText.textContent = enabled ? '已启用' : '已关闭';
@@ -338,6 +358,11 @@
             uaBlocklist.value = data.ua_blocklist || '';
             updateUaBlockBadge(uaEnabled);
 
+            const cc = parseInt(data.concurrency_max || '50', 10);
+            concurrencyMax.value = Math.min(200, Math.max(1, cc || 50));
+            concurrencyLabel.textContent = concurrencyMax.value;
+            concurrencyBadge.className = 'badge healthy';
+
             document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
             document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';
             document.getElementById('exportSettings').checked = data.backup_export_settings === 'true';
@@ -362,6 +387,7 @@
                 proxy_url: proxyUrl.value.trim(),
                 ua_blocklist_enabled: uaBlocklistEnabled.checked ? 'true' : 'false',
                 ua_blocklist: uaBlocklist.value.trim(),
+                concurrency_max: String(Math.min(200, Math.max(1, parseInt(concurrencyMax.value, 10) || 50))),
                 backup_export_channels: String(document.getElementById('exportChannels').checked),
                 backup_export_logs: String(document.getElementById('exportLogs').checked),
                 backup_export_settings: String(document.getElementById('exportSettings').checked),
@@ -390,6 +416,11 @@
             uaBlocklistEnabled.checked = uaEnabled2;
             uaBlocklist.value = data.ua_blocklist || '';
             updateUaBlockBadge(uaEnabled2);
+
+            const cc2 = parseInt(data.concurrency_max || '50', 10);
+            concurrencyMax.value = Math.min(200, Math.max(1, cc2 || 50));
+            concurrencyLabel.textContent = concurrencyMax.value;
+            concurrencyBadge.className = 'badge healthy';
 
             document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
             document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';

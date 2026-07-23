@@ -2,6 +2,7 @@ package com.banlan.prismgate.gateway.resilience;
 
 import com.banlan.prismgate.gateway.exception.GatewayException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -11,7 +12,7 @@ import java.util.concurrent.Semaphore;
  * 硬性并发请求数限制（区别于 RPM 速率限制）。
  * 基于 Java Semaphore，不依赖 Redis，避免 Redis 抖动导致并发控制失效。
  *
- * <p>默认 maxConcurrency=50，可通过 SettingService 运行时调整（key: concurrency_max）。
+ * <p>优先级：SettingService 运行时值 > application.yml 的 ratelimit.concurrency-max（默认 50）。
  * 超限时返回 429 concurrency_limit_exceeded。
  */
 @Slf4j
@@ -19,13 +20,17 @@ import java.util.concurrent.Semaphore;
 public class ConcurrencyGuard {
 
     private final SettingService settingService;
+    private final int ymlDefault;
     private volatile Semaphore semaphore;
     private volatile int currentMax;
 
-    public ConcurrencyGuard(SettingService settingService) {
+    public ConcurrencyGuard(SettingService settingService,
+                            @Value("${ratelimit.concurrency-max:50}") int ymlDefault) {
         this.settingService = settingService;
+        this.ymlDefault = ymlDefault;
         this.currentMax = resolveMax();
         this.semaphore = new Semaphore(currentMax, true);
+        log.info("ConcurrencyGuard init: max={} (ymlDefault={})", currentMax, ymlDefault);
     }
 
     /** @return true 表示获取许可成功，false 表示超限 */
@@ -79,6 +84,7 @@ public class ConcurrencyGuard {
     }
 
     private int resolveMax() {
-        return settingService.getInt("concurrency_max", 50);
+        // DB 运行时值优先，未设则用 application.yml 默认值
+        return settingService.getInt("concurrency_max", ymlDefault);
     }
 }
