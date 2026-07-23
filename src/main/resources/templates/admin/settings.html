@@ -133,18 +133,69 @@
 
             <div class="card" style="max-width:640px;margin-top:20px">
                 <div class="card-header">
-                    <h3>并发限制</h3>
-                    <span class="badge disabled" id="concurrencyBadge"><span class="dot"></span>每 IP <span id="concurrencyLabel">5</span> 并发</span>
+                    <h3>限流配置</h3>
                 </div>
-                <div style="padding:20px">
-                    <div class="form-field">
-                        <label style="font-size:13px;font-weight:500">最大并发请求数</label>
-                        <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
-                            <input type="number" id="concurrencyMax" min="1" max="200" value="5"
-                                   style="width:100px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
-                            <span style="font-size:12px;color:var(--muted)">每 IP 同时处理中请求数上限（1-200）。超限返回 429。</span>
+                <div style="padding:20px;display:grid;gap:20px">
+
+                    <!-- 用户 RPM -->
+                    <fieldset style="border:1px solid var(--border);border-radius:var(--radius-md);padding:16px 20px">
+                        <legend style="display:flex;align-items:center;gap:10px">
+                            <input type="checkbox" id="rateLimitUserEnabled" style="width:18px;height:18px;accent-color:var(--accent)">
+                            <span style="font-weight:600">用户 RPM（按 token 限流）</span>
+                            <span class="badge disabled" id="rateLimitUserBadge"><span class="dot"></span><span id="rateLimitUserBadgeText">已关闭</span></span>
+                        </legend>
+                        <div style="display:flex;align-items:center;gap:16px;margin-top:12px;flex-wrap:wrap">
+                            <label style="font-size:12px;color:var(--muted)">每窗口最多
+                                <input type="number" id="rateLimitUserMax" min="1" max="10000" value="60"
+                                       style="width:80px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                                次
+                            </label>
+                            <label style="font-size:12px;color:var(--muted)">窗口
+                                <input type="number" id="rateLimitUserWindow" min="1" max="3600" value="60"
+                                       style="width:80px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                                秒
+                            </label>
                         </div>
-                    </div>
+                    </fieldset>
+
+                    <!-- IP RPM -->
+                    <fieldset style="border:1px solid var(--border);border-radius:var(--radius-md);padding:16px 20px">
+                        <legend style="display:flex;align-items:center;gap:10px">
+                            <input type="checkbox" id="rateLimitIpEnabled" style="width:18px;height:18px;accent-color:var(--accent)">
+                            <span style="font-weight:600">IP RPM（按来源 IP 限流）</span>
+                            <span class="badge disabled" id="rateLimitIpBadge"><span class="dot"></span><span id="rateLimitIpBadgeText">已关闭</span></span>
+                        </legend>
+                        <div style="display:flex;align-items:center;gap:16px;margin-top:12px;flex-wrap:wrap">
+                            <label style="font-size:12px;color:var(--muted)">每窗口最多
+                                <input type="number" id="rateLimitIpMax" min="1" max="10000" value="30"
+                                       style="width:80px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                                次
+                            </label>
+                            <label style="font-size:12px;color:var(--muted)">窗口
+                                <input type="number" id="rateLimitIpWindow" min="1" max="3600" value="60"
+                                       style="width:80px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                                秒
+                            </label>
+                        </div>
+                    </fieldset>
+
+                    <!-- 并发限制 -->
+                    <fieldset style="border:1px solid var(--border);border-radius:var(--radius-md);padding:16px 20px">
+                        <legend style="display:flex;align-items:center;gap:10px">
+                            <input type="checkbox" id="concurrencyEnabled" style="width:18px;height:18px;accent-color:var(--accent)">
+                            <span style="font-weight:600">每 IP 并发限制</span>
+                            <span class="badge disabled" id="concurrencyBadge"><span class="dot"></span><span id="concurrencyBadgeText">已关闭</span></span>
+                        </legend>
+                        <div style="display:flex;align-items:center;gap:16px;margin-top:12px;flex-wrap:wrap">
+                            <label style="font-size:12px;color:var(--muted)">最大并发
+                                <input type="number" id="concurrencyMax" min="1" max="200" value="5"
+                                       style="width:80px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                                请求
+                            </label>
+                            <span style="font-size:12px;color:var(--muted)">同一 IP 同时处理中请求数（超限返回 429）</span>
+                        </div>
+                    </fieldset>
+
                 </div>
             </div>
 
@@ -220,8 +271,19 @@
     const uaBlockStatusText = document.getElementById('uaBlockStatusText');
     const uaBlockStatusBadge = document.getElementById('uaBlockStatusBadge');
     const concurrencyMax = document.getElementById('concurrencyMax');
-    const concurrencyLabel = document.getElementById('concurrencyLabel');
+    const concurrencyEnabled = document.getElementById('concurrencyEnabled');
     const concurrencyBadge = document.getElementById('concurrencyBadge');
+    const concurrencyBadgeText = document.getElementById('concurrencyBadgeText');
+    const rateLimitUserEnabled = document.getElementById('rateLimitUserEnabled');
+    const rateLimitUserMax = document.getElementById('rateLimitUserMax');
+    const rateLimitUserWindow = document.getElementById('rateLimitUserWindow');
+    const rateLimitUserBadge = document.getElementById('rateLimitUserBadge');
+    const rateLimitUserBadgeText = document.getElementById('rateLimitUserBadgeText');
+    const rateLimitIpEnabled = document.getElementById('rateLimitIpEnabled');
+    const rateLimitIpMax = document.getElementById('rateLimitIpMax');
+    const rateLimitIpWindow = document.getElementById('rateLimitIpWindow');
+    const rateLimitIpBadge = document.getElementById('rateLimitIpBadge');
+    const rateLimitIpBadgeText = document.getElementById('rateLimitIpBadgeText');
 
     function updateDebugBadge(enabled) {
         debugStatusText.textContent = enabled ? '已启用' : '已关闭';
@@ -236,6 +298,11 @@
     function updateUaBlockBadge(enabled) {
         uaBlockStatusText.textContent = enabled ? '已启用' : '已关闭';
         uaBlockStatusBadge.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
+    }
+
+    function updateRateBadge(badgeEl, textEl, enabled) {
+        textEl.textContent = enabled ? '已启用' : '已关闭';
+        badgeEl.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
     }
 
     function syncProxyUrlVisibility() {
@@ -358,10 +425,23 @@
             uaBlocklist.value = data.ua_blocklist || '';
             updateUaBlockBadge(uaEnabled);
 
-            const cc = parseInt(data.concurrency_max || '50', 10);
-            concurrencyMax.value = Math.min(200, Math.max(1, cc || 50));
-            concurrencyLabel.textContent = concurrencyMax.value;
-            concurrencyBadge.className = 'badge healthy';
+            // 限流配置
+            const ruEnabled = !data.rate_limit_user_enabled || data.rate_limit_user_enabled === 'true';
+            rateLimitUserEnabled.checked = ruEnabled;
+            rateLimitUserMax.value = parseInt(data.rate_limit_user_max || '60', 10);
+            rateLimitUserWindow.value = parseInt(data.rate_limit_user_window || '60', 10);
+            updateRateBadge(rateLimitUserBadge, rateLimitUserBadgeText, ruEnabled);
+
+            const riEnabled = !data.rate_limit_ip_enabled || data.rate_limit_ip_enabled === 'true';
+            rateLimitIpEnabled.checked = riEnabled;
+            rateLimitIpMax.value = parseInt(data.rate_limit_ip_max || '30', 10);
+            rateLimitIpWindow.value = parseInt(data.rate_limit_ip_window || '60', 10);
+            updateRateBadge(rateLimitIpBadge, rateLimitIpBadgeText, riEnabled);
+
+            const ccEnabled = !data.concurrency_enabled || data.concurrency_enabled === 'true';
+            concurrencyEnabled.checked = ccEnabled;
+            concurrencyMax.value = Math.min(200, Math.max(1, parseInt(data.concurrency_max || '5', 10)));
+            updateRateBadge(concurrencyBadge, concurrencyBadgeText, ccEnabled);
 
             document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
             document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';
@@ -387,7 +467,14 @@
                 proxy_url: proxyUrl.value.trim(),
                 ua_blocklist_enabled: uaBlocklistEnabled.checked ? 'true' : 'false',
                 ua_blocklist: uaBlocklist.value.trim(),
-                concurrency_max: String(Math.min(200, Math.max(1, parseInt(concurrencyMax.value, 10) || 50))),
+                rate_limit_user_enabled: rateLimitUserEnabled.checked ? 'true' : 'false',
+                rate_limit_user_max: String(Math.min(10000, Math.max(1, parseInt(rateLimitUserMax.value, 10) || 60))),
+                rate_limit_user_window: String(Math.min(3600, Math.max(1, parseInt(rateLimitUserWindow.value, 10) || 60))),
+                rate_limit_ip_enabled: rateLimitIpEnabled.checked ? 'true' : 'false',
+                rate_limit_ip_max: String(Math.min(10000, Math.max(1, parseInt(rateLimitIpMax.value, 10) || 30))),
+                rate_limit_ip_window: String(Math.min(3600, Math.max(1, parseInt(rateLimitIpWindow.value, 10) || 60))),
+                concurrency_enabled: concurrencyEnabled.checked ? 'true' : 'false',
+                concurrency_max: String(Math.min(200, Math.max(1, parseInt(concurrencyMax.value, 10) || 5))),
                 backup_export_channels: String(document.getElementById('exportChannels').checked),
                 backup_export_logs: String(document.getElementById('exportLogs').checked),
                 backup_export_settings: String(document.getElementById('exportSettings').checked),
@@ -417,10 +504,22 @@
             uaBlocklist.value = data.ua_blocklist || '';
             updateUaBlockBadge(uaEnabled2);
 
-            const cc2 = parseInt(data.concurrency_max || '50', 10);
-            concurrencyMax.value = Math.min(200, Math.max(1, cc2 || 50));
-            concurrencyLabel.textContent = concurrencyMax.value;
-            concurrencyBadge.className = 'badge healthy';
+            const ru2 = !data.rate_limit_user_enabled || data.rate_limit_user_enabled === 'true';
+            rateLimitUserEnabled.checked = ru2;
+            rateLimitUserMax.value = parseInt(data.rate_limit_user_max || '60', 10);
+            rateLimitUserWindow.value = parseInt(data.rate_limit_user_window || '60', 10);
+            updateRateBadge(rateLimitUserBadge, rateLimitUserBadgeText, ru2);
+
+            const ri2 = !data.rate_limit_ip_enabled || data.rate_limit_ip_enabled === 'true';
+            rateLimitIpEnabled.checked = ri2;
+            rateLimitIpMax.value = parseInt(data.rate_limit_ip_max || '30', 10);
+            rateLimitIpWindow.value = parseInt(data.rate_limit_ip_window || '60', 10);
+            updateRateBadge(rateLimitIpBadge, rateLimitIpBadgeText, ri2);
+
+            const cc2 = !data.concurrency_enabled || data.concurrency_enabled === 'true';
+            concurrencyEnabled.checked = cc2;
+            concurrencyMax.value = Math.min(200, Math.max(1, parseInt(data.concurrency_max || '5', 10)));
+            updateRateBadge(concurrencyBadge, concurrencyBadgeText, cc2);
 
             document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
             document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';

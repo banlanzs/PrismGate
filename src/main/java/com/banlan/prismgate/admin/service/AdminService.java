@@ -18,6 +18,7 @@ import com.banlan.prismgate.gateway.filter.AuthFilter;
 import com.banlan.prismgate.gateway.exception.GatewayException;
 import com.banlan.prismgate.gateway.resilience.SettingService;
 import com.banlan.prismgate.gateway.resilience.ConcurrencyGuard;
+import com.banlan.prismgate.gateway.resilience.RateLimiter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -75,6 +76,8 @@ public class AdminService {
     private WebClientProvider webClientProvider;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ConcurrencyGuard concurrencyGuard;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RateLimiter rateLimiter;
 
     // 管理后台聚合查询缓存（15s TTL，减少单核下切页面时的重复 SQL 开销）
     private final Cache<String, Object> statsCache = Caffeine.newBuilder()
@@ -1171,10 +1174,18 @@ public class AdminService {
                     "backup_mask_secrets",
                     "ua_blocklist_enabled",
                     "ua_blocklist",
+                    "rate_limit_user_enabled",
+                    "rate_limit_user_max",
+                    "rate_limit_user_window",
+                    "rate_limit_ip_enabled",
+                    "rate_limit_ip_max",
+                    "rate_limit_ip_window",
+                    "concurrency_enabled",
                     "concurrency_max"
             );
             boolean proxyChanged = false;
             boolean concurrencyChanged = false;
+            boolean rateLimitChanged = false;
             for (Map.Entry<String, String> e : updates.entrySet()) {
                 if (allowed.contains(e.getKey()) && e.getValue() != null) {
                     String value = e.getValue();
@@ -1191,18 +1202,23 @@ public class AdminService {
                     if ("proxy_mode".equals(e.getKey()) || "proxy_url".equals(e.getKey())) {
                         proxyChanged = true;
                     }
-                    if ("concurrency_max".equals(e.getKey())) {
+                    String key = e.getKey();
+                    if (key.startsWith("concurrency_")) {
                         concurrencyChanged = true;
+                    }
+                    if (key.startsWith("rate_limit_")) {
+                        rateLimitChanged = true;
                     }
                 }
             }
-            // 代理设置变更后重建 WebClient，使其立即生效（无需重启）
             if (proxyChanged && webClientProvider != null) {
                 webClientProvider.refresh();
             }
-            // 并发限制变更后立即生效（无需重启）
             if (concurrencyChanged && concurrencyGuard != null) {
                 concurrencyGuard.refresh();
+            }
+            if (rateLimitChanged && rateLimiter != null) {
+                rateLimiter.refresh();
             }
             return settingService.getAll();
         }).subscribeOn(Schedulers.boundedElastic());

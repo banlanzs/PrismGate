@@ -23,19 +23,28 @@ public class ConcurrencyGuard {
 
     private final SettingService settingService;
     private final int ymlDefault;
+    private final boolean ymlEnabled;
     private volatile int perIpMax;
+    private volatile boolean enabled;
     private final Map<String, Semaphore> perIp = new ConcurrentHashMap<>();
 
     public ConcurrencyGuard(SettingService settingService,
                             @Value("${ratelimit.concurrency-max:50}") int ymlDefault) {
-        this.settingService = settingService;
-        this.ymlDefault = ymlDefault;
-        this.perIpMax = resolveMax();
-        log.info("ConcurrencyGuard init: max={} per IP (ymlDefault={})", perIpMax, ymlDefault);
+        this(settingService, ymlDefault, true);
     }
 
-    /** @return true 表示获取许可成功，false 表示该 IP 超限 */
+    ConcurrencyGuard(SettingService settingService, int ymlDefault, boolean ymlEnabled) {
+        this.settingService = settingService;
+        this.ymlDefault = ymlDefault;
+        this.ymlEnabled = ymlEnabled;
+        this.perIpMax = resolveMax();
+        this.enabled = resolveEnabled();
+        log.info("ConcurrencyGuard init: max={} per IP, enabled={} (ymlDefault={})", perIpMax, enabled, ymlDefault);
+    }
+
+    /** @return true 表示获取许可成功，false 表示超限或已禁用 */
     public boolean tryAcquire(String clientIp) {
+        if (!enabled) return true; // 禁用时放行
         String ip = clientIp != null ? clientIp : "unknown";
         Semaphore s = perIp.computeIfAbsent(ip, k -> new Semaphore(perIpMax, true));
         return s.tryAcquire();
@@ -60,19 +69,25 @@ public class ConcurrencyGuard {
                 "too many concurrent requests from this IP, retry later");
     }
 
-    /** 运行时重载 perIpMax（由 setting 变更触发）. */
+    /** 运行时重载配置（由 setting 变更触发）. */
     public synchronized void refresh() {
-        int next = resolveMax();
-        if (next == perIpMax) return;
-        log.info("concurrency per-IP max updated: {} → {}", perIpMax, next);
-        this.perIpMax = next;
-        // 重建所有 semaphore：新请求用新上限，旧 semaphore 会随 in-flight 完成后被 GC
+        boolean nextEnabled = resolveEnabled();
+        int nextMax = resolveMax();
+        if (nextMax == perIpMax && nextEnabled == enabled) return;
+        log.info("concurrency updated: enabled={}, per-IP max: {} → {}", nextEnabled, perIpMax, nextMax);
+        this.enabled = nextEnabled;
+        this.perIpMax = nextMax;
         this.perIp.clear();
     }
 
     public int getPerIpMax() { return perIpMax; }
+    public boolean isEnabled() { return enabled; }
 
     private int resolveMax() {
         return settingService.getInt("concurrency_max", ymlDefault);
+    }
+
+    private boolean resolveEnabled() {
+        return settingService.getBool("concurrency_enabled", ymlEnabled);
     }
 }
