@@ -104,6 +104,11 @@ public class AdminUiController {
                     || !verifyPassword(password, settingService.get(ADMIN_PASSWORD_HASH, ""))) {
                 return Mono.just("redirect:/login?error=1");
             }
+            // 如果旧格式（无迭代次数的 salt:hash），自动升级为新格式
+            String stored = settingService.get(ADMIN_PASSWORD_HASH, "");
+            if (stored.split(":").length == 2) {
+                settingService.set(ADMIN_PASSWORD_HASH, hashPassword(password));
+            }
             return exchange.getSession().map(session -> {
                 session.getAttributes().put(AdminBasicAuthFilter.SESSION_KEY, true);
                 return "redirect:/dashboard";
@@ -119,21 +124,41 @@ public class AdminUiController {
     }
 
     private boolean isAdminInitialized() { return !settingService.get(ADMIN_PASSWORD_HASH, "").isBlank(); }
+
+    private static final int PBKDF2_ITERATIONS = 50_000;
+    private static final int PBKDF2_LEGACY_ITERATIONS = 210_000;
+
     private static String hashPassword(String password) {
         try {
             byte[] salt = new byte[16]; new SecureRandom().nextBytes(salt);
-            byte[] hash = pbkdf2(password.toCharArray(), salt);
-            return Base64.getEncoder().encodeToString(salt) + ":" + Base64.getEncoder().encodeToString(hash);
+            byte[] hash = pbkdf2(password.toCharArray(), salt, PBKDF2_ITERATIONS);
+            return PBKDF2_ITERATIONS + ":" + Base64.getEncoder().encodeToString(salt)
+                    + ":" + Base64.getEncoder().encodeToString(hash);
         } catch (Exception e) { throw new IllegalStateException("unable to hash administrator password", e); }
     }
+
     private static boolean verifyPassword(String password, String stored) {
         try {
-            String[] parts = stored.split(":", 2); if (parts.length != 2) return false;
-            return MessageDigest.isEqual(pbkdf2(password.toCharArray(), Base64.getDecoder().decode(parts[0])), Base64.getDecoder().decode(parts[1]));
+            String[] parts = stored.split(":", 3);
+            if (parts.length == 3) {
+                // 新格式: iterations:salt:hash
+                int iters = Integer.parseInt(parts[0]);
+                byte[] salt = Base64.getDecoder().decode(parts[1]);
+                byte[] expected = Base64.getDecoder().decode(parts[2]);
+                return MessageDigest.isEqual(pbkdf2(password.toCharArray(), salt, iters), expected);
+            } else if (parts.length == 2) {
+                // 旧格式兼容: salt:hash (210,000 次迭代)
+                byte[] salt = Base64.getDecoder().decode(parts[0]);
+                byte[] expected = Base64.getDecoder().decode(parts[1]);
+                return MessageDigest.isEqual(
+                        pbkdf2(password.toCharArray(), salt, PBKDF2_LEGACY_ITERATIONS), expected);
+            }
+            return false;
         } catch (Exception e) { return false; }
     }
-    private static byte[] pbkdf2(char[] password, byte[] salt) throws Exception {
-        KeySpec spec = new PBEKeySpec(password, salt, 210_000, 256);
+
+    private static byte[] pbkdf2(char[] password, byte[] salt, int iterations) throws Exception {
+        KeySpec spec = new PBEKeySpec(password, salt, iterations, 256);
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
     }
     @GetMapping("/landing")

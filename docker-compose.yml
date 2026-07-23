@@ -106,6 +106,7 @@ services:
       - /tmp:size=64m,mode=1777,exec
     restart: unless-stopped
     mem_limit: 896m
+    memswap_limit: 1792m
     cpus: 1.0
     pids_limit: 256
     stop_grace_period: 30s
