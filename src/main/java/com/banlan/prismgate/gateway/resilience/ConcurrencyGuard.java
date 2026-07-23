@@ -14,37 +14,38 @@ import java.util.concurrent.Semaphore;
  * 按来源 IP 的硬性并发限制。
  * 每个 IP 独立一个 Semaphore，不影响其他用户。
  *
- * <p>优先级：SettingService 运行时值 > application.yml 的 ratelimit.concurrency-max（默认 50）。
+ * <p>启动时只用 yml 默认值；管理员修改设置后由 AdminService 调用 refresh() 热重载。
  * 超限时返回 429 concurrency_limit_exceeded。
  */
 @Slf4j
 @Component
 public class ConcurrencyGuard {
 
-    private final SettingService settingService;
-    private final int ymlDefault;
-    private final boolean ymlEnabled;
+    @Value("${ratelimit.concurrency-max:5}")
+    private int ymlDefault;
+
+    // 运行时可变值
     private volatile int perIpMax;
-    private volatile boolean enabled;
+    private volatile boolean enabled = true;
     private final Map<String, Semaphore> perIp = new ConcurrentHashMap<>();
 
-    public ConcurrencyGuard(SettingService settingService,
-                            @Value("${ratelimit.concurrency-max:50}") int ymlDefault) {
-        this(settingService, ymlDefault, true);
+    // 延迟注入，避免启动时构造器中依赖 SettingService
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SettingService settingService;
+
+    public ConcurrencyGuard() {
+        // 空构造，@Value 在 PostConstruct 前注入
     }
 
-    ConcurrencyGuard(SettingService settingService, int ymlDefault, boolean ymlEnabled) {
-        this.settingService = settingService;
-        this.ymlDefault = ymlDefault;
-        this.ymlEnabled = ymlEnabled;
-        this.perIpMax = resolveMax();
-        this.enabled = resolveEnabled();
-        log.info("ConcurrencyGuard init: max={} per IP, enabled={} (ymlDefault={})", perIpMax, enabled, ymlDefault);
+    @jakarta.annotation.PostConstruct
+    void init() {
+        this.perIpMax = ymlDefault;
+        log.info("ConcurrencyGuard init: max={} per IP, enabled={} (yml default)", perIpMax, enabled);
     }
 
     /** @return true 表示获取许可成功，false 表示超限或已禁用 */
     public boolean tryAcquire(String clientIp) {
-        if (!enabled) return true; // 禁用时放行
+        if (!enabled) return true;
         String ip = clientIp != null ? clientIp : "unknown";
         Semaphore s = perIp.computeIfAbsent(ip, k -> new Semaphore(perIpMax, true));
         return s.tryAcquire();
@@ -57,22 +58,21 @@ public class ConcurrencyGuard {
         if (s != null) s.release();
     }
 
-    /** 超限时返回的 Mono.error */
     public <T> Mono<T> exceeded() {
         return Mono.error(exceededException());
     }
 
-    /** 超限异常，供 Flux 场景直接用 Flux.error */
     public GatewayException exceededException() {
         return new GatewayException(429, "invalid_request_error",
                 "concurrency_limit_exceeded",
                 "too many concurrent requests from this IP, retry later");
     }
 
-    /** 运行时重载配置（由 setting 变更触发）. */
+    /** 运行时重载配置（由 AdminService 在管理员保存设置后触发）. */
     public synchronized void refresh() {
-        boolean nextEnabled = resolveEnabled();
-        int nextMax = resolveMax();
+        if (settingService == null) return;
+        boolean nextEnabled = settingService.getBool("concurrency_enabled", true);
+        int nextMax = settingService.getInt("concurrency_max", ymlDefault);
         if (nextMax == perIpMax && nextEnabled == enabled) return;
         log.info("concurrency updated: enabled={}, per-IP max: {} → {}", nextEnabled, perIpMax, nextMax);
         this.enabled = nextEnabled;
@@ -82,12 +82,4 @@ public class ConcurrencyGuard {
 
     public int getPerIpMax() { return perIpMax; }
     public boolean isEnabled() { return enabled; }
-
-    private int resolveMax() {
-        return settingService.getInt("concurrency_max", ymlDefault);
-    }
-
-    private boolean resolveEnabled() {
-        return settingService.getBool("concurrency_enabled", ymlEnabled);
-    }
 }
