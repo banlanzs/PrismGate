@@ -35,6 +35,12 @@ public class RateLimiter {
     @Value("${ratelimit.window-seconds:60}")
     private int windowSeconds;
 
+    @Value("${ratelimit.ip-max-requests:30}")
+    private int ipMaxRequests;
+
+    @Value("${ratelimit.ip-window-seconds:60}")
+    private int ipWindowSeconds;
+
     private DefaultRedisScript<Long> script;
     private final AtomicLong memberCounter = new AtomicLong(0);
     /** Redis 降级放行累计次数 (P1-4: 监控告警用, 首次抬到 ERROR)。 */
@@ -45,7 +51,8 @@ public class RateLimiter {
         script = new DefaultRedisScript<>();
         script.setScriptSource(new ResourceScriptSource(new ClassPathResource("lua/sliding_window.lua")));
         script.setResultType(Long.class);
-        log.info("RateLimiter init: max={} per {}s", maxRequests, windowSeconds);
+        log.info("RateLimiter init: user max={}/{}s, IP max={}/{}s",
+                maxRequests, windowSeconds, ipMaxRequests, ipWindowSeconds);
     }
 
     /** 检查 userId 是否允许通过. 返回 true=允许, false=超限. */
@@ -71,6 +78,33 @@ public class RateLimiter {
                         log.error("rate limit degraded (REDIS DOWN): {}", e.toString());
                     } else {
                         log.warn("rate limit degrade #{}: {}", count, e.getMessage());
+                    }
+                    return Mono.just(true);
+                });
+    }
+
+    /** 按来源 IP 限流 — 多人共享同一 token 时各自独立限制. */
+    public Mono<Boolean> allowIp(String clientIp) {
+        if (clientIp == null || clientIp.isBlank()) {
+            return Mono.just(true);
+        }
+        String key = "rate_limit:ip:" + clientIp.trim();
+        long now = System.currentTimeMillis();
+        long windowMs = ipWindowSeconds * 1000L;
+        String member = now + ":" + ThreadLocalRandom.current().nextInt(10000) + ":" + memberCounter.incrementAndGet();
+        List<String> keys = List.of(key);
+        List<String> args = List.of(String.valueOf(now), String.valueOf(windowMs),
+                String.valueOf(ipMaxRequests), member);
+        return redisTemplate.execute(script, keys, args)
+                .next()
+                .map(result -> result != null && result == 1L)
+                .defaultIfEmpty(true)
+                .onErrorResume(e -> {
+                    long count = degradeCount.incrementAndGet();
+                    if (count == 1L) {
+                        log.error("IP rate limit degraded (REDIS DOWN): {}", e.toString());
+                    } else {
+                        log.warn("IP rate limit degrade #{}: {}", count, e.getMessage());
                     }
                     return Mono.just(true);
                 });

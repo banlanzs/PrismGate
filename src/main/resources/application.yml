@@ -38,10 +38,12 @@ spring:
 
 # 限流配置
 ratelimit:
-  max-requests: 60        # 每用户每分钟最大请求数
+  max-requests: 60        # 每用户每分钟最大请求数（按 token 区分）
   window-seconds: 60
-  # 并发限制（区别于 RPM）：同时允许多少请求在处理中
-  concurrency-max: 50
+  ip-max-requests: 30     # 每 IP 每分钟最大请求数（多人共享同一 token 时各自独立）
+  ip-window-seconds: 60
+  # 并发限制（区别于 RPM）：每 IP 同时允许多少请求在处理中
+  concurrency-max: 5
 
 # Admin UI Basic Auth：两者均设置时启用，留空则本地演示放行
 # 生产部署请注入环境变量 ADMIN_USER / ADMIN_PASSWORD

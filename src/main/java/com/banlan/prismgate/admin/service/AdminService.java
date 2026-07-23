@@ -21,6 +21,8 @@ import com.banlan.prismgate.gateway.resilience.ConcurrencyGuard;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -33,6 +35,7 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -41,6 +44,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -71,6 +75,19 @@ public class AdminService {
     private WebClientProvider webClientProvider;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ConcurrencyGuard concurrencyGuard;
+
+    // 管理后台聚合查询缓存（15s TTL，减少单核下切页面时的重复 SQL 开销）
+    private final Cache<String, Object> statsCache = Caffeine.newBuilder()
+            .maximumSize(64)
+            .expireAfterWrite(Duration.ofSeconds(15))
+            .build();
+
+    @SuppressWarnings("unchecked")
+    private <T> Mono<T> cachedStats(String key, Supplier<Mono<T>> loader) {
+        T hit = (T) statsCache.getIfPresent(key);
+        if (hit != null) return Mono.just(hit);
+        return loader.get().doOnNext(val -> statsCache.put(key, val));
+    }
 
     // ===== Channel =====
 
@@ -631,8 +648,8 @@ public class AdminService {
         return logs.stream().map(UsageLog::getCost).filter(java.util.Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
-    public Mono<List<UsageAggregate>> aggregateByModel(String range) { return aggregate(range, UsageLog::getGatewayModel); }
-    public Mono<List<UsageAggregate>> aggregateByChannel(String range) { return aggregate(range, log -> String.valueOf(log.getChannelId())); }
+    public Mono<List<UsageAggregate>> aggregateByModel(String range) { return cachedStats("model:" + range, () -> aggregate(range, UsageLog::getGatewayModel)); }
+    public Mono<List<UsageAggregate>> aggregateByChannel(String range) { return cachedStats("channel:" + range, () -> aggregate(range, log -> String.valueOf(log.getChannelId()))); }
 
     private Mono<List<UsageAggregate>> aggregate(String range, java.util.function.Function<UsageLog, String> groupKey) {
         return Mono.fromCallable(() -> {
@@ -651,7 +668,7 @@ public class AdminService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
     public Mono<List<UsageAggregate>> aggregateByDay(String range) {
-        return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+        return cachedStats("day:" + range, () -> Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
                         .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
                 .filter(log -> log.getCreatedAt() != null)
                 .collect(Collectors.groupingBy(log -> log.getCreatedAt().atOffset(ZoneOffset.UTC)
@@ -661,7 +678,7 @@ public class AdminService {
                     long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
                     long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
                     return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
-                }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList()).subscribeOn(Schedulers.boundedElastic());
+                }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList()).subscribeOn(Schedulers.boundedElastic()));
     }
     public Mono<List<UsageAggregate>> aggregateByModel() {
         return Mono.fromCallable(usageLogMapper::aggregateByModel)
@@ -799,7 +816,7 @@ public class AdminService {
 
     /** 按 15 分钟聚合（内存分组，支持 range 过滤）。 */
     public Mono<List<UsageAggregate>> aggregateByQuarterHour(String range) {
-        return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+        return cachedStats("qhour:" + range, () -> Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
                         .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
                 .filter(log -> log.getCreatedAt() != null)
                 .collect(Collectors.groupingBy(log -> {
@@ -816,12 +833,12 @@ public class AdminService {
                     long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
                     return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
                 }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList())
-                .subscribeOn(Schedulers.boundedElastic());
+                .subscribeOn(Schedulers.boundedElastic()));
     }
 
     /** 按小时聚合（内存分组，支持 range 过滤）。 */
     public Mono<List<UsageAggregate>> aggregateByHour(String range) {
-        return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+        return cachedStats("hour:" + range, () -> Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
                         .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
                 .filter(log -> log.getCreatedAt() != null)
                 .collect(Collectors.groupingBy(log -> {
@@ -836,7 +853,7 @@ public class AdminService {
                     long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
                     return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
                 }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList())
-                .subscribeOn(Schedulers.boundedElastic());
+                .subscribeOn(Schedulers.boundedElastic()));
     }
 
     /**

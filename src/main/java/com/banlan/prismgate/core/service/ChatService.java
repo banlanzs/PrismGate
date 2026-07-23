@@ -112,11 +112,11 @@ public class ChatService {
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp, HttpHeaders clientHeaders,
                                       String logSource) {
-        if (!concurrencyGuard.tryAcquire()) return concurrencyGuard.exceeded();
+        if (!concurrencyGuard.tryAcquire(clientIp)) return concurrencyGuard.exceeded();
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         String traceId = extractTraceId(clientHeaders);
-        return checkRateAndQuota(userId).then(
+        return checkRateAndQuota(userId, clientIp).then(
                 parseModelAndList(rawBody, userId, false)
                         .flatMap(candidates -> buildCtx(candidates.get(0), gatewayModel, rawBody, clientHeaders, traceId)
                                 .flatMap(seedCtx -> {
@@ -127,7 +127,7 @@ public class ChatService {
                                                     ingressProto, candidates, 0, logId, startNano, userId,
                                                     userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null, traceId));
                                 })))
-                .doFinally(sig -> concurrencyGuard.release());
+                .doFinally(sig -> concurrencyGuard.release(clientIp));
     }
 
     /**
@@ -147,7 +147,7 @@ public class ChatService {
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         String traceId = extractTraceId(clientHeaders);
-        return checkRateAndQuota(userId).then(
+        return checkRateAndQuota(userId, clientIp).then(
                 channelService.selectByChannel(channelId, gatewayModel)
                         .flatMap(selected -> buildCtx(selected, gatewayModel, rawBody, clientHeaders, traceId)
                                 .flatMap(seedCtx -> {
@@ -267,11 +267,11 @@ public class ChatService {
     public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
                                                      String userAgent, String clientIp, HttpHeaders clientHeaders,
                                                      String logSource) {
-        if (!concurrencyGuard.tryAcquire()) return Flux.error(concurrencyGuard.exceededException());
+        if (!concurrencyGuard.tryAcquire(clientIp)) return Flux.error(concurrencyGuard.exceededException());
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         String traceId = extractTraceId(clientHeaders);
-        return checkRateAndQuota(userId).thenMany(
+        return checkRateAndQuota(userId, clientIp).thenMany(
                 parseModelAndList(rawBody, userId, true)
                         .flatMapMany(candidates -> buildCtx(candidates.get(0), gatewayModel, rawBody, clientHeaders, traceId)
                                 .flatMapMany(seedCtx -> {
@@ -282,7 +282,7 @@ public class ChatService {
                                                     ingressProto, candidates, 0, logId, startNano, userId,
                                                     userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null, traceId));
                                 })))
-                .doFinally(sig -> concurrencyGuard.release());
+                .doFinally(sig -> concurrencyGuard.release(clientIp));
     }
 
     /**
@@ -302,7 +302,7 @@ public class ChatService {
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         String traceId = extractTraceId(clientHeaders);
-        return checkRateAndQuota(userId).thenMany(
+        return checkRateAndQuota(userId, clientIp).thenMany(
                 channelService.selectByChannel(channelId, gatewayModel)
                         .flatMapMany(selected -> buildCtx(selected, gatewayModel, rawBody, clientHeaders, traceId)
                                 .flatMapMany(seedCtx -> {
@@ -611,13 +611,17 @@ public class ChatService {
         return (System.nanoTime() - startNano) / 1_000_000;
     }
 
-    /** 前置校验: 限流 + 配额, 任一不过抛 GatewayException (429). */
-    private Mono<Void> checkRateAndQuota(Long userId) {
+    /** 前置校验: 用户限流 + IP 限流 + 配额, 任一不过抛 GatewayException (429). */
+    private Mono<Void> checkRateAndQuota(Long userId, String clientIp) {
         return rateLimiter.allow(userId)
                 .flatMap(allowed -> allowed
-                        ? quotaService.hasQuota(userId)
+                        ? rateLimiter.allowIp(clientIp)
                         : Mono.error(new GatewayException(429, "invalid_request_error",
                                 "rate_limit_exceeded", "rate limit exceeded, retry later")))
+                .flatMap(ipAllowed -> ipAllowed
+                        ? quotaService.hasQuota(userId)
+                        : Mono.error(new GatewayException(429, "invalid_request_error",
+                                "ip_rate_limit_exceeded", "IP rate limit exceeded, retry later")))
                 .flatMap(within -> within
                         ? Mono.<Void>empty()
                         : Mono.error(new GatewayException(429, "insufficient_quota",
