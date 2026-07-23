@@ -107,13 +107,13 @@ public class RateLimiter {
     }
 
     private void reload() {
-        String ue = settingService.get("rate_limit_user_enabled");
-        userEnabled = ue == null || "true".equals(ue);
+        String ue = settingService.get("rate_limit_user_enabled", "");
+        userEnabled = ue.isEmpty() || "true".equals(ue);
         userMax = settingService.getInt("rate_limit_user_max", ymlUserMax);
         userWindow = settingService.getInt("rate_limit_user_window", ymlUserWindow);
 
-        String ie = settingService.get("rate_limit_ip_enabled");
-        ipEnabled = ie == null || "true".equals(ie);
+        String ie = settingService.get("rate_limit_ip_enabled", "");
+        ipEnabled = ie.isEmpty() || "true".equals(ie);
         ipMax = settingService.getInt("rate_limit_ip_max", ymlIpMax);
         ipWindow = settingService.getInt("rate_limit_ip_window", ymlIpWindow);
     }
