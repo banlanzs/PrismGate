@@ -43,10 +43,16 @@ public class ConcurrencyGuard {
         log.info("ConcurrencyGuard init: max={} per IP, enabled={} (yml default)", perIpMax, enabled);
     }
 
+    /** 防止海量不同 IP 导致 map 无限增长（粗暴：超限整体清空，下次按需重建）. */
+    private static final int MAX_IP_ENTRIES = 10_000;
+
     /** @return true 表示获取许可成功，false 表示超限或已禁用 */
     public boolean tryAcquire(String clientIp) {
         if (!enabled) return true;
         String ip = clientIp != null ? clientIp : "unknown";
+        if (perIp.size() > MAX_IP_ENTRIES) {
+            perIp.clear();
+        }
         Semaphore s = perIp.computeIfAbsent(ip, k -> new Semaphore(perIpMax, true));
         return s.tryAcquire();
     }

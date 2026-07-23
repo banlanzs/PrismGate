@@ -326,55 +326,96 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
      */
     @Override
     public Flux<UnifiedStreamChunk> decodeUpstreamStream(Flux<ServerSentEvent<String>> upstream) {
-        // 累积工具调用 arguments 字符串 (OpenAI arguments 是 JSON 字符串, 增量拼装)
-        StringBuilder toolArgs = new StringBuilder();
-        String[] toolCallId = {null};
-        String[] toolName = {null};
-        return upstream.mapNotNull(sse -> {
+        // 多 tool 累积: call_id/item_id -> args；并跟踪是否见过 function_call
+        java.util.Map<String, StringBuilder> toolArgsByKey = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> toolNameByKey = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> callIdByItemId = new java.util.LinkedHashMap<>();
+        AtomicReference<String> activeToolKey = new AtomicReference<>(null);
+        AtomicReference<Boolean> sawToolCall = new AtomicReference<>(Boolean.FALSE);
+        return upstream.concatMap(sse -> {
             String data = sse.data();
             if (data == null || "[DONE]".equals(data)) {
-                return null;
+                return Flux.empty();
             }
             JsonNode root = readTree(data);
             String type = root.path("type").asText("");
             switch (type) {
-                case "response.output_text.delta":
+                case "response.output_text.delta": {
                     String delta = root.path("delta").asText("");
                     if (!delta.isEmpty()) {
-                        return UnifiedStreamChunk.builder().deltaText(delta).build();
+                        return Flux.just(UnifiedStreamChunk.builder().deltaText(delta).build());
                     }
-                    return null;
-                case "response.function_call_arguments.delta":
-                    toolArgs.append(root.path("delta").asText(""));
-                    return null;
-                case "response.function_call_arguments.done":
-                    // 工具调用完成, 发 tool_use (arguments 二次解析)
+                    return Flux.empty();
+                }
+                case "response.function_call_arguments.delta": {
+                    String key = resolveToolKey(root, activeToolKey.get(), callIdByItemId);
+                    if (key != null) {
+                        activeToolKey.set(key);
+                        toolArgsByKey.computeIfAbsent(key, k -> new StringBuilder())
+                                .append(root.path("delta").asText(""));
+                    }
+                    return Flux.empty();
+                }
+                case "response.function_call_arguments.done": {
+                    String key = resolveToolKey(root, activeToolKey.get(), callIdByItemId);
+                    if (key == null) {
+                        return Flux.empty();
+                    }
+                    StringBuilder acc = toolArgsByKey.getOrDefault(key, new StringBuilder());
+                    if (root.hasNonNull("arguments") && acc.length() == 0) {
+                        acc.append(root.path("arguments").asText(""));
+                    }
+                    if (root.hasNonNull("name")) {
+                        toolNameByKey.put(key, root.path("name").asText());
+                    }
+                    String callId = root.hasNonNull("call_id") ? root.path("call_id").asText() : key;
+                    String name = toolNameByKey.get(key);
                     Object parsedArgs;
                     try {
-                        parsedArgs = parseJsonArg(objectMapper.readTree(toolArgs.toString()));
+                        parsedArgs = acc.length() == 0 ? Map.of()
+                                : parseJsonArg(objectMapper.readTree(acc.toString()));
                     } catch (Exception e) {
-                        parsedArgs = toolArgs.toString();
+                        parsedArgs = acc.toString();
                     }
-                    return UnifiedStreamChunk.builder()
+                    sawToolCall.set(Boolean.TRUE);
+                    toolArgsByKey.remove(key);
+                    return Flux.just(UnifiedStreamChunk.builder()
                             .toolUseDelta(UnifiedContent.builder().type("tool_use")
-                                    .toolCallId(toolCallId[0])
-                                    .toolName(toolName[0])
+                                    .toolCallId(callId)
+                                    .toolName(name)
                                     .toolInput(parsedArgs)
                                     .build())
-                            .build();
-                case "response.output_item.added":
-                    // 记录 function_call item 的 id/name (供 arguments.done 用)
+                            .build());
+                }
+                case "response.output_item.added": {
                     JsonNode item = root.path("item");
                     if ("function_call".equals(item.path("type").asText())) {
-                        toolCallId[0] = item.path("call_id").asText(null);
-                        if (toolCallId[0] == null) {
-                            toolCallId[0] = item.path("id").asText(null);
+                        String callId = item.path("call_id").asText(null);
+                        String itemId = item.path("id").asText(null);
+                        if (callId == null) {
+                            callId = itemId;
                         }
-                        toolName[0] = item.path("name").asText(null);
-                        toolArgs.setLength(0);
+                        if (itemId != null && callId != null) {
+                            callIdByItemId.put(itemId, callId);
+                        }
+                        String key = callId != null ? callId : itemId;
+                        if (key != null) {
+                            activeToolKey.set(key);
+                            toolArgsByKey.putIfAbsent(key, new StringBuilder());
+                            if (item.hasNonNull("name")) {
+                                toolNameByKey.put(key, item.path("name").asText());
+                            }
+                            // 若 arguments 已在 item 上完整给出
+                            if (item.hasNonNull("arguments") && !item.path("arguments").asText("").isEmpty()) {
+                                toolArgsByKey.get(key).setLength(0);
+                                toolArgsByKey.get(key).append(item.path("arguments").asText());
+                            }
+                        }
+                        sawToolCall.set(Boolean.TRUE);
                     }
-                    return null;
-                case "response.completed":
+                    return Flux.empty();
+                }
+                case "response.completed": {
                     UnifiedUsage usage = null;
                     JsonNode u = root.path("response").path("usage");
                     if (!u.isMissingNode() && !u.isNull()) {
@@ -386,15 +427,59 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
                                 .cacheWriteTokens(0)
                                 .build();
                     }
+                    java.util.List<UnifiedStreamChunk> flush = new java.util.ArrayList<>();
+                    // flush 残留 toolArgs（.done 丢失时）
+                    for (var e : toolArgsByKey.entrySet()) {
+                        Object parsedArgs;
+                        try {
+                            parsedArgs = e.getValue().length() == 0 ? Map.of()
+                                    : parseJsonArg(objectMapper.readTree(e.getValue().toString()));
+                        } catch (Exception ex) {
+                            parsedArgs = e.getValue().toString();
+                        }
+                        flush.add(UnifiedStreamChunk.builder()
+                                .toolUseDelta(UnifiedContent.builder().type("tool_use")
+                                        .toolCallId(e.getKey())
+                                        .toolName(toolNameByKey.get(e.getKey()))
+                                        .toolInput(parsedArgs)
+                                        .build())
+                                .build());
+                        sawToolCall.set(Boolean.TRUE);
+                    }
+                    toolArgsByKey.clear();
                     String status = root.path("response").path("status").asText("completed");
-                    return UnifiedStreamChunk.builder()
-                            .finishReason(mapStatus(status, false))
+                    boolean hasFc = Boolean.TRUE.equals(sawToolCall.get())
+                            || hasFunctionCallInOutput(root.path("response").path("output"));
+                    flush.add(UnifiedStreamChunk.builder()
+                            .finishReason(mapStatus(status, hasFc))
                             .usage(usage)
-                            .build();
+                            .build());
+                    return Flux.fromIterable(flush);
+                }
                 default:
-                    return null;
+                    return Flux.empty();
             }
         });
+    }
+
+    private static String resolveToolKey(JsonNode root, String activeKey,
+                                         java.util.Map<String, String> callIdByItemId) {
+        if (root.hasNonNull("call_id")) {
+            return root.path("call_id").asText();
+        }
+        if (root.hasNonNull("item_id")) {
+            String itemId = root.path("item_id").asText();
+            return callIdByItemId.getOrDefault(itemId, itemId);
+        }
+        return activeKey;
+    }
+
+    private static boolean hasFunctionCallInOutput(JsonNode output) {
+        if (output == null || !output.isArray()) return false;
+        for (JsonNode item : output) {
+            if ("function_call".equals(item.path("type").asText())) return true;
+        }
+        return false;
     }
 
     /**
@@ -412,31 +497,29 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
         String itemId = "msg_" + Long.toHexString(System.nanoTime());
         AtomicInteger outputIndex = new AtomicInteger(0);
         AtomicReference<String> accumulatedText = new AtomicReference<>("");
+        AtomicReference<Boolean> responseStarted = new AtomicReference<>(Boolean.FALSE);
         AtomicReference<Boolean> messageStarted = new AtomicReference<>(Boolean.FALSE);
-        AtomicReference<Boolean> contentPartStarted = new AtomicReference<>(Boolean.FALSE);
+        AtomicReference<Boolean> sawToolCall = new AtomicReference<>(Boolean.FALSE);
+        AtomicReference<UnifiedUsage> usageRef = new AtomicReference<>(null);
+        AtomicReference<String> finishRef = new AtomicReference<>(null);
 
-        // 前置事件: created + output_item.added + content_part.added
-        Flux<ServerSentEvent<String>> prefix = Flux.just(
-                sse("response.created", eventResponseCreated(responseId)),
-                sse("response.output_item.added", eventOutputItemAdded(responseId, itemId, "in_progress")),
-                sse("response.content_part.added", eventContentPartAdded(responseId, itemId)));
-
-        // 中间: 每个 delta 文本 chunk 发 output_text.delta
-        Flux<ServerSentEvent<String>> deltas = chunks.flatMap(chunk -> {
+        // 懒启动: 仅在首个有效内容前发 created；有文本时再开 message item（避免纯 tool 时假 message）
+        Flux<ServerSentEvent<String>> body = chunks.concatMap(chunk -> {
             List<ServerSentEvent<String>> events = new ArrayList<>();
+            if (responseStarted.compareAndSet(Boolean.FALSE, Boolean.TRUE)) {
+                events.add(sse("response.created", eventResponseCreated(responseId)));
+            }
             if (chunk.getDeltaText() != null && !chunk.getDeltaText().isEmpty()) {
-                if (!contentPartStarted.get()) {
-                    // 文本开始前确保 content_part.added (prefix 已发, 但防御性)
-                    contentPartStarted.set(Boolean.TRUE);
-                    messageStarted.set(Boolean.TRUE);
+                if (messageStarted.compareAndSet(Boolean.FALSE, Boolean.TRUE)) {
+                    events.add(sse("response.output_item.added",
+                            eventOutputItemAdded(responseId, itemId, "in_progress")));
+                    events.add(sse("response.content_part.added", eventContentPartAdded(responseId, itemId)));
                 }
                 accumulatedText.accumulateAndGet(chunk.getDeltaText(), (a, b) -> a + b);
                 events.add(sse("response.output_text.delta",
                         eventTextDelta(responseId, itemId, chunk.getDeltaText())));
             }
-            // 工具调用: 在文本之后, 关闭 message item 再发 function_call item
             if (chunk.getToolUseDelta() != null) {
-                // 先关闭 message item (若已开)
                 if (messageStarted.compareAndSet(Boolean.TRUE, Boolean.FALSE)) {
                     String fullText = accumulatedText.get();
                     events.add(sse("response.output_text.done", eventTextDone(responseId, itemId, fullText)));
@@ -444,35 +527,53 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
                     events.add(sse("response.output_item.done",
                             eventOutputItemDone(responseId, itemId, "completed", fullText)));
                 }
-                // 发 function_call item
                 UnifiedContent tu = chunk.getToolUseDelta();
                 int idx = outputIndex.incrementAndGet();
                 String fcId = "fc_" + Long.toHexString(System.nanoTime()) + idx;
                 events.add(sse("response.output_item.added",
                         eventFunctionCallAdded(responseId, fcId, tu.getToolCallId(), tu.getToolName())));
+                // 增量 arguments（部分客户端依赖 delta）
+                String argsJson = toJsonString(tu.getToolInput());
+                events.add(sse("response.function_call_arguments.delta",
+                        eventFunctionCallArgsDelta(responseId, fcId, argsJson)));
                 events.add(sse("response.function_call_arguments.done",
                         eventFunctionCallArgsDone(responseId, fcId, tu.getToolInput())));
                 events.add(sse("response.output_item.done",
                         eventFunctionCallDone(responseId, fcId, tu.getToolCallId(), tu.getToolName(), tu.getToolInput())));
+                sawToolCall.set(Boolean.TRUE);
+            }
+            if (chunk.getUsage() != null) {
+                usageRef.set(chunk.getUsage());
+            }
+            if (chunk.getFinishReason() != null) {
+                finishRef.set(chunk.getFinishReason());
             }
             return Flux.fromIterable(events);
         });
 
-        // 末尾: 若 message 仍开, 关闭它; 然后 response.completed
         Flux<ServerSentEvent<String>> suffix = Mono.fromSupplier(() -> {
             List<ServerSentEvent<String>> events = new ArrayList<>();
-            if (messageStarted.get()) {
+            if (!Boolean.TRUE.equals(responseStarted.get())) {
+                events.add(sse("response.created", eventResponseCreated(responseId)));
+            }
+            if (Boolean.TRUE.equals(messageStarted.get())) {
                 String fullText = accumulatedText.get();
                 events.add(sse("response.output_text.done", eventTextDone(responseId, itemId, fullText)));
                 events.add(sse("response.content_part.done", eventContentPartDone(responseId, itemId, fullText)));
                 events.add(sse("response.output_item.done",
                         eventOutputItemDone(responseId, itemId, "completed", fullText)));
             }
-            events.add(sse("response.completed", eventResponseCompleted(responseId)));
+            String status = mapFinishReasonToStatus(finishRef.get());
+            // tool_calls 在 Responses 侧仍是 completed（output 含 function_call）
+            if ("tool_calls".equals(finishRef.get())) {
+                status = "completed";
+            }
+            events.add(sse("response.completed",
+                    eventResponseCompleted(responseId, status, usageRef.get())));
             return events;
-        }).<ServerSentEvent<String>>flatMapMany(Flux::fromIterable);
+        }).flatMapMany(Flux::fromIterable);
 
-        return prefix.concatWith(deltas).concatWith(suffix);
+        return body.concatWith(suffix);
     }
 
     // ===== Responses 流式事件构造 (W10.2) =====
@@ -488,10 +589,18 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
         return ev;
     }
 
-    /** response.completed: 完整 response (含 output, usage). W10.2 简化: output 用空 (客户端从增量累计). */
-    private Map<String, Object> eventResponseCompleted(String responseId) {
+    /** response.completed: 完整 response (含 usage；output 由客户端从增量累计). */
+    private Map<String, Object> eventResponseCompleted(String responseId, String status, UnifiedUsage usage) {
         Map<String, Object> ev = baseEvent("response.completed");
-        ev.put("response", baseResponseObject(responseId, "completed", List.of(), null));
+        ev.put("response", baseResponseObject(responseId, status == null ? "completed" : status, List.of(), usage));
+        return ev;
+    }
+
+    private Map<String, Object> eventFunctionCallArgsDelta(String responseId, String fcId, String delta) {
+        Map<String, Object> ev = baseEvent("response.function_call_arguments.delta");
+        ev.put("item_id", fcId);
+        ev.put("output_index", 1);
+        ev.put("delta", delta == null ? "" : delta);
         return ev;
     }
 

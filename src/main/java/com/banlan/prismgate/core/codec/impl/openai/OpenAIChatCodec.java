@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * OpenAI Chat Completions 编解码.
@@ -327,13 +328,18 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
 
     // ===== StreamCodec =====
 
-    /** 上游 SSE chunk -> IR chunk. OpenAI chunk: choices[0].delta.content 增量, finish_reason 终止. */
+    /**
+     * 上游 SSE chunk -> IR chunk.
+     * 支持 delta.content 文本、delta.tool_calls 累积（在 finish_reason=tool_calls 时吐出完整 tool_use）。
+     */
     @Override
     public Flux<UnifiedStreamChunk> decodeUpstreamStream(Flux<ServerSentEvent<String>> upstream) {
-        return upstream.mapNotNull(sse -> {
+        // index -> 累积中的 tool call（OpenAI 流式按 index 增量）
+        java.util.Map<Integer, ToolCallAccum> toolAcc = new java.util.TreeMap<>();
+        return upstream.concatMap(sse -> {
             String data = sse.data();
             if (data == null || "[DONE]".equals(data)) {
-                return null; // [DONE] 终止标记由网关统一补, 上游的不传
+                return Flux.empty();
             }
             JsonNode root = readTree(data);
             JsonNode usageNode = root.path("usage");
@@ -347,21 +353,76 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
             JsonNode choice = root.path("choices").path(0);
             JsonNode delta = choice.path("delta");
             String text = delta.path("content").asText("");
-            String finishReason = choice.path("finish_reason").asText(null);
-            if ((text == null || text.isEmpty()) && finishReason == null && usage == null) {
-                return null; // 空 chunk (如 role 声明) 跳过
+            String finishReason = choice.has("finish_reason") && !choice.path("finish_reason").isNull()
+                    ? choice.path("finish_reason").asText(null) : null;
+
+            JsonNode toolCalls = delta.path("tool_calls");
+            if (toolCalls.isArray()) {
+                for (JsonNode tc : toolCalls) {
+                    int idx = tc.path("index").asInt(0);
+                    ToolCallAccum acc = toolAcc.computeIfAbsent(idx, i -> new ToolCallAccum());
+                    if (tc.hasNonNull("id")) {
+                        acc.id = tc.path("id").asText();
+                    }
+                    JsonNode fn = tc.path("function");
+                    if (fn.hasNonNull("name") && !fn.path("name").asText().isEmpty()) {
+                        acc.name = fn.path("name").asText();
+                    }
+                    if (fn.has("arguments") && !fn.path("arguments").isNull()) {
+                        acc.args.append(fn.path("arguments").asText(""));
+                    }
+                }
             }
-            return UnifiedStreamChunk.builder()
-                    .deltaText(text == null || text.isEmpty() ? null : text)
-                    .finishReason(finishReason)
-                    .usage(usage)
-                    .build();
+
+            java.util.List<UnifiedStreamChunk> out = new java.util.ArrayList<>();
+            if (text != null && !text.isEmpty()) {
+                out.add(UnifiedStreamChunk.builder().deltaText(text).build());
+            }
+
+            // finish_reason=tool_calls 时吐出完整 tool_use；有累积 tool 且流结束时也吐（容错）
+            if (!toolAcc.isEmpty() && finishReason != null) {
+                for (ToolCallAccum acc : toolAcc.values()) {
+                    Object parsedArgs;
+                    try {
+                        parsedArgs = acc.args.length() == 0 ? Map.of()
+                                : nodeToObject(objectMapper.readTree(acc.args.toString()));
+                    } catch (Exception e) {
+                        parsedArgs = acc.args.toString();
+                    }
+                    out.add(UnifiedStreamChunk.builder()
+                            .toolUseDelta(UnifiedContent.builder().type("tool_use")
+                                    .toolCallId(acc.id)
+                                    .toolName(acc.name)
+                                    .toolInput(parsedArgs)
+                                    .build())
+                            .build());
+                }
+                toolAcc.clear();
+                if ("tool_calls".equals(finishReason) || "stop".equals(finishReason)) {
+                    finishReason = "tool_calls";
+                }
+            }
+
+            if (finishReason != null || usage != null) {
+                out.add(UnifiedStreamChunk.builder()
+                        .finishReason(finishReason)
+                        .usage(usage)
+                        .build());
+            }
+            return Flux.fromIterable(out);
         });
     }
 
-    /** IR chunk -> 客户端 SSE event. OpenAI chunk JSON + 末尾 [DONE]. */
+    private static final class ToolCallAccum {
+        String id;
+        String name;
+        final StringBuilder args = new StringBuilder();
+    }
+
+    /** IR chunk -> 客户端 SSE event. OpenAI chunk JSON + 末尾 [DONE]；含 tool_calls 增量. */
     @Override
     public Flux<ServerSentEvent<String>> encodeClientStream(Flux<UnifiedStreamChunk> chunks) {
+        AtomicInteger toolIndex = new AtomicInteger(0);
         return chunks.map(c -> {
                     Map<String, Object> body = new LinkedHashMap<>();
                     body.put("id", "chatcmpl-" + Long.toHexString(System.nanoTime()));
@@ -371,11 +432,35 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
                     if (c.getDeltaText() != null) {
                         delta.put("content", c.getDeltaText());
                     }
+                    if (c.getToolUseDelta() != null) {
+                        UnifiedContent tu = c.getToolUseDelta();
+                        Map<String, Object> tc = new LinkedHashMap<>();
+                        tc.put("index", toolIndex.getAndIncrement());
+                        if (tu.getToolCallId() != null) {
+                            tc.put("id", tu.getToolCallId());
+                        }
+                        tc.put("type", "function");
+                        Map<String, Object> fn = new LinkedHashMap<>();
+                        if (tu.getToolName() != null) {
+                            fn.put("name", tu.getToolName());
+                        }
+                        fn.put("arguments", toJsonString(tu.getToolInput()));
+                        tc.put("function", fn);
+                        delta.put("tool_calls", List.of(tc));
+                    }
                     Map<String, Object> choice = new LinkedHashMap<>();
                     choice.put("index", 0);
                     choice.put("delta", delta);
                     choice.put("finish_reason", c.getFinishReason());
                     body.put("choices", List.of(choice));
+                    if (c.getUsage() != null) {
+                        UnifiedUsage u = c.getUsage();
+                        Map<String, Object> usage = new LinkedHashMap<>();
+                        usage.put("prompt_tokens", u.getPromptTokens() == null ? 0 : u.getPromptTokens());
+                        usage.put("completion_tokens", u.getCompletionTokens() == null ? 0 : u.getCompletionTokens());
+                        usage.put("total_tokens", u.getTotalTokens() == null ? 0 : u.getTotalTokens());
+                        body.put("usage", usage);
+                    }
                     return ServerSentEvent.<String>builder().data(writeJson(body)).build();
                 })
                 .concatWith(Flux.just(ServerSentEvent.<String>builder().data("[DONE]").build()));

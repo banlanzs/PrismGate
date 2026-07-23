@@ -14,8 +14,9 @@ spring:
       # Docker/MySQL 会话若回落到非 UTF-8 客户端字符集，中文渠道名会在 insert/update 时触发
       # Incorrect string value。这里在每个新连接建好后强制 SET NAMES utf8mb4，避免依赖驱动协商。
       connection-init-sql: SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci
-      maximum-pool-size: 5
-      minimum-idle: 1
+      # 鉴权/选渠道/双写日志共抢连接；5 在管理端轮询+网关并发下易排队
+      maximum-pool-size: 10
+      minimum-idle: 2
       idle-timeout: 60000
       connection-timeout: 5000
   flyway:
@@ -34,7 +35,8 @@ spring:
   thymeleaf:
     prefix: classpath:/templates/
     suffix: .html
-    cache: false
+    # 本地也开缓存，避免每次切页重编译模板；改模板时重启或 devtools 即可
+    cache: true
 
 # 限流配置
 ratelimit:
@@ -57,7 +59,8 @@ mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 默认关闭 SQL 刷屏；排查时改为 StdOutImpl
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
   global-config:
     db-config:
       id-type: auto
@@ -101,11 +104,11 @@ gateway:
       auth-immediate-open: true      # 401/403 立即熔断（不等待 fail_count 阈值）
   log:
     retention-days: 30       # 日志保留天数，超过则由定时任务清理
-    debug-enabled: true      # debug 采集开关：捕获上游 req/resp body 写入 debug_log 供排障
+    debug-enabled: false     # 默认关：开启会攒 body 写 debug_log，CPU/IO 很重
     debug-retention-minutes: 30  # debug_log 保留分钟数，超时自动清理
 
 logging:
   level:
-    com.banlan.prismgate: debug
+    com.banlan.prismgate: info
     org.springframework.web.reactive: info
 

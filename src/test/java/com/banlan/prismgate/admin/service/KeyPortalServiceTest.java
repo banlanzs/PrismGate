@@ -1,18 +1,18 @@
 package com.banlan.prismgate.admin.service;
 
+import com.banlan.prismgate.admin.dto.UsageLogSummary;
 import com.banlan.prismgate.infra.entity.AppUser;
-import com.banlan.prismgate.infra.entity.UsageLog;
 import com.banlan.prismgate.infra.mapper.AppUserMapper;
 import com.banlan.prismgate.infra.mapper.UsageLogMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -52,19 +52,18 @@ class KeyPortalServiceTest {
         user.setUsedToken(200L);
         when(userMapper.selectOne(any())).thenReturn(user);
 
-        UsageLog ok = new UsageLog();
-        ok.setStatus(1);
-        ok.setPromptTokens(10L);
-        ok.setCompletionTokens(20L);
-        ok.setTotalTokens(30L);
-        ok.setCreatedAt(LocalDateTime.now().minusSeconds(10));
-        UsageLog fail = new UsageLog();
-        fail.setStatus(0);
-        fail.setPromptTokens(5L);
-        fail.setCompletionTokens(0L);
-        fail.setTotalTokens(5L);
-        fail.setCreatedAt(LocalDateTime.now().minusHours(2));
-        when(logMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(ok, fail), List.of(ok));
+        UsageLogSummary period = new UsageLogSummary();
+        period.setRequestCount(2L);
+        period.setSuccessCount(1L);
+        period.setPromptTokens(15L);
+        period.setCompletionTokens(20L);
+        period.setTotalTokens(35L);
+        period.setEarliestAt(LocalDateTime.now().minusHours(2));
+        UsageLogSummary lastMinute = new UsageLogSummary();
+        lastMinute.setRequestCount(1L);
+        lastMinute.setTotalTokens(30L);
+        when(logMapper.summarizeForUser(eq(9L), any())).thenReturn(period, lastMinute);
+        when(logMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(2L);
 
         KeyPortalService service = new KeyPortalService(userMapper, logMapper);
         Map<String, Object> body = service.queryStatus("sk-test-key-abcdef", "today").block().orElseThrow();

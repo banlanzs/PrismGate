@@ -7,6 +7,7 @@ import com.banlan.prismgate.core.router.ChannelKeyService;
 import com.banlan.prismgate.core.router.ChannelMetricsService;
 import com.banlan.prismgate.core.router.KeySelector;
 import com.banlan.prismgate.gateway.resilience.CacheKeyBuilder;
+import com.banlan.prismgate.gateway.resilience.ConcurrencyGuard;
 import com.banlan.prismgate.gateway.resilience.HealthService;
 import com.banlan.prismgate.gateway.resilience.QuotaService;
 import com.banlan.prismgate.gateway.resilience.RateLimiter;
@@ -77,6 +78,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(1L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -99,7 +101,8 @@ class ChatServiceStreamTest {
                 quotaService,
                 new ChannelMetricsService(),
                 mock(ChannelKeyService.class),
-                mock(KeySelector.class));
+                mock(KeySelector.class),
+                allowAllConcurrency());
 
         List<ServerSentEvent<String>> events = chatService.chatStream(
                         AnthropicCodec.PROTOCOL,
@@ -143,6 +146,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(42L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -165,7 +169,8 @@ class ChatServiceStreamTest {
                 quotaService,
                 new ChannelMetricsService(),
                 mock(ChannelKeyService.class),
-                mock(KeySelector.class));
+                mock(KeySelector.class),
+                allowAllConcurrency());
 
         HttpHeaders clientHeaders = new HttpHeaders();
         clientHeaders.set("User-Agent", "claude-code/2.1.196 (cli)");
@@ -227,6 +232,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(77L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -249,7 +255,8 @@ class ChatServiceStreamTest {
                 quotaService,
                 new ChannelMetricsService(),
                 mock(ChannelKeyService.class),
-                mock(KeySelector.class));
+                mock(KeySelector.class),
+                allowAllConcurrency());
 
         assertThatThrownBy(() -> chatService.chatStream(
                         AnthropicCodec.PROTOCOL,
@@ -266,5 +273,11 @@ class ChatServiceStreamTest {
         assertThat(completed.getDebugLog()).isNotNull();
         assertThat(completed.getDebugLog().getRespStatus()).isEqualTo(500);
         assertThat(completed.getDebugLog().getRespHeaders()).contains("application/json");
+    }
+
+    private static ConcurrencyGuard allowAllConcurrency() {
+        ConcurrencyGuard guard = mock(ConcurrencyGuard.class);
+        when(guard.tryAcquire(any())).thenReturn(true);
+        return guard;
     }
 }

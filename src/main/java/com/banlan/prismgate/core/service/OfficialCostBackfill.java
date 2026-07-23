@@ -5,8 +5,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 
-/** 在应用可用后回填历史日志中能按官方价格表识别的费用。 */
+import java.time.Duration;
+
+/**
+ * 应用就绪后异步回填缺失 cost。延迟启动 + 限量，避免 1 核机器启动瞬间与 Spring/Flyway 抢 CPU。
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -15,7 +20,8 @@ public class OfficialCostBackfill {
 
     @EventListener(ApplicationReadyEvent.class)
     public void backfillOnStartup() {
-        logService.backfillMissingCosts()
+        Mono.delay(Duration.ofSeconds(30))
+                .then(logService.backfillMissingCosts(200))
                 .doOnNext(updated -> log.info("官方模型价格回填完成: {} 条", updated))
                 .doOnError(error -> log.warn("官方模型价格回填失败: {}", error.toString()))
                 .subscribe();

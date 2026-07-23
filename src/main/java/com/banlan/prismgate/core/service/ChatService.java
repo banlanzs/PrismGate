@@ -247,7 +247,7 @@ public class ChatService {
                     }
                     return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
                 })
-                .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, channelId));
+                .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, channelId, null, false));
     }
 
     /**
@@ -347,15 +347,17 @@ public class ChatService {
         AtomicInteger upstreamStatus = new AtomicInteger(0);
         AtomicBoolean emitted = new AtomicBoolean(false);
         AtomicReference<UsageLog> preparedFailLog = new AtomicReference<>();
+        // 取消/失败时仍保留请求快照（不依赖 debug 开关）
+        RequestSnapshot snapshot = new RequestSnapshot(ingressProto, egress, ctx, clientHeaders, rawBody);
         channelMetrics.acquire(channelId);
 
         Flux<ServerSentEvent<String>> attempt;
         if (ingressProto.equals(egress)) {
             attempt = streamPassthroughWithLifecycle(ingressProto, ctx, logId, startNano, userId,
-                    upstreamStatus, emitted, preparedFailLog);
+                    upstreamStatus, emitted, preparedFailLog, snapshot);
         } else {
             attempt = streamCrossProtocol(ingressProto, egress, ctx, logId, startNano, userId,
-                    userAgent, clientIp, upstreamStatus, emitted);
+                    userAgent, clientIp, upstreamStatus, emitted, snapshot);
         }
 
         final int currentIdx = idx;
@@ -383,6 +385,7 @@ public class ChatService {
                         if (failLog == null) {
                             int statusCode = code != null && code != 0 ? code : 502;
                             failLog = fail(logId, statusCode, errSummary(e), latency);
+                            attachRequestSnapshot(failLog, snapshot, statusCode, errSummary(e));
                         }
                         logService.logComplete(failLog).subscribe();
                     }
@@ -395,13 +398,14 @@ public class ChatService {
                     }
                     return Flux.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
                 })
-                .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, channelId));
+                .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, channelId, snapshot, emitted.get()));
     }
 
     /** 同协议流式透传 + 完成/用量侧写（失败留给 tryStreamChannels failover；debug 失败日志预填）。 */
     private Flux<ServerSentEvent<String>> streamPassthroughWithLifecycle(
             String ingressProto, SelectedContext ctx, Long logId, long startNano, Long userId,
-            AtomicInteger upstreamStatus, AtomicBoolean emitted, AtomicReference<UsageLog> preparedFailLog) {
+            AtomicInteger upstreamStatus, AtomicBoolean emitted, AtomicReference<UsageLog> preparedFailLog,
+            RequestSnapshot snapshot) {
         String egress = ctx.channel().getProtocol();
         boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
         AtomicReference<Long> firstByteNano = new AtomicReference<>();
@@ -409,8 +413,13 @@ public class ChatService {
         String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
         String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
                 + streamPath(egress, ctx.upstreamModel());
+        if (snapshot != null) {
+            snapshot.upstreamUrl = upstreamUrl;
+            snapshot.upstreamBody = upstreamBody;
+        }
         StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
-        DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
+        // 始终捕获请求头，取消时也能落盘
+        DebugHeaders debugHeaders = new DebugHeaders();
         Long channelId = ctx.channel().getId();
         return streamPassthrough(ingressProto, ctx, debugHeaders, upstreamStatus)
                 .doOnNext(sse -> {
@@ -419,6 +428,10 @@ public class ChatService {
                     UnifiedUsage u = parseUsageFromStreamSse(sse, egress);
                     if (u != null) usageRef.updateAndGet(current -> mergeUsage(current, u));
                     appendDebugSse(debugResponse, sse);
+                    if (snapshot != null) {
+                        snapshot.debugHeaders = debugHeaders;
+                        appendDebugSse(snapshot.responseBuffer(), sse);
+                    }
                 })
                 .doOnComplete(() -> {
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
@@ -429,7 +442,7 @@ public class ChatService {
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
                                 upstreamBody, debugHeaders.statusOr(200),
-                                debugResponse.toString(), debugHeaders));
+                                debugResponse != null ? debugResponse.toString() : null, debugHeaders));
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordSuccess(channelId);
@@ -441,14 +454,19 @@ public class ChatService {
                     recordQuotaUsage(userId, usageRef.get());
                 })
                 .doOnError(e -> {
-                    if (!debugEnabled || preparedFailLog == null) return;
+                    if (preparedFailLog == null) return;
                     int code = extractStatus(e) != null ? extractStatus(e) : 0;
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     appendDebugError(debugResponse, e);
+                    if (snapshot != null) {
+                        snapshot.debugHeaders = debugHeaders;
+                        appendDebugError(snapshot.responseBuffer(), e);
+                    }
                     UsageLog update = fail(logId, code != 0 ? code : 502, errSummary(e), latency);
                     update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                            upstreamBody, debugHeaders.statusOr(code),
-                            debugResponse != null ? debugResponse.toString() : null, debugHeaders));
+                            upstreamBody, debugHeaders.statusOr(code != 0 ? code : 502),
+                            debugResponse != null ? debugResponse.toString() : snapshotResponse(snapshot),
+                            debugHeaders));
                     preparedFailLog.set(update);
                 });
     }
@@ -505,7 +523,8 @@ public class ChatService {
                                                               Long logId, long startNano, Long userId,
                                                               String userAgent, String clientIp,
                                                               AtomicInteger upstreamStatus,
-                                                              AtomicBoolean emitted) {
+                                                              AtomicBoolean emitted,
+                                                              RequestSnapshot snapshot) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
         StreamCodec outStream = codecRegistry.stream(egress);
@@ -536,7 +555,12 @@ public class ChatService {
 
         boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
         StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
-        DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
+        DebugHeaders debugHeaders = new DebugHeaders();
+        if (snapshot != null) {
+            snapshot.upstreamUrl = url;
+            snapshot.upstreamBody = upstreamBody;
+            snapshot.debugHeaders = debugHeaders;
+        }
         Long channelId = ctx.channel().getId();
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyForwardHeaders(spec, ctx.clientHeaders());
@@ -556,8 +580,16 @@ public class ChatService {
                 .doOnNext(e -> {
                     emitted.set(true);
                     appendDebugSse(debugResponse, e);
+                    if (snapshot != null) {
+                        appendDebugSse(snapshot.responseBuffer(), e);
+                    }
                 })
-                .doOnError(e -> appendDebugError(debugResponse, e))
+                .doOnError(e -> {
+                    appendDebugError(debugResponse, e);
+                    if (snapshot != null) {
+                        appendDebugError(snapshot.responseBuffer(), e);
+                    }
+                })
                 .onErrorResume(e -> {
                     if (emitted.get()) {
                         log.warn("stream interrupted after emit: {}", e.toString());
@@ -589,11 +621,15 @@ public class ChatService {
                     if (debugEnabled) {
                         update.setDebugLog(buildDebugLog(logId, "POST", url,
                                 upstreamBody, debugHeaders.statusOr(200),
-                                debugResponse.toString(), debugHeaders));
+                                debugResponse != null ? debugResponse.toString() : null, debugHeaders));
                     }
                     logService.logComplete(update).subscribe();
                     healthService.recordSuccess(channelId);
                     channelMetrics.recordSuccess(channelId, latency, fbm != null ? fbm : -1);
+                    // W13: Key 级成功
+                    if (ctx.selectedKey() != null && ctx.selectedKey().getId() != null) {
+                        keyService.recordSuccess(ctx.selectedKey().getId());
+                    }
                     recordQuotaUsage(userId, usageRef.get());
                 });
     }
@@ -642,20 +678,83 @@ public class ChatService {
      * 若上游已响应（httpStatus > 0）则记录真实状态码（避免 499 覆盖 502/401/200），
      * 否则记 499（真·客户端在上游响应前取消）。
      */
-    private void recordCancellation(Long logId, long startNano, AtomicInteger upstreamStatus, Long channelId) {
+    private void recordCancellation(Long logId, long startNano, AtomicInteger upstreamStatus, Long channelId,
+                                    RequestSnapshot snapshot, boolean emitted) {
         int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
         int httpStatus = upstreamStatus != null ? upstreamStatus.get() : 0;
+        String msg;
+        int code;
         if (httpStatus > 0) {
             // 上游已返回真实状态码 — 用真实码而非 499
-            // 注意：即便上游 200，客户端在 body 读取中途断开也记 status=0（失败），
-            // 因为 body 未完整交付；message 标明真实上游码供排查。
-            logService.logComplete(fail(logId, httpStatus,
-                    "request cancelled by client (upstream " + httpStatus + ")", latency)).subscribe();
+            // 即便上游 200，客户端在 body 中途断开也记 status=0（body 未完整交付）
+            code = httpStatus;
+            msg = emitted
+                    ? "request cancelled by client after emit (upstream " + httpStatus + ")"
+                    : "request cancelled by client (upstream " + httpStatus + ")";
             if (channelId != null && healthService.isChannelLevelFailure(httpStatus)) {
                 healthService.recordFailure(channelId, httpStatus);
             }
         } else {
-            logService.logComplete(fail(logId, 499, "request cancelled by client", latency)).subscribe();
+            code = 499;
+            msg = emitted ? "request cancelled by client after emit" : "request cancelled by client";
+        }
+        UsageLog update = fail(logId, code, msg, latency);
+        attachRequestSnapshot(update, snapshot, code, msg);
+        logService.logComplete(update).subscribe();
+    }
+
+    /** 取消/失败时附带请求快照到 debug_log，便于管理端查看 body/headers（不依赖 debug 开关）. */
+    private void attachRequestSnapshot(UsageLog update, RequestSnapshot snapshot, int respStatus, String note) {
+        if (update == null || snapshot == null) return;
+        String respBody = snapshotResponse(snapshot);
+        if (respBody == null || respBody.isBlank()) {
+            respBody = note;
+        }
+        String url = snapshot.upstreamUrl != null ? snapshot.upstreamUrl
+                : (snapshot.ctx != null ? snapshot.ctx.channel().getBaseUrl() : null);
+        String body = snapshot.upstreamBody != null ? snapshot.upstreamBody : snapshot.clientRawBody;
+        DebugHeaders headers = snapshot.debugHeaders;
+        if (headers == null && snapshot.clientHeaders != null) {
+            headers = new DebugHeaders();
+            try {
+                headers.reqHeaders = headersToJson(snapshot.clientHeaders);
+            } catch (Exception ignored) {
+                headers.reqHeaders = String.valueOf(snapshot.clientHeaders);
+            }
+        }
+        update.setDebugLog(buildDebugLog(update.getId(), "POST", url, body, respStatus, respBody, headers));
+    }
+
+    private static String snapshotResponse(RequestSnapshot snapshot) {
+        if (snapshot == null || snapshot.responseBuf == null || snapshot.responseBuf.isEmpty()) {
+            return null;
+        }
+        return snapshot.responseBuf.toString();
+    }
+
+    /** 流式请求的可排障快照（取消时仍落盘 req/部分 resp）. */
+    private static final class RequestSnapshot {
+        final String ingress;
+        final String egress;
+        final SelectedContext ctx;
+        final HttpHeaders clientHeaders;
+        final String clientRawBody;
+        volatile String upstreamUrl;
+        volatile String upstreamBody;
+        volatile DebugHeaders debugHeaders;
+        private final StringBuilder responseBuf = new StringBuilder();
+
+        RequestSnapshot(String ingress, String egress, SelectedContext ctx,
+                        HttpHeaders clientHeaders, String clientRawBody) {
+            this.ingress = ingress;
+            this.egress = egress;
+            this.ctx = ctx;
+            this.clientHeaders = clientHeaders;
+            this.clientRawBody = clientRawBody;
+        }
+
+        StringBuilder responseBuffer() {
+            return responseBuf;
         }
     }
 
@@ -1209,10 +1308,10 @@ public class ChatService {
      * 外部客户端流式请求若未显式要求 include_usage，上游不会在末尾 chunk 返回 usage，
      * 导致计费/日志里 token 全部记 0。仅对已经开启流式的请求生效。
      */
-    private static String withIncludeUsage(String body) {
+    private String withIncludeUsage(String body) {
         if (body == null || body.isBlank()) return body;
         try {
-            JsonNode root = new ObjectMapper().readTree(body);
+            JsonNode root = objectMapper.readTree(body);
             if (!(root instanceof ObjectNode) || !root.path("stream").asBoolean(false)) {
                 return body;
             }
@@ -1222,7 +1321,7 @@ public class ChatService {
             if (!options.path("include_usage").asBoolean(false)) {
                 options.put("include_usage", true);
             }
-            return obj.toString();
+            return objectMapper.writeValueAsString(obj);
         } catch (Exception e) {
             return body;
         }

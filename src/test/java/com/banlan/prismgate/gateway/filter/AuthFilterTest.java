@@ -1,5 +1,6 @@
 package com.banlan.prismgate.gateway.filter;
 
+import com.banlan.prismgate.gateway.resilience.SettingService;
 import com.banlan.prismgate.infra.entity.AppUser;
 import com.banlan.prismgate.infra.mapper.AppUserMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,7 +25,7 @@ class AuthFilterTest {
         user.setId(7L);
         user.setStatus(1);
         when(mapper.selectOne(any())).thenReturn(user);
-        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper(), mock(SettingService.class));
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.post("/v1/messages")
                         .header("X-API-Key", "test-key")
@@ -41,7 +42,7 @@ class AuthFilterTest {
     @Test
     void logout_skipsApiKeyAuthentication() {
         AppUserMapper mapper = mock(AppUserMapper.class);
-        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper(), mock(SettingService.class));
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.post("/logout").build());
         WebFilterChain chain = mock(WebFilterChain.class);
@@ -55,7 +56,7 @@ class AuthFilterTest {
     @Test
     void favicon_skipsApiKeyAuthentication() {
         AppUserMapper mapper = mock(AppUserMapper.class);
-        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper(), mock(SettingService.class));
         MockServerWebExchange exchange = MockServerWebExchange.from(
                 MockServerHttpRequest.get("/favicon.png").build());
         WebFilterChain chain = mock(WebFilterChain.class);
@@ -69,7 +70,7 @@ class AuthFilterTest {
     @Test
     void managementAliases_skipApiKeyAuthentication() {
         AppUserMapper mapper = mock(AppUserMapper.class);
-        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper(), mock(SettingService.class));
         WebFilterChain chain = mock(WebFilterChain.class);
         when(chain.filter(any())).thenReturn(Mono.empty());
 
@@ -84,7 +85,7 @@ class AuthFilterTest {
     @Test
     void portal_skipsApiKeyAuthentication() {
         AppUserMapper mapper = mock(AppUserMapper.class);
-        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper(), mock(SettingService.class));
         WebFilterChain chain = mock(WebFilterChain.class);
         when(chain.filter(any())).thenReturn(Mono.empty());
 

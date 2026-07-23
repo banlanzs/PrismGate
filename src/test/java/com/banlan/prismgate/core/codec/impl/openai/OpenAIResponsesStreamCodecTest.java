@@ -77,7 +77,8 @@ class OpenAIResponsesStreamCodecTest {
                     assertThat(((Map<?, ?>) c.getToolUseDelta().getToolInput()).get("city")).isEqualTo("BJ");
                 })
                 .assertNext(c -> {
-                    assertThat(c.getFinishReason()).isEqualTo("stop");
+                    // 见过 function_call 时 completed 应映射为 tool_calls（供 Chat 客户端继续工具循环）
+                    assertThat(c.getFinishReason()).isEqualTo("tool_calls");
                     assertThat(c.getUsage().getTotalTokens()).isEqualTo(3);
                 })
                 .verifyComplete();
@@ -179,10 +180,32 @@ class OpenAIResponsesStreamCodecTest {
         for (ServerSentEvent<String> e : events) {
             types.add(objectMapper.readTree(e.data()).get("type").asText());
         }
-        // 无文本时不发 output_text.done/content_part.done/output_item.done (message 未 start)
-        // 但发 created + added + content_part.added + completed
-        assertThat(types).contains("response.created", "response.completed");
-        // 无 output_text.delta
+        // 懒启动：空流仍发 created + completed；无文本不发 output_item/message 生命周期
+        assertThat(types).containsExactly("response.created", "response.completed");
         assertThat(types).doesNotContain("response.output_text.delta");
+    }
+
+    @Test
+    void decodeUpstreamStream_completedWithFunctionCallMarksToolCalls() {
+        Flux<ServerSentEvent<String>> upstream = Flux.just(
+                sse("response.output_item.added",
+                        "{\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"read_file\",\"arguments\":\"\"}}"),
+                sse("response.function_call_arguments.delta",
+                        "{\"type\":\"response.function_call_arguments.delta\",\"call_id\":\"call_1\",\"delta\":\"{\\\"path\\\":\\\"a.java\\\"}\"}"),
+                sse("response.function_call_arguments.done",
+                        "{\"type\":\"response.function_call_arguments.done\",\"call_id\":\"call_1\",\"arguments\":\"{\\\"path\\\":\\\"a.java\\\"}\"}"),
+                sse("response.completed",
+                        "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"read_file\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"total_tokens\":15}}}"));
+
+        StepVerifier.create(codec.decodeUpstreamStream(upstream))
+                .assertNext(c -> {
+                    assertThat(c.getToolUseDelta()).isNotNull();
+                    assertThat(c.getToolUseDelta().getToolName()).isEqualTo("read_file");
+                })
+                .assertNext(c -> {
+                    assertThat(c.getFinishReason()).isEqualTo("tool_calls");
+                    assertThat(c.getUsage().getTotalTokens()).isEqualTo(15);
+                })
+                .verifyComplete();
     }
 }

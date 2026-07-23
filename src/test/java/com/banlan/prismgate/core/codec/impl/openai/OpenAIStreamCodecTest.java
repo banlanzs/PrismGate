@@ -68,6 +68,47 @@ class OpenAIStreamCodecTest {
         assertThat(first.get("object")).isEqualTo("chat.completion.chunk");
     }
 
+    @Test
+    void decodeUpstreamStream_accumulatesToolCalls() {
+        Flux<ServerSentEvent<String>> upstream = Flux.just(
+                sse("{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"weather\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}"),
+                sse("{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\"\"}}]},\"finish_reason\":null}]}"),
+                sse("{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\":\\\"BJ\\\"}\"}}]},\"finish_reason\":null}]}"),
+                sse("{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}"),
+                sse("[DONE]"));
+
+        StepVerifier.create(codec.decodeUpstreamStream(upstream))
+                .assertNext(c -> {
+                    assertThat(c.getToolUseDelta()).isNotNull();
+                    assertThat(c.getToolUseDelta().getToolCallId()).isEqualTo("call_1");
+                    assertThat(c.getToolUseDelta().getToolName()).isEqualTo("weather");
+                    assertThat(((Map<?, ?>) c.getToolUseDelta().getToolInput()).get("city")).isEqualTo("BJ");
+                })
+                .assertNext(c -> assertThat(c.getFinishReason()).isEqualTo("tool_calls"))
+                .verifyComplete();
+    }
+
+    @Test
+    void encodeClientStream_toolUseEmitsToolCallsDelta() throws Exception {
+        Flux<UnifiedStreamChunk> chunks = Flux.just(
+                UnifiedStreamChunk.builder().toolUseDelta(
+                        com.banlan.prismgate.core.ir.UnifiedContent.builder()
+                                .type("tool_use").toolCallId("call_1").toolName("weather")
+                                .toolInput(Map.of("city", "BJ")).build()).build(),
+                UnifiedStreamChunk.builder().finishReason("tool_calls").build());
+
+        List<String> datas = codec.encodeClientStream(chunks).map(ServerSentEvent::data).collectList().block();
+        assertThat(datas.get(datas.size() - 1)).isEqualTo("[DONE]");
+        Map<?, ?> first = objectMapper.readValue(datas.get(0), Map.class);
+        Map<?, ?> delta = (Map<?, ?>) ((Map<?, ?>) ((List<?>) first.get("choices")).get(0)).get("delta");
+        assertThat(delta.get("tool_calls")).isInstanceOf(List.class);
+        Map<?, ?> tc = (Map<?, ?>) ((List<?>) delta.get("tool_calls")).get(0);
+        assertThat(tc.get("id")).isEqualTo("call_1");
+        Map<?, ?> fn = (Map<?, ?>) tc.get("function");
+        assertThat(fn.get("name")).isEqualTo("weather");
+        assertThat(fn.get("arguments").toString()).contains("BJ");
+    }
+
     private ServerSentEvent<String> sse(String data) {
         return ServerSentEvent.<String>builder().data(data).build();
     }

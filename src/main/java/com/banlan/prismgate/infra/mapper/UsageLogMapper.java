@@ -2,11 +2,15 @@ package com.banlan.prismgate.infra.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.banlan.prismgate.admin.dto.UsageAggregate;
+import com.banlan.prismgate.admin.dto.UsageLogSummary;
+import com.banlan.prismgate.admin.dto.UserCostAggregate;
 import com.banlan.prismgate.infra.entity.UsageLog;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface UsageLogMapper extends BaseMapper<UsageLog> {
@@ -94,4 +98,131 @@ public interface UsageLogMapper extends BaseMapper<UsageLog> {
             "CASE WHEN COUNT(*) = 0 THEN 0.0 ELSE ROUND(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) / COUNT(*), 4) END AS successRate " +
             "FROM usage_log GROUP BY channel_id ORDER BY requestCount DESC")
     List<UsageAggregate> aggregateByChannel();
+
+    /**
+     * 日志页摘要：成本/成功/失败/均延迟（与分页列表同过滤条件）.
+     * 不返回行数据，避免全量装堆。
+     */
+    @Select("<script>" +
+            "SELECT COALESCE(SUM(cost), 0) AS totalCost, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END) AS failedCount, " +
+            "AVG(latency_ms) AS avgLatencyMs, " +
+            "COUNT(*) AS requestCount " +
+            "FROM usage_log " +
+            "<where>" +
+            "<if test='since != null'> AND created_at &gt;= #{since}</if>" +
+            "<if test='status != null'> AND status = #{status}</if>" +
+            "<if test='channelId != null'> AND channel_id = #{channelId}</if>" +
+            "<if test='isStreaming != null'> AND is_streaming = #{isStreaming}</if>" +
+            "<if test='model != null and model != \"\"'> AND gateway_model LIKE CONCAT('%', #{model}, '%')</if>" +
+            "<if test='logSource != null and logSource != \"\"'> AND log_source = #{logSource}</if>" +
+            "<if test='userId != null'> AND user_id = #{userId}</if>" +
+            "</where>" +
+            "</script>")
+    UsageLogSummary summarizeFiltered(@Param("since") LocalDateTime since,
+                                      @Param("status") Integer status,
+                                      @Param("channelId") Long channelId,
+                                      @Param("isStreaming") Integer isStreaming,
+                                      @Param("model") String model,
+                                      @Param("logSource") String logSource,
+                                      @Param("userId") Long userId);
+
+    /** 时间范围内已定价费用合计；since 为 null 时统计全部. */
+    @Select("<script>" +
+            "SELECT COALESCE(SUM(cost), 0) FROM usage_log " +
+            "<where><if test='since != null'>created_at &gt;= #{since}</if></where>" +
+            "</script>")
+    BigDecimal sumCostSince(@Param("since") LocalDateTime since);
+
+    /** 按用户汇总已定价费用. */
+    @Select("SELECT user_id AS userId, COALESCE(SUM(cost), 0) AS totalCost " +
+            "FROM usage_log WHERE cost IS NOT NULL AND user_id IS NOT NULL " +
+            "GROUP BY user_id")
+    List<UserCostAggregate> sumCostByUser();
+
+    @Select("<script>" +
+            "SELECT COALESCE(gateway_model, '未知') AS groupKey, " +
+            "COUNT(*) AS requestCount, " +
+            "COALESCE(SUM(prompt_tokens), 0) AS totalPromptTokens, " +
+            "COALESCE(SUM(completion_tokens), 0) AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "COALESCE(AVG(latency_ms), 0) AS avgLatencyMs " +
+            "FROM usage_log " +
+            "<where><if test='since != null'>created_at &gt;= #{since}</if></where> " +
+            "GROUP BY gateway_model ORDER BY requestCount DESC" +
+            "</script>")
+    List<UsageAggregate> aggregateByModelSince(@Param("since") LocalDateTime since);
+
+    @Select("<script>" +
+            "SELECT CAST(channel_id AS CHAR) AS groupKey, " +
+            "COUNT(*) AS requestCount, " +
+            "COALESCE(SUM(prompt_tokens), 0) AS totalPromptTokens, " +
+            "COALESCE(SUM(completion_tokens), 0) AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "COALESCE(AVG(latency_ms), 0) AS avgLatencyMs " +
+            "FROM usage_log " +
+            "<where><if test='since != null'>created_at &gt;= #{since}</if></where> " +
+            "GROUP BY channel_id ORDER BY requestCount DESC" +
+            "</script>")
+    List<UsageAggregate> aggregateByChannelSince(@Param("since") LocalDateTime since);
+
+    /**
+     * 按日聚合（UTC 存储 +8 小时用 DATE_ADD，避免依赖 mysql 时区表）.
+     */
+    @Select("<script>" +
+            "SELECT DATE(DATE_ADD(created_at, INTERVAL 8 HOUR)) AS groupKey, " +
+            "COUNT(*) AS requestCount, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "0 AS totalPromptTokens, 0 AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "0 AS avgLatencyMs " +
+            "FROM usage_log " +
+            "<where><if test='since != null'>created_at &gt;= #{since}</if></where> " +
+            "GROUP BY DATE(DATE_ADD(created_at, INTERVAL 8 HOUR)) ORDER BY groupKey ASC" +
+            "</script>")
+    List<UsageAggregate> aggregateByDaySince(@Param("since") LocalDateTime since);
+
+    @Select("<script>" +
+            "SELECT DATE_FORMAT(DATE_ADD(created_at, INTERVAL 8 HOUR), '%Y-%m-%d %H:00') AS groupKey, " +
+            "COUNT(*) AS requestCount, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "0 AS totalPromptTokens, 0 AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "0 AS avgLatencyMs " +
+            "FROM usage_log " +
+            "<where><if test='since != null'>created_at &gt;= #{since}</if></where> " +
+            "GROUP BY DATE_FORMAT(DATE_ADD(created_at, INTERVAL 8 HOUR), '%Y-%m-%d %H:00') ORDER BY groupKey ASC" +
+            "</script>")
+    List<UsageAggregate> aggregateByHourSince(@Param("since") LocalDateTime since);
+
+    @Select("<script>" +
+            "SELECT CONCAT(DATE_FORMAT(DATE_ADD(created_at, INTERVAL 8 HOUR), '%Y-%m-%d %H:'), " +
+            "LPAD(FLOOR(MINUTE(DATE_ADD(created_at, INTERVAL 8 HOUR)) / 15) * 15, 2, '0')) AS groupKey, " +
+            "COUNT(*) AS requestCount, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "0 AS totalPromptTokens, 0 AS totalCompletionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "0 AS avgLatencyMs " +
+            "FROM usage_log " +
+            "<where><if test='since != null'>created_at &gt;= #{since}</if></where> " +
+            "GROUP BY CONCAT(DATE_FORMAT(DATE_ADD(created_at, INTERVAL 8 HOUR), '%Y-%m-%d %H:'), " +
+            "LPAD(FLOOR(MINUTE(DATE_ADD(created_at, INTERVAL 8 HOUR)) / 15) * 15, 2, '0')) ORDER BY groupKey ASC" +
+            "</script>")
+    List<UsageAggregate> aggregateByQuarterHourSince(@Param("since") LocalDateTime since);
+
+    /** Key 门户：用户在区间内的 token/成功汇总. */
+    @Select("<script>" +
+            "SELECT COUNT(*) AS requestCount, " +
+            "SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS successCount, " +
+            "COALESCE(SUM(prompt_tokens), 0) AS promptTokens, " +
+            "COALESCE(SUM(completion_tokens), 0) AS completionTokens, " +
+            "COALESCE(SUM(total_tokens), 0) AS totalTokens, " +
+            "MIN(created_at) AS earliestAt " +
+            "FROM usage_log WHERE user_id = #{userId} " +
+            "<if test='since != null'> AND created_at &gt;= #{since}</if>" +
+            "</script>")
+    UsageLogSummary summarizeForUser(@Param("userId") Long userId, @Param("since") LocalDateTime since);
 }

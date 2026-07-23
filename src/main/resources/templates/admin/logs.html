@@ -42,7 +42,7 @@
                 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:start;gap:12px">
                     <div>
                         <h2>请求日志</h2>
-                        <p>每 3 秒自动刷新，点击行查看详情</p>
+                        <p>每 10 秒自动刷新，点击行查看详情</p>
                     </div>
                     <div style="display:flex;align-items:center;gap:12px">
                         <span style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)">
@@ -212,6 +212,7 @@
         <div class="modal-body" id="logDetailBody"></div>
         <div class="modal-footer">
             <button class="btn btn-ghost btn-sm" id="copyTraceBtn" data-toggle="copy">复制 Trace ID</button>
+            <button class="btn btn-ghost btn-sm" id="downloadLogBtn" type="button" title="下载本条元数据 + 上游请求/响应">下载本条</button>
             <button class="btn btn-primary btn-sm" data-toggle="close">关闭</button>
         </div>
     </section>
@@ -228,6 +229,9 @@
     let loading = false;
     let offset = 0;
     let total = 0;
+    /** 当前详情弹窗的 usage_log + debug（供「下载本条」） */
+    let currentDetailLog = null;
+    let currentDebugData = null;
     const LOG_COLUMNS = ['time', 'status', 'code', 'user', 'channel', 'model', 'protocol',
         'latency', 'streaming', 'tokens', 'cacheRead', 'cacheWrite', 'message', 'ua', 'ip', 'cost'];
     const REQUIRED_LOG_COLUMNS = ['time', 'status'];
@@ -464,6 +468,8 @@
     }
 
     function openDetail(log) {
+        currentDetailLog = log;
+        currentDebugData = null;
         const body = document.getElementById('logDetailBody');
         const ch = channelNameMap[String(log.channelId)] || `#${log.channelId ?? '-'}`;
         const st = statusBadge(log.status);
@@ -510,6 +516,156 @@
         loadDebugLog(log.id);
     }
 
+    function fmtJsonPretty(s) {
+        if (s == null || s === '') return '-';
+        try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return String(s); }
+    }
+
+    function fmtHeadersPretty(s) {
+        if (s == null || s === '') return '-';
+        try {
+            const headers = JSON.parse(s);
+            return Object.entries(headers).map(([name, value]) => name + ': ' + value).join('\n');
+        } catch (e) {
+            return String(s);
+        }
+    }
+
+    function statusTextOf(status) {
+        if (status === 1) return '成功';
+        if (status === 2) return '处理中';
+        return '失败';
+    }
+
+    /** 按固定顺序拼出单条日志全文，便于离线分析 */
+    function buildSingleLogExportText(log, debug) {
+        const ch = channelNameMap[String(log.channelId)] || ('#' + (log.channelId ?? '-'));
+        const promptTokens = Number(log.promptTokens) || 0;
+        const completionTokens = Number(log.completionTokens) || 0;
+        const totalTokens = log.totalTokens != null ? log.totalTokens : (promptTokens + completionTokens);
+        const lines = [];
+        const push = (s) => lines.push(s == null ? '' : String(s));
+        const sep = (title) => {
+            push('');
+            push('======== ' + title + ' ========');
+            push('');
+        };
+
+        push('PrismGate 单条请求日志');
+        push('导出时间: ' + new Date().toISOString());
+        push('文件用途: 排查单次调用（元数据 + 上游交换）');
+
+        sep('1. 概要');
+        push('log_id / Trace: ' + (log.id ?? '-'));
+        push('时间 (展示): ' + (log.createdAt ?? '-'));
+        push('状态: ' + statusTextOf(log.status) + ' (status=' + (log.status ?? '-') + ')');
+        push('HTTP 状态码: ' + (log.statusCode != null ? log.statusCode : '-'));
+        push('消息: ' + (log.message || '-'));
+        push('来源 log_source: ' + (log.logSource || 'proxy'));
+        push('流式: ' + (log.isStreaming === 1 ? '是' : '否'));
+        push('耗时 latency_ms: ' + (log.latencyMs != null ? log.latencyMs : '-'));
+        push('首字节 first_byte_ms: ' + (log.firstByteMs != null ? log.firstByteMs : '-'));
+
+        sep('2. 路由与协议');
+        push('用户 user_id: ' + formatLogUser(log));
+        push('渠道 channel_id: ' + (log.channelId ?? '-') + ' · ' + ch);
+        push('channel_key_id: ' + (log.channelKeyId != null ? log.channelKeyId : '-'));
+        push('网关模型: ' + (log.gatewayModel || '-'));
+        push('上游模型: ' + (log.upstreamModel || '-'));
+        push('入口协议: ' + (log.ingressProtocol || '-'));
+        push('出口协议: ' + (log.egressProtocol || '-'));
+        push('协议路径: ' + (log.ingressProtocol || '-') + ' → ' + (log.egressProtocol || '-'));
+
+        sep('3. Token 与费用');
+        push('prompt_tokens: ' + promptTokens);
+        push('completion_tokens: ' + completionTokens);
+        push('total_tokens: ' + totalTokens);
+        push('cache_read_tokens: ' + (Number(log.cacheReadTokens) || 0));
+        push('cache_write_tokens: ' + (Number(log.cacheWriteTokens) || 0));
+        push('cost: ' + (log.cost != null ? log.cost : '-'));
+        push('cost_multiplier: ' + (log.costMultiplier != null ? log.costMultiplier : 1));
+
+        sep('4. 客户端');
+        push('client_ip: ' + (log.clientIp || '-'));
+        push('user_agent: ' + (log.userAgent || '-'));
+        push('api_key_hash: ' + (log.apiKeyHash || '-'));
+
+        sep('5. 上游请求');
+        if (debug && debug.available) {
+            push((debug.reqMethod || 'POST') + ' ' + (debug.reqUrl || ''));
+            push('');
+            push('--- 请求头 ---');
+            push(fmtHeadersPretty(debug.reqHeaders));
+            push('');
+            push('--- 请求体 ---');
+            push(fmtJsonPretty(debug.reqBody));
+        } else {
+            push('(无 debug 数据)');
+            if (debug && debug.hint) push('说明: ' + debug.hint);
+            else push('说明: 未开启 debug 采集、已过期，或本请求未访问上游');
+        }
+
+        sep('6. 上游响应');
+        if (debug && debug.available) {
+            push('HTTP ' + (debug.respStatus != null ? debug.respStatus : '-'));
+            push('');
+            push('--- 响应头 ---');
+            push(fmtHeadersPretty(debug.respHeaders));
+            push('');
+            push('--- 响应体 ---');
+            push(fmtJsonPretty(debug.respBody));
+            if (debug.createdAt) {
+                push('');
+                push('debug 记录时间: ' + debug.createdAt);
+            }
+        } else {
+            push('(无 debug 数据)');
+        }
+
+        sep('7. 原始 usage_log JSON');
+        try {
+            push(JSON.stringify(log, null, 2));
+        } catch (e) {
+            push(String(log));
+        }
+
+        if (debug && debug.available) {
+            sep('8. 原始 debug JSON');
+            try {
+                const raw = Object.assign({}, debug);
+                push(JSON.stringify(raw, null, 2));
+            } catch (e) {
+                push(String(debug));
+            }
+        }
+
+        push('');
+        push('======== END ========');
+        push('');
+        return lines.join('\n');
+    }
+
+    function downloadSingleLog() {
+        if (!currentDetailLog) {
+            GW.toast('请先打开一条日志详情');
+            return;
+        }
+        const text = buildSingleLogExportText(currentDetailLog, currentDebugData);
+        const id = currentDetailLog.id != null ? currentDetailLog.id : 'unknown';
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const filename = 'prism-gate-log-' + id + '-' + stamp + '.txt';
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        GW.toast('已下载 ' + filename);
+    }
+
     async function loadDebugLog(logId) {
         const btn = document.getElementById('loadDebugBtn');
         const container = document.getElementById('debugLogContainer');
@@ -522,6 +678,7 @@
             const resp = await fetch('/api/debug-log/' + logId, { cache: 'no-store' });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const d = await resp.json();
+            currentDebugData = d;
             if (!d.available) {
                 const hint = d.hint || '可能已过期被清理，或请求时未开启 debug 采集';
                 const meta = [
@@ -535,40 +692,28 @@
                 if (btn) btn.style.display = 'none';
                 return;
             }
-            const fmtJson = (s) => {
-                if (!s) return '-';
-                try { return JSON.stringify(JSON.parse(s), null, 2); } catch(e) { return s; }
-            };
-            const fmtHeaders = (s) => {
-                if (!s) return '-';
-                try {
-                    const headers = JSON.parse(s);
-                    return Object.entries(headers).map(([name, value]) => `${name}: ${value}`).join('\n');
-                } catch(e) {
-                    return s;
-                }
-            };
             container.innerHTML = `
                 <div class="debug-exchange-grid">
                     <section class="debug-exchange-panel">
                         <div class="debug-exchange-title">↑ 上游请求</div>
                         <pre class="debug-start-line">${escapeHtml(d.reqMethod || 'POST')} ${escapeHtml(d.reqUrl || '')}</pre>
                         <div class="debug-section-label">请求头</div>
-                        <pre class="debug-headers">${escapeHtml(fmtHeaders(d.reqHeaders))}</pre>
+                        <pre class="debug-headers">${escapeHtml(fmtHeadersPretty(d.reqHeaders))}</pre>
                         <div class="debug-section-label">请求体</div>
-                        <pre class="debug-body">${escapeHtml(fmtJson(d.reqBody))}</pre>
+                        <pre class="debug-body">${escapeHtml(fmtJsonPretty(d.reqBody))}</pre>
                     </section>
                     <section class="debug-exchange-panel">
                         <div class="debug-exchange-title">↓ 上游响应</div>
                         <pre class="debug-start-line">HTTP ${escapeHtml(d.respStatus || '-')}</pre>
                         <div class="debug-section-label">响应头</div>
-                        <pre class="debug-headers">${escapeHtml(fmtHeaders(d.respHeaders))}</pre>
+                        <pre class="debug-headers">${escapeHtml(fmtHeadersPretty(d.respHeaders))}</pre>
                         <div class="debug-section-label">响应体</div>
-                        <pre class="debug-body">${escapeHtml(fmtJson(d.respBody))}</pre>
+                        <pre class="debug-body">${escapeHtml(fmtJsonPretty(d.respBody))}</pre>
                     </section>
                 </div>`;
             if (btn) btn.style.display = 'none';
         } catch(e) {
+            currentDebugData = { available: false, hint: '加载失败: ' + e.message };
             container.innerHTML = '<div style="color:var(--danger);font-size:12px;margin-top:8px">加载失败: ' + escapeHtml(e.message) + '</div>';
             if (btn) {
                 btn.disabled = false;
@@ -649,6 +794,7 @@
         if (!paused) loadLogs(true);
     });
     refreshBtn.addEventListener('click', () => loadLogs(true));
+    document.getElementById('downloadLogBtn').addEventListener('click', downloadSingleLog);
     document.getElementById('columnSettingsBtn').addEventListener('click', syncColumnSettings);
     document.getElementById('resetColumnsBtn').addEventListener('click', () => {
         document.querySelectorAll('[data-column-toggle]').forEach(input => input.checked = true);
@@ -710,7 +856,7 @@
 
     applyColumnVisibility();
     loadLogs(true);
-    setInterval(() => loadLogs(false), 3000);
+    setInterval(() => loadLogs(false), 10000);
 </script>
 </body>
 </html>

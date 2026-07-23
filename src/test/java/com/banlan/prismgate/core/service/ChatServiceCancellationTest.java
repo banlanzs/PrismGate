@@ -111,6 +111,7 @@ class ChatServiceCancellationTest {
                 .thenReturn(Mono.just(new SelectedChannel(channel, "upstream-model")));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
         chatServiceLogService = mock(LogService.class);
@@ -133,6 +134,13 @@ class ChatServiceCancellationTest {
                 quotaService,
                 new com.banlan.prismgate.core.router.ChannelMetricsService(),
                 mock(com.banlan.prismgate.core.router.ChannelKeyService.class),
-                mock(com.banlan.prismgate.core.router.KeySelector.class));
+                mock(com.banlan.prismgate.core.router.KeySelector.class),
+                allowAllConcurrency());
+    }
+
+    private static com.banlan.prismgate.gateway.resilience.ConcurrencyGuard allowAllConcurrency() {
+        var guard = mock(com.banlan.prismgate.gateway.resilience.ConcurrencyGuard.class);
+        when(guard.tryAcquire(any())).thenReturn(true);
+        return guard;
     }
 }

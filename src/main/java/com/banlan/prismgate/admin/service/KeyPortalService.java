@@ -1,10 +1,11 @@
 package com.banlan.prismgate.admin.service;
 
+import com.banlan.prismgate.admin.dto.UsageLogSummary;
 import com.banlan.prismgate.infra.entity.AppUser;
-import com.banlan.prismgate.infra.entity.UsageLog;
 import com.banlan.prismgate.infra.mapper.AppUserMapper;
 import com.banlan.prismgate.infra.mapper.UsageLogMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.banlan.prismgate.infra.entity.UsageLog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -15,16 +16,14 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * 未登录门户：凭用户 API Key 查询自身调用情况与余额。
  *
  * <p>数据来源说明：
  * <ul>
- *   <li>调用次数 / Token / 成功率 / RPM / TPM：来自 {@code usage_log}（受时间范围与日志保留策略限制）</li>
+ *   <li>调用次数 / Token / 成功率 / RPM / TPM：来自 {@code usage_log}（SQL 聚合，受时间范围与日志保留策略限制）</li>
  *   <li>Key 余额已用：来自 {@code app_user.used_token}（累计字段，不随日志清理归零）</li>
  * </ul>
  */
@@ -55,32 +54,24 @@ public class KeyPortalService {
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         LocalDateTime minuteAgo = nowUtc.minusMinutes(1);
 
-        LambdaQueryWrapper<UsageLog> periodQuery = new LambdaQueryWrapper<UsageLog>()
-                .eq(UsageLog::getUserId, user.getId());
-        if (since != null) {
-            periodQuery.ge(UsageLog::getCreatedAt, since);
-        }
-        List<UsageLog> periodLogs = usageLogMapper.selectList(periodQuery);
+        UsageLogSummary period = usageLogMapper.summarizeForUser(user.getId(), since);
+        UsageLogSummary lastMinute = usageLogMapper.summarizeForUser(user.getId(), minuteAgo);
 
-        List<UsageLog> lastMinuteLogs = usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
-                .eq(UsageLog::getUserId, user.getId())
-                .ge(UsageLog::getCreatedAt, minuteAgo));
-
-        // 库中该用户全部日志条数（不受 range 限制），用于提示“区间无数据但有累计/有历史”
         long allLogCount = usageLogMapper.selectCount(new LambdaQueryWrapper<UsageLog>()
                 .eq(UsageLog::getUserId, user.getId()));
 
-        long requestCount = periodLogs.size();
-        long successCount = periodLogs.stream().filter(l -> Objects.equals(l.getStatus(), 1)).count();
-        long promptTokens = periodLogs.stream().mapToLong(l -> nz(l.getPromptTokens())).sum();
-        long completionTokens = periodLogs.stream().mapToLong(l -> nz(l.getCompletionTokens())).sum();
-        long totalTokens = periodLogs.stream().mapToLong(l -> nz(l.getTotalTokens())).sum();
+        long requestCount = nz(period != null ? period.getRequestCount() : null);
+        long successCount = nz(period != null ? period.getSuccessCount() : null);
+        long promptTokens = nz(period != null ? period.getPromptTokens() : null);
+        long completionTokens = nz(period != null ? period.getCompletionTokens() : null);
+        long totalTokens = nz(period != null ? period.getTotalTokens() : null);
         double successRate = requestCount == 0 ? 0.0 : (double) successCount / requestCount;
 
-        long minuteRequests = lastMinuteLogs.size();
-        long minuteTokens = lastMinuteLogs.stream().mapToLong(l -> nz(l.getTotalTokens())).sum();
+        long minuteRequests = nz(lastMinute != null ? lastMinute.getRequestCount() : null);
+        long minuteTokens = nz(lastMinute != null ? lastMinute.getTotalTokens() : null);
 
-        long elapsedMinutes = resolveElapsedMinutes(range, since, periodLogs, nowUtc);
+        long elapsedMinutes = resolveElapsedMinutes(range, since,
+                period != null ? period.getEarliestAt() : null, nowUtc);
         double avgRpm = (double) requestCount / elapsedMinutes;
         double avgTpm = (double) totalTokens / elapsedMinutes;
 
@@ -130,20 +121,14 @@ public class KeyPortalService {
     }
 
     private static long resolveElapsedMinutes(String range, LocalDateTime since,
-                                              List<UsageLog> periodLogs, LocalDateTime nowUtc) {
+                                              LocalDateTime earliestAt, LocalDateTime nowUtc) {
         if (since != null) {
             return Math.max(1, ChronoUnit.MINUTES.between(since, nowUtc));
         }
-        // range=all：优先用最早一条日志时间，否则退回 1 分钟
-        LocalDateTime earliest = periodLogs.stream()
-                .map(UsageLog::getCreatedAt)
-                .filter(Objects::nonNull)
-                .min(LocalDateTime::compareTo)
-                .orElse(null);
-        if (earliest == null) {
+        if (earliestAt == null) {
             return 1L;
         }
-        return Math.max(1, ChronoUnit.MINUTES.between(earliest, nowUtc));
+        return Math.max(1, ChronoUnit.MINUTES.between(earliestAt, nowUtc));
     }
 
     private static String normalizeRange(String range) {

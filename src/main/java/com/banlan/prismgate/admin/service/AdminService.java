@@ -1,6 +1,8 @@
 package com.banlan.prismgate.admin.service;
 
 import com.banlan.prismgate.admin.dto.UsageAggregate;
+import com.banlan.prismgate.admin.dto.UsageLogSummary;
+import com.banlan.prismgate.admin.dto.UserCostAggregate;
 import com.banlan.prismgate.infra.entity.AppUser;
 import com.banlan.prismgate.infra.entity.Channel;
 import com.banlan.prismgate.infra.entity.ChannelKey;
@@ -631,57 +633,62 @@ public class AdminService {
     /** 汇总已定价请求的官方费用；range 为 null 时统计全部历史。 */
     public Mono<BigDecimal> totalCost(String range) {
         return Mono.fromCallable(() -> {
-            LambdaQueryWrapper<UsageLog> wrapper = new LambdaQueryWrapper<>();
-            if (range != null) wrapper.ge(UsageLog::getCreatedAt, parseRangeSince(range));
-            return sumCosts(usageLogMapper.selectList(wrapper));
+            LocalDateTime since = range != null ? parseRangeSince(range) : null;
+            BigDecimal sum = usageLogMapper.sumCostSince(since);
+            return sum != null ? sum : BigDecimal.ZERO;
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
     /** 按令牌用户汇总全部已定价请求的官方费用。 */
     public Mono<Map<Long, BigDecimal>> totalCostByUser() {
-        return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
-                        .isNotNull(UsageLog::getCost)).stream()
-                .filter(log -> log.getUserId() != null)
-                .collect(Collectors.groupingBy(UsageLog::getUserId,
-                        Collectors.reducing(BigDecimal.ZERO, log -> log.getCost(), BigDecimal::add))))
-                .subscribeOn(Schedulers.boundedElastic());
-    }
-
-    private static BigDecimal sumCosts(List<UsageLog> logs) {
-        return logs.stream().map(UsageLog::getCost).filter(java.util.Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-    public Mono<List<UsageAggregate>> aggregateByModel(String range) { return cachedStats("model:" + range, () -> aggregate(range, UsageLog::getGatewayModel)); }
-    public Mono<List<UsageAggregate>> aggregateByChannel(String range) { return cachedStats("channel:" + range, () -> aggregate(range, log -> String.valueOf(log.getChannelId()))); }
-
-    private Mono<List<UsageAggregate>> aggregate(String range, java.util.function.Function<UsageLog, String> groupKey) {
         return Mono.fromCallable(() -> {
-            LocalDateTime since = parseRangeSince(range);
-            List<UsageLog> logs = usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>().ge(UsageLog::getCreatedAt, since));
-            return logs.stream().collect(Collectors.groupingBy(log -> java.util.Objects.requireNonNullElse(groupKey.apply(log), "未知"))).entrySet().stream().map(entry -> {
-                List<UsageLog> values = entry.getValue();
-                long count = values.size();
-                long prompt = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getPromptTokens(), 0L)).sum();
-                long completion = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getCompletionTokens(), 0L)).sum();
-                long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
-                long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
-                long latency = Math.round(values.stream().filter(log -> log.getLatencyMs() != null).mapToLong(UsageLog::getLatencyMs).average().orElse(0));
-                return new UsageAggregate(entry.getKey(), count, prompt, completion, tokens, success, latency);
-            }).sorted(java.util.Comparator.comparing(UsageAggregate::getRequestCount).reversed()).toList();
+            List<UserCostAggregate> rows = usageLogMapper.sumCostByUser();
+            Map<Long, BigDecimal> map = new HashMap<>();
+            if (rows != null) {
+                for (UserCostAggregate row : rows) {
+                    if (row.getUserId() != null) {
+                        map.put(row.getUserId(),
+                                row.getTotalCost() != null ? row.getTotalCost() : BigDecimal.ZERO);
+                    }
+                }
+            }
+            return map;
         }).subscribeOn(Schedulers.boundedElastic());
     }
+
+    public Mono<List<UsageAggregate>> aggregateByModel(String range) {
+        return cachedStats("model:" + range, () -> Mono.fromCallable(() -> {
+            List<UsageAggregate> list = usageLogMapper.aggregateByModelSince(parseRangeSince(range));
+            return normalizeAggregates(list);
+        }).subscribeOn(Schedulers.boundedElastic()));
+    }
+
+    public Mono<List<UsageAggregate>> aggregateByChannel(String range) {
+        return cachedStats("channel:" + range, () -> Mono.fromCallable(() -> {
+            List<UsageAggregate> list = usageLogMapper.aggregateByChannelSince(parseRangeSince(range));
+            return normalizeAggregates(list);
+        }).subscribeOn(Schedulers.boundedElastic()));
+    }
+
     public Mono<List<UsageAggregate>> aggregateByDay(String range) {
-        return cachedStats("day:" + range, () -> Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
-                        .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
-                .filter(log -> log.getCreatedAt() != null)
-                .collect(Collectors.groupingBy(log -> log.getCreatedAt().atOffset(ZoneOffset.UTC)
-                        .withOffsetSameInstant(ZoneOffset.ofHours(8)).toLocalDate().toString())).entrySet().stream().map(entry -> {
-                    List<UsageLog> values = entry.getValue();
-                    long count = values.size();
-                    long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
-                    long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
-                    return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
-                }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList()).subscribeOn(Schedulers.boundedElastic()));
+        return cachedStats("day:" + range, () -> Mono.fromCallable(() -> {
+            List<UsageAggregate> list = usageLogMapper.aggregateByDaySince(parseRangeSince(range));
+            return normalizeAggregates(list);
+        }).subscribeOn(Schedulers.boundedElastic()));
+    }
+
+    private static List<UsageAggregate> normalizeAggregates(List<UsageAggregate> list) {
+        if (list == null) return List.of();
+        for (UsageAggregate a : list) {
+            if (a.getSuccessRate() == null && a.getRequestCount() != null && a.getRequestCount() > 0
+                    && a.getSuccessCount() != null) {
+                a.setSuccessRate((double) a.getSuccessCount() / a.getRequestCount());
+            }
+            if (a.getAvgLatencyMs() != null) {
+                a.setAvgLatencyMs(Math.round(a.getAvgLatencyMs().doubleValue()));
+            }
+        }
+        return list;
     }
     public Mono<List<UsageAggregate>> aggregateByModel() {
         return Mono.fromCallable(usageLogMapper::aggregateByModel)
@@ -702,24 +709,20 @@ public class AdminService {
             LambdaQueryWrapper<UsageLog> w = new LambdaQueryWrapper<UsageLog>()
                     .orderByDesc(UsageLog::getCreatedAt);
 
-            // 计数 + 分页查询（分开构建 wrapper，避免 clone 兼容问题）
+            // 计数 + SQL 摘要（禁止全量 selectList 进堆）+ 分页列表
             LambdaQueryWrapper<UsageLog> countW = new LambdaQueryWrapper<>();
             applyLogFilters(countW, since, status, channelId, isStreaming, model, logSource);
             int total = Math.toIntExact(usageLogMapper.selectCount(countW));
 
-            // 全量过滤集（非分页）统计：成本 / 成功 / 失败 / 平均耗时
-            LambdaQueryWrapper<UsageLog> statsW = new LambdaQueryWrapper<>();
-            applyLogFilters(statsW, since, status, channelId, isStreaming, model, logSource);
-            List<UsageLog> statsRows = usageLogMapper.selectList(statsW);
-            BigDecimal totalCost = sumCosts(statsRows);
-            long successCount = statsRows.stream().filter(l -> Integer.valueOf(1).equals(l.getStatus())).count();
-            long failedCount = statsRows.stream().filter(l -> Integer.valueOf(0).equals(l.getStatus())).count();
-            Double avgLatencyMs = statsRows.stream()
-                    .map(UsageLog::getLatencyMs)
-                    .filter(java.util.Objects::nonNull)
-                    .mapToInt(Integer::intValue)
-                    .average()
-                    .stream().boxed().findFirst().orElse(null);
+            UsageLogSummary summary = usageLogMapper.summarizeFiltered(
+                    since, status, channelId, isStreaming, model, logSource, null);
+            BigDecimal totalCost = summary != null && summary.getTotalCost() != null
+                    ? summary.getTotalCost() : BigDecimal.ZERO;
+            long successCount = summary != null && summary.getSuccessCount() != null
+                    ? summary.getSuccessCount() : 0L;
+            long failedCount = summary != null && summary.getFailedCount() != null
+                    ? summary.getFailedCount() : 0L;
+            Double avgLatencyMs = summary != null ? summary.getAvgLatencyMs() : null;
 
             applyLogFilters(w, since, status, channelId, isStreaming, model, logSource);
             w.last("LIMIT " + Math.min(Math.max(limit, 1), 500) + " OFFSET " + Math.max(offset, 0));
@@ -753,7 +756,8 @@ public class AdminService {
             result.put("totalCost", totalCost);
             result.put("successCount", successCount);
             result.put("failedCount", failedCount);
-            result.put("avgLatencyMs", avgLatencyMs == null ? null : (int) Math.round(avgLatencyMs));
+            result.put("avgLatencyMs", avgLatencyMs == null || avgLatencyMs.isNaN()
+                    ? null : (int) Math.round(avgLatencyMs));
             result.put("channelNameMap", channelNameMap);
             return result;
         }).subscribeOn(Schedulers.boundedElastic());
@@ -817,46 +821,20 @@ public class AdminService {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
-    /** 按 15 分钟聚合（内存分组，支持 range 过滤）。 */
+    /** 按 15 分钟聚合（SQL，支持 range 过滤）。 */
     public Mono<List<UsageAggregate>> aggregateByQuarterHour(String range) {
-        return cachedStats("qhour:" + range, () -> Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
-                        .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
-                .filter(log -> log.getCreatedAt() != null)
-                .collect(Collectors.groupingBy(log -> {
-                    var zoned = log.getCreatedAt().atOffset(ZoneOffset.UTC)
-                            .withOffsetSameInstant(ZoneOffset.ofHours(8)).toLocalDateTime();
-                    int minute = (zoned.getMinute() / 15) * 15;
-                    return String.format("%04d-%02d-%02d %02d:%02d",
-                            zoned.getYear(), zoned.getMonthValue(), zoned.getDayOfMonth(),
-                            zoned.getHour(), minute);
-                })).entrySet().stream().map(entry -> {
-                    List<UsageLog> values = entry.getValue();
-                    long count = values.size();
-                    long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
-                    long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
-                    return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
-                }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList())
-                .subscribeOn(Schedulers.boundedElastic()));
+        return cachedStats("qhour:" + range, () -> Mono.fromCallable(() -> {
+            List<UsageAggregate> list = usageLogMapper.aggregateByQuarterHourSince(parseRangeSince(range));
+            return normalizeAggregates(list);
+        }).subscribeOn(Schedulers.boundedElastic()));
     }
 
-    /** 按小时聚合（内存分组，支持 range 过滤）。 */
+    /** 按小时聚合（SQL，支持 range 过滤）。 */
     public Mono<List<UsageAggregate>> aggregateByHour(String range) {
-        return cachedStats("hour:" + range, () -> Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
-                        .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
-                .filter(log -> log.getCreatedAt() != null)
-                .collect(Collectors.groupingBy(log -> {
-                    var zoned = log.getCreatedAt().atOffset(ZoneOffset.UTC)
-                            .withOffsetSameInstant(ZoneOffset.ofHours(8)).toLocalDateTime();
-                    return String.format("%04d-%02d-%02d %02d:00",
-                            zoned.getYear(), zoned.getMonthValue(), zoned.getDayOfMonth(), zoned.getHour());
-                })).entrySet().stream().map(entry -> {
-                    List<UsageLog> values = entry.getValue();
-                    long count = values.size();
-                    long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
-                    long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
-                    return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
-                }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList())
-                .subscribeOn(Schedulers.boundedElastic()));
+        return cachedStats("hour:" + range, () -> Mono.fromCallable(() -> {
+            List<UsageAggregate> list = usageLogMapper.aggregateByHourSince(parseRangeSince(range));
+            return normalizeAggregates(list);
+        }).subscribeOn(Schedulers.boundedElastic()));
     }
 
     /**

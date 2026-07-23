@@ -73,19 +73,26 @@ public class LogService {
     }
 
     /**
-     * 回填成功日志中可按官方价格表识别的模型费用。未定价模型保持 null，
-     * 因此方法可在每次启动时安全重试。
+     * 回填成功日志中缺失的官方费用。仅扫 cost IS NULL，且限制条数，避免启动时全表扫 + 逐行 update 打满 1 核。
      */
     public Mono<Integer> backfillMissingCosts() {
+        return backfillMissingCosts(200);
+    }
+
+    public Mono<Integer> backfillMissingCosts(int limit) {
+        int cap = Math.min(Math.max(limit, 1), 1000);
         return Mono.fromCallable(() -> {
                     List<UsageLog> logs = usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
-                            .eq(UsageLog::getStatus, 1));
+                            .eq(UsageLog::getStatus, 1)
+                            .isNull(UsageLog::getCost)
+                            .orderByDesc(UsageLog::getId)
+                            .last("LIMIT " + cap));
                     int updated = 0;
                     for (UsageLog log : logs) {
                         java.math.BigDecimal cost = OfficialModelPricing.calculate(log.getGatewayModel(), log.getUpstreamModel(),
                                 log.getPromptTokens(), log.getCompletionTokens(),
                                 log.getCacheReadTokens(), log.getCacheWriteTokens());
-                        if (cost != null && (log.getCost() == null || cost.compareTo(log.getCost()) != 0)) {
+                        if (cost != null) {
                             log.setCost(cost);
                             usageLogMapper.updateById(log);
                             updated++;
