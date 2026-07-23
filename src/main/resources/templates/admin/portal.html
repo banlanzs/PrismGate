@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Key 查询 · PrismGate</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="stylesheet" href="/css/auth.css">
+  <style>
+    .portal-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:8px; }
+    .portal-stat { border:1px solid var(--auth-border); border-radius:var(--auth-radius-md); padding:14px 16px; background:color-mix(in oklab,var(--auth-surface),var(--auth-bg) 40%); }
+    .portal-stat .label { color:var(--auth-muted); font:600 12px/1.2 var(--auth-font-sans); letter-spacing:.04em; text-transform:uppercase; }
+    .portal-stat .value { margin-top:8px; font:650 22px/1.2 var(--auth-font); letter-spacing:-.02em; font-variant-numeric:tabular-nums; word-break:break-all; }
+    .portal-stat .sub { margin-top:6px; color:var(--auth-meta); font:400 12px/1.4 var(--auth-font-sans); }
+    .portal-stat.wide { grid-column:1 / -1; }
+    .portal-result { display:none; margin-top:24px; }
+    .portal-result.show { display:block; }
+    .portal-range { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+    .portal-range button { height:34px; padding:0 12px; border:1px solid var(--auth-border); border-radius:999px; background:transparent; color:var(--auth-muted); font:600 13px/1 var(--auth-font-sans); cursor:pointer; }
+    .portal-range button.active { border-color:var(--auth-accent); color:var(--auth-accent); background:var(--auth-accent-bg); }
+    .portal-meta { margin:0 0 12px; color:var(--auth-meta); font:400 13px/1.5 var(--auth-font-sans); }
+    .portal-hint { display:none; margin:0 0 14px; padding:12px 14px; border:1px solid color-mix(in oklab,var(--auth-accent),var(--auth-border) 55%); border-radius:var(--auth-radius-md); background:var(--auth-accent-bg); color:var(--auth-fg); font:400 13px/1.5 var(--auth-font-sans); }
+    .portal-hint.show { display:block; }
+    .portal-links { margin-top:20px; display:flex; gap:14px; flex-wrap:wrap; font:500 14px/1.4 var(--auth-font-sans); }
+    .portal-links a { color:var(--auth-accent); text-decoration:none; }
+    .portal-links a:hover { text-decoration:underline; }
+    .auth-hint { margin:0 0 18px; color:var(--auth-meta); font:400 13px/1.5 var(--auth-font-sans); }
+    @media (max-width:720px) {
+      .portal-stats { grid-template-columns:1fr; }
+    }
+  </style>
+</head>
+<body class="auth-page">
+<main class="auth-shell">
+  <section class="auth-intro">
+    <div class="auth-brand">
+      <img class="auth-brand-mark" src="/favicon.png" alt="" aria-hidden="true">
+      <span>PrismGate</span>
+    </div>
+    <div class="auth-copy">
+      <p class="auth-eyebrow">自助查询 · 无需登录</p>
+      <h1>查看你的调用情况与 Key 余额。</h1>
+      <p class="auth-lead">调用统计来自请求日志；余额已用来自累计配额字段。两者时间窗口可能不同。</p>
+    </div>
+    <p class="auth-note">接口受 IP 限流与统一响应延迟保护，降低枚举与爆破风险。</p>
+  </section>
+
+  <section class="auth-area">
+    <div class="auth-card">
+      <div class="auth-steps" aria-label="查询流程进度"><span class="active"></span><span></span></div>
+      <h2>Key 状态查询</h2>
+      <p class="auth-subhead">仅返回该 Key 的脱敏汇总数据。</p>
+      <p class="auth-hint">请通过安全渠道保管 Key。页面不会保存你的 Key。默认查看「全部」日志范围内的调用统计。</p>
+
+      <form id="portal-form" autocomplete="off">
+        <div class="auth-field">
+          <label for="apiKey">API Key</label>
+          <div class="auth-input-wrap">
+            <input id="apiKey" name="apiKey" type="password" placeholder="sk-..." required minlength="8" maxlength="512" autocomplete="off" autofocus>
+            <button class="auth-toggle" type="button" data-password-toggle="apiKey">显示</button>
+          </div>
+        </div>
+        <div class="auth-field">
+          <label>统计范围（仅影响调用日志）</label>
+          <div class="portal-range" role="group" aria-label="统计范围">
+            <button type="button" class="active" data-range="all">全部</button>
+            <button type="button" data-range="today">今日</button>
+            <button type="button" data-range="this_week">近 7 天</button>
+            <button type="button" data-range="this_month">本月</button>
+          </div>
+        </div>
+        <button class="auth-submit" type="submit" id="query-btn">查询</button>
+        <p class="auth-error" id="portal-error" role="alert" hidden></p>
+      </form>
+
+      <div class="portal-result" id="portal-result" aria-live="polite">
+        <p class="portal-meta" id="portal-meta"></p>
+        <p class="portal-hint" id="portal-hint"></p>
+        <div class="portal-stats">
+          <div class="portal-stat"><div class="label">调用次数</div><div class="value" id="stat-requests">-</div><div class="sub" id="stat-requests-sub"></div></div>
+          <div class="portal-stat"><div class="label">成功率</div><div class="value" id="stat-success">-</div></div>
+          <div class="portal-stat"><div class="label">Prompt Tokens</div><div class="value" id="stat-prompt">-</div></div>
+          <div class="portal-stat"><div class="label">Completion Tokens</div><div class="value" id="stat-completion">-</div></div>
+          <div class="portal-stat"><div class="label">Total Tokens（区间日志）</div><div class="value" id="stat-total">-</div></div>
+          <div class="portal-stat"><div class="label">近 1 分钟 RPM</div><div class="value" id="stat-rpm">-</div></div>
+          <div class="portal-stat"><div class="label">近 1 分钟 TPM</div><div class="value" id="stat-tpm">-</div></div>
+          <div class="portal-stat"><div class="label">区间平均 RPM / TPM</div><div class="value" id="stat-avg">-</div></div>
+          <div class="portal-stat wide"><div class="label">Key 余额（累计）</div><div class="value" id="stat-balance">-</div><div class="sub" id="stat-balance-sub"></div></div>
+        </div>
+      </div>
+
+      <div class="portal-links">
+        <a href="/login">管理员登录</a>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  const form = document.getElementById('portal-form');
+  const errorEl = document.getElementById('portal-error');
+  const resultEl = document.getElementById('portal-result');
+  const hintEl = document.getElementById('portal-hint');
+  const btn = document.getElementById('query-btn');
+  let range = 'all';
+
+  const RANGE_LABEL = {
+    all: '全部日志',
+    today: '今日',
+    this_week: '近 7 天',
+    this_month: '本月',
+    yesterday: '昨日'
+  };
+
+  document.querySelectorAll('[data-password-toggle]').forEach(button => {
+    button.addEventListener('click', () => {
+      const input = document.getElementById(button.dataset.passwordToggle);
+      const visible = input.type === 'text';
+      input.type = visible ? 'password' : 'text';
+      button.textContent = visible ? '显示' : '隐藏';
+    });
+  });
+
+  document.querySelectorAll('.portal-range button').forEach(button => {
+    button.addEventListener('click', () => {
+      document.querySelectorAll('.portal-range button').forEach(b => b.classList.remove('active'));
+      button.classList.add('active');
+      range = button.dataset.range;
+    });
+  });
+
+  /** K / M / E(亿) 紧凑格式，悬停可看完整数字 */
+  function compact(n) {
+    if (n == null || Number.isNaN(Number(n))) return '-';
+    const v = Number(n);
+    const abs = Math.abs(v);
+    const trim = (x) => {
+      const s = x.toFixed(2);
+      return s.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+    };
+    if (abs >= 1e8) return trim(v / 1e8) + 'E';
+    if (abs >= 1e6) return trim(v / 1e6) + 'M';
+    if (abs >= 1e3) return trim(v / 1e3) + 'K';
+    return String(Math.round(v));
+  }
+
+  function full(n) {
+    if (n == null || Number.isNaN(Number(n))) return '';
+    return Number(n).toLocaleString('zh-CN');
+  }
+
+  function setNum(id, n, unit) {
+    const el = document.getElementById(id);
+    el.textContent = compact(n) + (unit ? ' ' + unit : '');
+    el.title = full(n);
+  }
+
+  function pct(rate) {
+    if (rate == null) return '-';
+    return (Number(rate) * 100).toFixed(1) + '%';
+  }
+
+  function showError(msg) {
+    errorEl.hidden = false;
+    errorEl.textContent = msg;
+    resultEl.classList.remove('show');
+  }
+
+  function clearError() {
+    errorEl.hidden = true;
+    errorEl.textContent = '';
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    clearError();
+    const apiKey = document.getElementById('apiKey').value.trim();
+    if (apiKey.length < 8) {
+      showError('请输入有效的 API Key');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = '查询中…';
+    try {
+      const resp = await fetch('/portal/api/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey, range })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 429) {
+        showError(data.message || '查询过于频繁，请稍后再试');
+        return;
+      }
+      if (!resp.ok || data.ok === false) {
+        showError(data.message || 'API Key 无效或已禁用');
+        return;
+      }
+
+      const rangeLabel = RANGE_LABEL[data.range] || data.range || range;
+      document.getElementById('portal-meta').textContent =
+        'Key ' + (data.keyMask || '******') + ' · 范围 ' + rangeLabel + ' · 状态 ' + (data.status || 'active');
+
+      if (data.hint) {
+        hintEl.textContent = data.hint;
+        hintEl.classList.add('show');
+      } else {
+        hintEl.textContent = '';
+        hintEl.classList.remove('show');
+      }
+
+      setNum('stat-requests', data.requestCount);
+      document.getElementById('stat-requests-sub').textContent =
+        data.allLogCount != null ? ('库中关联日志共 ' + full(data.allLogCount) + ' 条') : '';
+      document.getElementById('stat-success').textContent = pct(data.successRate);
+      setNum('stat-prompt', data.promptTokens);
+      setNum('stat-completion', data.completionTokens);
+      setNum('stat-total', data.totalTokens);
+      setNum('stat-rpm', data.rpm);
+      setNum('stat-tpm', data.tpm);
+      document.getElementById('stat-avg').textContent =
+        (data.avgRpm == null ? '-' : Number(data.avgRpm).toFixed(2)) +
+        ' / ' +
+        (data.avgTpm == null ? '-' : compact(data.avgTpm));
+      document.getElementById('stat-avg').title =
+        'avgRpm=' + (data.avgRpm ?? '-') + ', avgTpm=' + full(data.avgTpm);
+
+      if (data.unlimited) {
+        document.getElementById('stat-balance').textContent =
+          '不限额 · 已用 ' + compact(data.usedToken);
+        document.getElementById('stat-balance').title = '已用 ' + full(data.usedToken) + ' tokens';
+      } else {
+        document.getElementById('stat-balance').textContent =
+          '剩余 ' + compact(data.remainingToken) + ' / 总额 ' + compact(data.quotaToken) +
+          ' · 已用 ' + compact(data.usedToken);
+        document.getElementById('stat-balance').title =
+          '剩余 ' + full(data.remainingToken) + ' / 总额 ' + full(data.quotaToken) +
+          ' · 已用 ' + full(data.usedToken);
+      }
+      document.getElementById('stat-balance-sub').textContent =
+        '累计字段 app_user.used_token；与上方区间日志 Token 可能不一致';
+
+      resultEl.classList.add('show');
+    } catch (err) {
+      showError('网络异常，请稍后重试');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '查询';
+    }
+  });
+})();
+</script>
+</body>
+</html>

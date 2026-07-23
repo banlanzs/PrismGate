@@ -1,6 +1,7 @@
 package com.banlan.prismgate.gateway.filter;
 
 import com.banlan.prismgate.gateway.exception.ErrorResponse;
+import com.banlan.prismgate.gateway.resilience.SettingService;
 import com.banlan.prismgate.infra.entity.AppUser;
 import com.banlan.prismgate.infra.mapper.AppUserMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -22,6 +23,8 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -42,6 +45,7 @@ public class AuthFilter implements WebFilter {
 
     private final AppUserMapper appUserMapper;
     private final ObjectMapper objectMapper;
+    private final SettingService settingService;
 
     private static final String BEARER = "Bearer ";
     public static final String USER_ID_ATTR = "userId";
@@ -50,12 +54,12 @@ public class AuthFilter implements WebFilter {
     // Knife4j / springdoc / 管理后台 UI 白名单
     private static final Set<String> WHITELIST_PREFIX = Set.of(
             "/swagger-ui", "/v3/api-docs", "/doc.html", "/webjars/", "/favicon.ico", "/favicon.png",
-            "/admin/ui", "/css/", "/js/", "/login", "/setup"
+            "/admin/ui", "/css/", "/js/", "/login", "/setup", "/portal"
     );
 
     /** apiKey -> Optional<AppUser>；empty 表示确认无效（也缓存以防枚举打 DB）。 */
     private final Cache<String, Optional<AppUser>> userCache = Caffeine.newBuilder()
-            .maximumSize(2_000)
+            .maximumSize(500)
             .expireAfterWrite(Duration.ofSeconds(30))
             .build();
 
@@ -69,6 +73,11 @@ public class AuthFilter implements WebFilter {
             if (path.startsWith(p)) {
                 return chain.filter(exchange);
             }
+        }
+        // UA 黑名单检查（API 路径，白名单之后）
+        if (isUaBlocked(exchange)) {
+            return writeError(exchange, HttpStatus.FORBIDDEN, "ua_blocked",
+                    "user agent not allowed");
         }
         String apiKey = extractApiKey(exchange);
         if (apiKey == null) {
@@ -127,6 +136,20 @@ public class AuthFilter implements WebFilter {
                 || path.startsWith("/prices") || path.startsWith("/settings") || "/logout".equals(path) || path.startsWith("/api/");
     }
 
+    /** 检查 User-Agent 是否在黑名单中。黑名单为逗号分隔的 UA 前缀列表。 */
+    private boolean isUaBlocked(ServerWebExchange exchange) {
+        if (!settingService.getBool("ua_blocklist_enabled", false)) return false;
+        String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
+        if (ua == null || ua.isBlank()) return false;
+        String list = settingService.get("ua_blocklist", "");
+        if (list.isBlank()) return false;
+        String lowerUa = ua.toLowerCase();
+        return Arrays.stream(list.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .anyMatch(prefix -> lowerUa.contains(prefix.toLowerCase()));
+    }
+
     private String extractApiKey(ServerWebExchange exchange) {
         String auth = exchange.getRequest().getHeaders().getFirst("Authorization");
         if (auth != null && auth.startsWith(BEARER)) {
@@ -159,3 +182,4 @@ public class AuthFilter implements WebFilter {
         }
     }
 }
+

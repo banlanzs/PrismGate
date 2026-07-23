@@ -393,20 +393,23 @@ public class AdminService {
     }
 
     /**
-     * 解析渠道可用 Key: 优先 channel.apiKey fallback, 否则取 channel_key 表首个启用/任意 key.
+     * 解析渠道可用 Key: 与运行时 KeySelector 一致 — 优先 channel_key 池，空池才 fallback channel.apiKey。
+     * 避免「Key 池已换新 Key，但 channel.apiKey 仍是旧值」导致拉取模型 401。
      */
     private String resolveAnyKeyValue(Long channelId) {
-        Channel channel = channelMapper.selectById(channelId);
-        if (channel != null && channel.getApiKey() != null && !channel.getApiKey().isBlank()) {
-            return channel.getApiKey();
-        }
         List<ChannelKey> enabled = channelKeyService.listEnabled(channelId);
-        if (!enabled.isEmpty() && enabled.get(0).getKeyValue() != null) {
+        if (!enabled.isEmpty() && enabled.get(0).getKeyValue() != null
+                && !enabled.get(0).getKeyValue().isBlank()) {
             return enabled.get(0).getKeyValue();
         }
         List<ChannelKey> all = channelKeyService.listByChannel(channelId);
-        if (!all.isEmpty() && all.get(0).getKeyValue() != null) {
+        if (!all.isEmpty() && all.get(0).getKeyValue() != null
+                && !all.get(0).getKeyValue().isBlank()) {
             return all.get(0).getKeyValue();
+        }
+        Channel channel = channelMapper.selectById(channelId);
+        if (channel != null && channel.getApiKey() != null && !channel.getApiKey().isBlank()) {
+            return channel.getApiKey();
         }
         return null;
     }
@@ -791,6 +794,28 @@ public class AdminService {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
+    /** 按 15 分钟聚合（内存分组，支持 range 过滤）。 */
+    public Mono<List<UsageAggregate>> aggregateByQuarterHour(String range) {
+        return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
+                        .ge(UsageLog::getCreatedAt, parseRangeSince(range))).stream()
+                .filter(log -> log.getCreatedAt() != null)
+                .collect(Collectors.groupingBy(log -> {
+                    var zoned = log.getCreatedAt().atOffset(ZoneOffset.UTC)
+                            .withOffsetSameInstant(ZoneOffset.ofHours(8)).toLocalDateTime();
+                    int minute = (zoned.getMinute() / 15) * 15;
+                    return String.format("%04d-%02d-%02d %02d:%02d",
+                            zoned.getYear(), zoned.getMonthValue(), zoned.getDayOfMonth(),
+                            zoned.getHour(), minute);
+                })).entrySet().stream().map(entry -> {
+                    List<UsageLog> values = entry.getValue();
+                    long count = values.size();
+                    long tokens = values.stream().mapToLong(log -> java.util.Objects.requireNonNullElse(log.getTotalTokens(), 0L)).sum();
+                    long success = values.stream().filter(log -> java.util.Objects.equals(log.getStatus(), 1)).count();
+                    return new UsageAggregate(entry.getKey(), count, 0L, 0L, tokens, success, 0L);
+                }).sorted(java.util.Comparator.comparing(UsageAggregate::getGroupKey)).toList())
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
     /** 按小时聚合（内存分组，支持 range 过滤）。 */
     public Mono<List<UsageAggregate>> aggregateByHour(String range) {
         return Mono.fromCallable(() -> usageLogMapper.selectList(new LambdaQueryWrapper<UsageLog>()
@@ -1123,7 +1148,10 @@ public class AdminService {
                     "backup_export_logs",
                     "backup_export_settings",
                     "backup_export_tokens",
-                    "backup_mask_secrets"
+                    "backup_mask_secrets",
+                    "ua_blocklist_enabled",
+                    "ua_blocklist",
+                    "concurrency_max"
             );
             boolean proxyChanged = false;
             for (Map.Entry<String, String> e : updates.entrySet()) {

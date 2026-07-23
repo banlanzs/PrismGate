@@ -1,6 +1,7 @@
 package com.banlan.prismgate.core.service;
 
 import com.banlan.prismgate.gateway.resilience.CacheKeyBuilder;
+import com.banlan.prismgate.gateway.resilience.ConcurrencyGuard;
 import com.banlan.prismgate.core.codec.CodecRegistry;
 import com.banlan.prismgate.core.codec.RequestCodec;
 import com.banlan.prismgate.core.codec.ResponseCodec;
@@ -77,6 +78,7 @@ public class ChatService {
     private final ChannelMetricsService channelMetrics;
     private final ChannelKeyService keyService;
     private final KeySelector keySelector;
+    private final ConcurrencyGuard concurrencyGuard;
 
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {};
@@ -110,6 +112,7 @@ public class ChatService {
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp, HttpHeaders clientHeaders,
                                       String logSource) {
+        if (!concurrencyGuard.tryAcquire()) return concurrencyGuard.exceeded();
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         String traceId = extractTraceId(clientHeaders);
@@ -123,7 +126,8 @@ public class ChatService {
                                             .flatMap(logId -> tryNonStreamChannels(
                                                     ingressProto, candidates, 0, logId, startNano, userId,
                                                     userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null, traceId));
-                                })));
+                                })))
+                .doFinally(sig -> concurrencyGuard.release());
     }
 
     /**
@@ -263,6 +267,7 @@ public class ChatService {
     public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
                                                      String userAgent, String clientIp, HttpHeaders clientHeaders,
                                                      String logSource) {
+        if (!concurrencyGuard.tryAcquire()) return Flux.error(concurrencyGuard.exceededException());
         long startNano = System.nanoTime();
         String gatewayModel = parseGatewayModel(rawBody);
         String traceId = extractTraceId(clientHeaders);
@@ -276,7 +281,8 @@ public class ChatService {
                                             .flatMapMany(logId -> tryStreamChannels(
                                                     ingressProto, candidates, 0, logId, startNano, userId,
                                                     userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null, traceId));
-                                })));
+                                })))
+                .doFinally(sig -> concurrencyGuard.release());
     }
 
     /**

@@ -165,6 +165,7 @@
 <script th:inline="javascript">
     const byDay = /*[[${byDay}]]*/ [];
     const byHour = /*[[${byHour}]]*/ [];
+    const byQuarter = /*[[${byQuarter}]]*/ [];
     const successRate = /*[[${successRate}]]*/ 0;
 
     /* ===== 渠道用量排行排序 ===== */
@@ -218,19 +219,20 @@
     })();
 
     document.addEventListener('app:ready', () => {
-        // 优先用小时粒度（单日有明细），无小时数据时退回天
-        const useHour = byHour && byHour.length > 0;
-        const series = useHour ? byHour : byDay;
+        // 优先用 15 分钟粒度（实时），无则回退小时，再回退天
+        const hasQuarter = byQuarter && byQuarter.length > 0;
+        const hasHour = byHour && byHour.length > 0;
+        const series = hasQuarter ? byQuarter : (hasHour ? byHour : byDay);
         function shortLabel(key) {
             if (!key) return '?';
-            if (key.includes(' ')) return key.slice(11, 16);
-            return key.slice(5);
+            if (key.includes(' ')) return key.slice(11, 16); // HH:MM
+            return key.slice(5); // MM-DD
         }
         const labels = series.map(d => shortLabel(d.groupKey));
         const counts = series.map(d => d.requestCount || 0);
         const tokens = series.map(d => d.totalTokens || 0);
         const successes = series.map(d => d.successCount || 0);
-        const gran = useHour ? '按小时' : '按天';
+        const gran = hasQuarter ? '15分钟' : (hasHour ? '按小时' : '按天');
 
         const trendTarget = document.querySelector('[data-chart=trend]');
         const trendTitle = document.querySelector('[data-tab-group=trend]').previousElementSibling;
@@ -267,11 +269,19 @@
                 const logs = data.logs || [];
                 const nameMap = data.channelNameMap || {};
                 stream.innerHTML = logs.map(log => {
-                    const ok = log.status === 1;
+                    const status = log.status;
+                    const ok = status === 1;
+                    const processing = status === 2;
                     const t = fmtTime(log.createdAt);
+                    let statusHtml;
+                    if (processing) {
+                        statusHtml = '<span class="log-status warn">···</span>';
+                    } else {
+                        statusHtml = '<span class="log-status ' + (ok ? 'ok' : 'err') + '">' + (ok ? '200' : 'ERR') + '</span>';
+                    }
                     return '<div class="log-row">' +
                         '<span class="log-time">' + t + '</span>' +
-                        '<span class="log-status ' + (ok ? 'ok' : 'err') + '">' + (ok ? '200' : 'ERR') + '</span>' +
+                        statusHtml +
                         '<span class="log-model">' + esc(log.gatewayModel || '-') + '</span>' +
                         '<span style="color:var(--muted)">' + (log.latencyMs != null ? log.latencyMs + 'ms' : '-') + '</span>' +
                         '<span class="log-path">' + esc(nameMap[String(log.channelId)] || '') + '</span>' +

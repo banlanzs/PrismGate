@@ -38,9 +38,27 @@ public class LogCleanupScheduler {
             if (deleted > 0) {
                 log.info("调试日志未启用，启动时清空历史调试日志 {} 条", deleted);
             }
-            return;
+        } else {
+            cleanupDebugLogs();
         }
-        cleanupDebugLogs();
+        cleanupZombieUsageLogs();
+    }
+
+    /** 启动时清理僵尸日志: 网关重启/崩溃时未完成的 status=2 记录标记为失败. */
+    void cleanupZombieUsageLogs() {
+        LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5);
+        var zombies = usageLogMapper.selectList(
+                new LambdaQueryWrapper<UsageLog>()
+                        .eq(UsageLog::getStatus, 2)
+                        .lt(UsageLog::getCreatedAt, cutoff));
+        if (zombies.isEmpty()) return;
+        for (UsageLog z : zombies) {
+            z.setStatus(0);
+            z.setStatusCode(503);
+            z.setMessage("gateway restart: request was not completed");
+            usageLogMapper.updateById(z);
+        }
+        log.info("启动时清理僵尸处理中日志 {} 条 (status=2 → 503)", zombies.size());
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
@@ -48,6 +66,7 @@ public class LogCleanupScheduler {
         cleanupExpiredUsageLogs();
         cleanupUsageLogsByInterval();
         cleanupDebugLogs();
+        cleanupZombieUsageLogs();
     }
 
     private void cleanupExpiredUsageLogs() {

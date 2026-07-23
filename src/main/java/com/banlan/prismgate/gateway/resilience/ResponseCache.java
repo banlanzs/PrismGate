@@ -18,7 +18,7 @@ import java.time.Duration;
 public class ResponseCache {
 
     /** 测试与诊断可对照的权重上限. */
-    static final long MAX_CACHE_WEIGHT = 32L * 1024 * 1024;
+    static final long MAX_CACHE_WEIGHT = 16L * 1024 * 1024;
 
     private final Cache<String, UnifiedChatResponse> cache = Caffeine
             .<String, UnifiedChatResponse>newBuilder()

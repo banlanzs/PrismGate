@@ -14,8 +14,8 @@ spring:
       # Docker/MySQL 会话若回落到非 UTF-8 客户端字符集，中文渠道名会在 insert/update 时触发
       # Incorrect string value。这里在每个新连接建好后强制 SET NAMES utf8mb4，避免依赖驱动协商。
       connection-init-sql: SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci
-      maximum-pool-size: 10
-      minimum-idle: 2
+      maximum-pool-size: 5
+      minimum-idle: 1
       idle-timeout: 60000
       connection-timeout: 5000
   flyway:
@@ -40,6 +40,8 @@ spring:
 ratelimit:
   max-requests: 60        # 每用户每分钟最大请求数
   window-seconds: 60
+  # 并发限制（区别于 RPM）：同时允许多少请求在处理中
+  concurrency-max: 50
 
 # Admin UI Basic Auth：两者均设置时启用，留空则本地演示放行
 # 生产部署请注入环境变量 ADMIN_USER / ADMIN_PASSWORD

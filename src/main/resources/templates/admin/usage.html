@@ -49,7 +49,8 @@
                     <div class="card-header">
                         <h3 id="usage-requests-title">请求趋势 · 按小时</h3>
                         <div class="tabs" data-tab-group="usage-granularity">
-                            <button class="tab active" data-tab="hour">按小时</button>
+                            <button class="tab active" data-tab="quarter">15分钟</button>
+                            <button class="tab" data-tab="hour">按小时</button>
                             <button class="tab" data-tab="day">按天</button>
                         </div>
                     </div>
@@ -115,6 +116,7 @@
     /* ===== 服务端数据（全局） ===== */
     var byDay = /*[[${byDay}]]*/ [];
     var byHour = /*[[${byHour}]]*/ [];
+    var byQuarter = /*[[${byQuarter}]]*/ [];
     var byModel = /*[[${byModel}]]*/ [];
     var byChannel = /*[[${byChannel}]]*/ [];
     var channelNameMap = /*[[${channelNameByGroupKey}]]*/ {};
@@ -242,12 +244,12 @@
             return key.slice(5);
         }
         function renderGranularity(mode) {
-            const data = mode === 'hour' ? byHour : byDay;
+            const data = mode === 'quarter' ? byQuarter : (mode === 'hour' ? byHour : byDay);
             const labels = data.map(d => shortLabel(d.groupKey));
             const counts = data.map(d => d.requestCount || 0);
             const successes = data.map(d => d.successCount || 0);
             const tokens = data.map(d => d.totalTokens || 0);
-            const suffix = mode === 'hour' ? '按小时' : '按天';
+            const suffix = mode === 'quarter' ? '15分钟' : (mode === 'hour' ? '按小时' : '按天');
             document.getElementById('usage-requests-title').textContent = '请求趋势 · ' + suffix;
             document.getElementById('usage-tokens-title').textContent = 'Token 消耗 · ' + suffix;
             if (labels.length === 0) return;
@@ -262,7 +264,7 @@
                 xLabels: labels, area: true, fmtY: GW.fmt
             });
         }
-        renderGranularity('hour');
+        renderGranularity('quarter');
         document.querySelectorAll('[data-tab-group=usage-granularity] .tab').forEach(tab => {
             tab.addEventListener('click', () => {
                 document.querySelectorAll('[data-tab-group=usage-granularity] .tab').forEach(t => t.classList.remove('active'));

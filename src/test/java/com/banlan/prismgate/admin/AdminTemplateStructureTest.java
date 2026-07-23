@@ -123,6 +123,10 @@ class AdminTemplateStructureTest {
         assertThat(html).contains("max=\"1000000000000\"");
         assertThat(html).contains("id=\"createUnlimitedQuota\"");
         assertThat(html).contains("id=\"edit-user-modal\"");
+        assertThat(html).contains("id=\"createChannelScope\"");
+        assertThat(html).contains("id=\"createModelScope\"");
+        assertThat(html).contains("form.action = '/users/' + button.dataset.id");
+        assertThat(html).doesNotContain("form.action = '/tokens/'");
         assertThat(html).contains("编辑");
     }
 

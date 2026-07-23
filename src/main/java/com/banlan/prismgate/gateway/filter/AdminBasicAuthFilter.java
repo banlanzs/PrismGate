@@ -17,7 +17,7 @@ public class AdminBasicAuthFilter implements WebFilter {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String path = exchange.getRequest().getURI().getPath();
-        if (!isConsolePath(path) || "/login".equals(path) || "/setup".equals(path)) return chain.filter(exchange);
+        if (!isConsolePath(path) || "/login".equals(path) || "/setup".equals(path) || path.startsWith("/portal")) return chain.filter(exchange);
         return exchange.getSession().flatMap(session -> {
             if (Boolean.TRUE.equals(session.getAttributes().get(SESSION_KEY))) return chain.filter(exchange);
             if (path.startsWith("/api/")) {
@@ -37,3 +37,4 @@ public class AdminBasicAuthFilter implements WebFilter {
                 || path.startsWith("/prices") || path.startsWith("/settings") || "/logout".equals(path) || path.startsWith("/api/");
     }
 }
+

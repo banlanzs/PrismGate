@@ -125,7 +125,7 @@
                         <h3>新建令牌</h3>
                         <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
                     </div>
-                    <form method="post" action="/users" onsubmit="prepareQuota('create')">
+                    <form method="post" action="/users" onsubmit="prepareQuota('create'); persistScope('create')">
                         <div class="modal-body">
                             <div class="form-field">
                                 <label>用户名 <span style="color:var(--danger)">*</span></label>
@@ -135,6 +135,18 @@
                                 <label>API Key</label>
                                 <input type="text" name="apiKey" placeholder="留空自动生成 sk-UUID">
                                 <div class="help">留空将自动生成以 sk- 开头的密钥</div>
+                            </div>
+                            <input type="hidden" name="allowedChannelIds" id="createAllowedChannelIds" value="[]">
+                            <input type="hidden" name="allowedModels" id="createAllowedModels" value="[]">
+                            <div class="form-field">
+                                <label>可用渠道</label>
+                                <div id="createChannelScope" style="max-height:120px;overflow:auto;border:1px solid var(--border);padding:8px;border-radius:6px"></div>
+                                <div class="help">不勾选表示不限制渠道</div>
+                            </div>
+                            <div class="form-field">
+                                <label>可用模型</label>
+                                <div id="createModelScope" style="max-height:120px;overflow:auto;border:1px solid var(--border);padding:8px;border-radius:6px"></div>
+                                <div class="help">不勾选表示不限制模型</div>
                             </div>
                             <div class="grid-2">
                                 <div class="form-field">
@@ -173,14 +185,14 @@
                         <h3>编辑令牌</h3>
                         <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
                     </div>
-                    <form method="post" id="editUserForm" onsubmit="prepareQuota('edit'); persistScope()">
+                    <form method="post" id="editUserForm" onsubmit="prepareQuota('edit'); persistScope('edit')">
                         <div class="modal-body">
                             <div class="form-field">
                                 <label>用户名 <span style="color:var(--danger)">*</span></label>
                                 <input type="text" name="username" id="editUsername" required>
                             </div>
-                            <input type="hidden" name="allowedChannelIds" id="editAllowedChannelIds">
-                            <input type="hidden" name="allowedModels" id="editAllowedModels">
+                            <input type="hidden" name="allowedChannelIds" id="editAllowedChannelIds" value="[]">
+                            <input type="hidden" name="allowedModels" id="editAllowedModels" value="[]">
                             <div class="form-field">
                                 <label>可用渠道</label>
                                 <div id="editChannelScope" style="max-height:120px;overflow:auto;border:1px solid var(--border);padding:8px;border-radius:6px"></div>
@@ -190,7 +202,8 @@
                                 <label>可用模型</label>
                                 <div id="editModelScope" style="max-height:120px;overflow:auto;border:1px solid var(--border);padding:8px;border-radius:6px"></div>
                                 <div class="help">不勾选表示不限制模型</div>
-                            </div>                            <div class="grid-2">
+                            </div>
+                            <div class="grid-2">
                                 <div class="form-field">
                                     <label>配额 (Token)</label>
                                     <input type="number" name="quotaToken" id="editQuotaToken"
@@ -249,18 +262,36 @@
     const scopeChannels = /*[[${channels}]]*/ [];
     const scopeModels = /*[[${gatewayModels}]]*/ [];
     function parseScope(value) { try { return JSON.parse(value || '[]'); } catch (_) { return []; } }
-    function renderScope(containerId, values, selected, field) {
-        const selectedSet = new Set(selected.map(String));
-        document.getElementById(containerId).innerHTML = values.map(item => {
+    function renderScope(mode, selectedChannels, selectedModels) {
+        const prefix = mode === 'create' ? 'create' : 'edit';
+        const channelBox = document.getElementById(prefix + 'ChannelScope');
+        const modelBox = document.getElementById(prefix + 'ModelScope');
+        const channelSelected = new Set((selectedChannels || []).map(String));
+        const modelSelected = new Set((selectedModels || []).map(String));
+        channelBox.innerHTML = (scopeChannels || []).map(item => {
             const value = String(typeof item === 'object' ? item.id : item);
-            const label = typeof item === 'object' ? item.name + ' #' + item.id : item;
-            return '<label style="display:block;font-size:12px;margin:4px 0"><input type="checkbox" data-scope="' + field + '" value="' + value + '"' + (selectedSet.has(value) ? ' checked' : '') + '> ' + label + '</label>';
+            const label = typeof item === 'object' ? (item.name || value) + ' #' + value : item;
+            return '<label style="display:block;font-size:12px;margin:4px 0"><input type="checkbox" data-scope-mode="' + mode + '" data-scope="channel" value="' + value + '"' + (channelSelected.has(value) ? ' checked' : '') + '> ' + label + '</label>';
         }).join('') || '<span style="color:var(--muted);font-size:12px">暂无可选项</span>';
+        modelBox.innerHTML = (scopeModels || []).map(item => {
+            const value = String(typeof item === 'object' ? item.id : item);
+            const label = typeof item === 'object' ? (item.name || value) : item;
+            return '<label style="display:block;font-size:12px;margin:4px 0"><input type="checkbox" data-scope-mode="' + mode + '" data-scope="model" value="' + value + '"' + (modelSelected.has(value) ? ' checked' : '') + '> ' + label + '</label>';
+        }).join('') || '<span style="color:var(--muted);font-size:12px">暂无可选项</span>';
+        channelBox.querySelectorAll('input').forEach(el => el.addEventListener('change', () => persistScope(mode)));
+        modelBox.querySelectorAll('input').forEach(el => el.addEventListener('change', () => persistScope(mode)));
+        persistScope(mode);
     }
-    function persistScope() {
-        document.getElementById('editAllowedChannelIds').value = JSON.stringify(Array.from(document.querySelectorAll('[data-scope=channel]:checked')).map(el => Number(el.value)));
-        document.getElementById('editAllowedModels').value = JSON.stringify(Array.from(document.querySelectorAll('[data-scope=model]:checked')).map(el => el.value));
+    function persistScope(mode) {
+        const m = mode === 'create' ? 'create' : 'edit';
+        document.getElementById(m + 'AllowedChannelIds').value = JSON.stringify(
+            Array.from(document.querySelectorAll('[data-scope-mode="' + m + '"][data-scope=channel]:checked')).map(el => Number(el.value))
+        );
+        document.getElementById(m + 'AllowedModels').value = JSON.stringify(
+            Array.from(document.querySelectorAll('[data-scope-mode="' + m + '"][data-scope=model]:checked')).map(el => el.value)
+        );
     }
+    renderScope('create', [], []);
     /* ===== 批量操作 ===== */
     function checkedIds() {
         return Array.from(document.querySelectorAll('.user-check:checked')).map(cb => Number(cb.value));
@@ -336,10 +367,9 @@
 
     function openEditUser(button) {
         const quota = Number(button.dataset.quota || 0);
-        renderScope('editChannelScope', scopeChannels, parseScope(button.dataset.channelIds), 'channel');
-        renderScope('editModelScope', scopeModels, parseScope(button.dataset.models), 'model');
+        renderScope('edit', parseScope(button.dataset.channelIds), parseScope(button.dataset.models));
         const form = document.getElementById('editUserForm');
-        form.action = '/tokens/' + button.dataset.id;
+        form.action = '/users/' + button.dataset.id;
         document.getElementById('editUsername').value = button.dataset.username || '';
         document.getElementById('editUserStatus').value = button.dataset.status || '1';
         const quotaInput = document.getElementById('editQuotaToken');
@@ -350,8 +380,6 @@
         quotaInput.readOnly = quota <= 0;
         if (quota <= 0) quotaInput.removeAttribute('min');
         else quotaInput.min = '1';
-        persistScope();
-        document.querySelectorAll('[data-scope]').forEach(el => el.addEventListener('change', persistScope));
         GW.openOverlay('#edit-user-modal');
     }
 </script>

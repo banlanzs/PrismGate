@@ -102,6 +102,37 @@
 
             <div class="card" style="max-width:640px;margin-top:20px">
                 <div class="card-header">
+                    <h3>客户端访问控制</h3>
+                    <span class="badge" id="uaBlockStatusBadge"><span class="dot"></span><span id="uaBlockStatusText">加载中</span></span>
+                </div>
+                <div style="padding:20px">
+                    <div class="form-field" style="margin-bottom:20px">
+                        <label style="display:flex;align-items:center;gap:12px;cursor:pointer">
+                            <input type="checkbox" id="uaBlocklistEnabled" style="width:18px;height:18px;accent-color:var(--accent)">
+                            <div>
+                                <div style="font-weight:500">启用客户端黑名单</div>
+                                <div style="font-size:12px;color:var(--muted);margin-top:2px">
+                                    启用后，黑名单中的 User-Agent 将无法访问 API。
+                                </div>
+                            </div>
+                        </label>
+                    </div>
+                    <div class="form-field">
+                        <label style="font-size:13px;font-weight:500">黑名单（逗号分隔的 UA 前缀）</label>
+                        <div style="margin-top:6px">
+                            <input type="text" id="uaBlocklist" placeholder="claude-cli, Codex Desktop, opencode, codex-tui"
+                                   style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                            <div style="font-size:12px;color:var(--muted);margin-top:6px">
+                                以逗号分隔的 User-Agent 前缀，匹配任一即拒绝。例如 claude-cli, Codex Desktop, opencode。
+                                区分大小写？不区分。
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="max-width:640px;margin-top:20px">
+                <div class="card-header">
                     <h3>数据导出</h3>
                     <span class="badge disabled"><span class="dot"></span>JSON</span>
                 </div>
@@ -167,6 +198,10 @@
     const debugStatusBadge = document.getElementById('debugStatusBadge');
     const proxyStatusText = document.getElementById('proxyStatusText');
     const proxyStatusBadge = document.getElementById('proxyStatusBadge');
+    const uaBlocklistEnabled = document.getElementById('uaBlocklistEnabled');
+    const uaBlocklist = document.getElementById('uaBlocklist');
+    const uaBlockStatusText = document.getElementById('uaBlockStatusText');
+    const uaBlockStatusBadge = document.getElementById('uaBlockStatusBadge');
 
     function updateDebugBadge(enabled) {
         debugStatusText.textContent = enabled ? '已启用' : '已关闭';
@@ -176,6 +211,11 @@
     function updateProxyBadge(enabled) {
         proxyStatusText.textContent = enabled ? '已启用' : '已关闭';
         proxyStatusBadge.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
+    }
+
+    function updateUaBlockBadge(enabled) {
+        uaBlockStatusText.textContent = enabled ? '已启用' : '已关闭';
+        uaBlockStatusBadge.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
     }
 
     function syncProxyUrlVisibility() {
@@ -292,6 +332,12 @@
             proxyUrl.value = data.proxy_url || '';
             updateProxyBadge(mode !== 'none');
             syncProxyUrlVisibility();
+
+            const uaEnabled = data.ua_blocklist_enabled === 'true' || data.ua_blocklist_enabled === '1';
+            uaBlocklistEnabled.checked = uaEnabled;
+            uaBlocklist.value = data.ua_blocklist || '';
+            updateUaBlockBadge(uaEnabled);
+
             document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
             document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';
             document.getElementById('exportSettings').checked = data.backup_export_settings === 'true';
@@ -314,6 +360,8 @@
                 request_log_clear_interval_days: String(Math.min(30, Math.max(1, parseInt(requestLogRetention.value, 10) || 30))),
                 proxy_mode: proxyMode.value,
                 proxy_url: proxyUrl.value.trim(),
+                ua_blocklist_enabled: uaBlocklistEnabled.checked ? 'true' : 'false',
+                ua_blocklist: uaBlocklist.value.trim(),
                 backup_export_channels: String(document.getElementById('exportChannels').checked),
                 backup_export_logs: String(document.getElementById('exportLogs').checked),
                 backup_export_settings: String(document.getElementById('exportSettings').checked),
@@ -337,6 +385,12 @@
             proxyUrl.value = data.proxy_url || '';
             updateProxyBadge(mode !== 'none');
             syncProxyUrlVisibility();
+
+            const uaEnabled2 = data.ua_blocklist_enabled === 'true' || data.ua_blocklist_enabled === '1';
+            uaBlocklistEnabled.checked = uaEnabled2;
+            uaBlocklist.value = data.ua_blocklist || '';
+            updateUaBlockBadge(uaEnabled2);
+
             document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
             document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';
             document.getElementById('exportSettings').checked = data.backup_export_settings === 'true';

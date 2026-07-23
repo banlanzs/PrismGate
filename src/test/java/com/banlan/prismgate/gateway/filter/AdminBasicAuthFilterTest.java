@@ -54,4 +54,17 @@ class AdminBasicAuthFilterTest {
             assertThat(exchange.getResponse().getHeaders().getLocation()).hasPath("/login");
         }
     }
+
+    @Test void portal_isPublicWithoutAdminSession() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/portal").build());
+        WebFilterChain chain = mock(WebFilterChain.class); when(chain.filter(exchange)).thenReturn(Mono.empty());
+        filter.filter(exchange, chain).block(); verify(chain).filter(exchange);
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test void portalApi_isPublicWithoutAdminSession() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/portal/api/status").build());
+        WebFilterChain chain = mock(WebFilterChain.class); when(chain.filter(exchange)).thenReturn(Mono.empty());
+        filter.filter(exchange, chain).block(); verify(chain).filter(exchange);
+    }
 }

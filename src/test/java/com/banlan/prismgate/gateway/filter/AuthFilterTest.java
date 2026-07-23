@@ -80,4 +80,19 @@ class AuthFilterTest {
             verify(chain).filter(exchange);
         }
     }
+
+    @Test
+    void portal_skipsApiKeyAuthentication() {
+        AppUserMapper mapper = mock(AppUserMapper.class);
+        AuthFilter filter = new AuthFilter(mapper, new ObjectMapper());
+        WebFilterChain chain = mock(WebFilterChain.class);
+        when(chain.filter(any())).thenReturn(Mono.empty());
+
+        for (String path : new String[]{"/portal", "/portal/api/status"}) {
+            MockServerWebExchange exchange = MockServerWebExchange.from(
+                    MockServerHttpRequest.get(path).build());
+            filter.filter(exchange, chain).block();
+            verify(chain).filter(exchange);
+        }
+    }
 }

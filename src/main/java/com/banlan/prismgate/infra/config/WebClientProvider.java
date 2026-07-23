@@ -35,10 +35,10 @@ public class WebClientProvider {
 
     private final SettingService settingService;
     private final ConnectionProvider connectionProvider = ConnectionProvider.builder("upstream")
-            .maxConnections(100)
-            .pendingAcquireMaxCount(200)
+            .maxConnections(30)
+            .pendingAcquireMaxCount(50)
             .pendingAcquireTimeout(Duration.ofSeconds(30))
-            .maxIdleTime(Duration.ofSeconds(30))
+            .maxIdleTime(Duration.ofSeconds(20))
             .maxLifeTime(Duration.ofMinutes(10))
             .evictInBackground(Duration.ofSeconds(30))
             .lifo()

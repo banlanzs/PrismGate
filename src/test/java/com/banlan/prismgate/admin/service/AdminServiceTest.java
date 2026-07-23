@@ -297,17 +297,22 @@ class AdminServiceTest {
     }
 
     @Test
-    void fetchUpstreamModels_usesSavedKeyWhenEditingWithBlankKey() {
+    void fetchUpstreamModels_prefersKeyPoolOverStaleChannelApiKey() {
         ChannelMapper channelMapper = mock(ChannelMapper.class);
         Channel saved = new Channel();
-        saved.setApiKey("saved-key");
+        saved.setApiKey("stale-fallback-key");
         when(channelMapper.selectById(12L)).thenReturn(saved);
+        ChannelKeyService keyService = mock(ChannelKeyService.class);
+        com.banlan.prismgate.infra.entity.ChannelKey poolKey =
+                new com.banlan.prismgate.infra.entity.ChannelKey();
+        poolKey.setKeyValue("fresh-pool-key");
+        when(keyService.listEnabled(12L)).thenReturn(List.of(poolKey));
         AtomicReference<String> usedKey = new AtomicReference<>();
         AdminService service = new AdminService(
                 channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
                 mock(SettingService.class), mock(WebClient.class), null,
-                mock(ChannelKeyMapper.class), mock(ChannelKeyService.class)) {
+                mock(ChannelKeyMapper.class), keyService) {
             @Override
             public reactor.core.publisher.Mono<List<String>> fetchUpstreamModels(
                     String baseUrl, String apiKey, String protocol, String modelsPath) {
@@ -320,6 +325,33 @@ class AdminServiceTest {
                 12L, "https://api.longcat.chat/anthropic", "", "ANTHROPIC").block();
 
         assertThat(result).containsExactly("LongCat-2.0");
+        assertThat(usedKey.get()).isEqualTo("fresh-pool-key");
+    }
+
+    @Test
+    void fetchUpstreamModels_fallsBackToChannelApiKeyWhenPoolEmpty() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        Channel saved = new Channel();
+        saved.setApiKey("saved-key");
+        when(channelMapper.selectById(12L)).thenReturn(saved);
+        ChannelKeyService keyService = mock(ChannelKeyService.class);
+        when(keyService.listEnabled(12L)).thenReturn(List.of());
+        when(keyService.listByChannel(12L)).thenReturn(List.of());
+        AtomicReference<String> usedKey = new AtomicReference<>();
+        AdminService service = new AdminService(
+                channelMapper, mock(ModelMappingMapper.class), mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class), null,
+                mock(ChannelKeyMapper.class), keyService) {
+            @Override
+            public reactor.core.publisher.Mono<List<String>> fetchUpstreamModels(
+                    String baseUrl, String apiKey, String protocol, String modelsPath) {
+                usedKey.set(apiKey);
+                return reactor.core.publisher.Mono.just(List.of("m1"));
+            }
+        };
+
+        service.fetchUpstreamModels(12L, "https://api.example.com", "", "OPENAI_CHAT").block();
         assertThat(usedKey.get()).isEqualTo("saved-key");
     }
 
