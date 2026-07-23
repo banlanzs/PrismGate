@@ -2,21 +2,27 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /app
 
+# 1 核/小主机：限制构建期 JVM 可见 CPU，避免 mvn/javac/jlink 把宿主打满
+ENV MAVEN_OPTS="-XX:ActiveProcessorCount=1 -Xmx1024m" \
+    JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=1"
+
 COPY docker/maven-settings.xml /root/.m2/settings.xml
 
 COPY pom.xml .
 
 COPY src/main ./src/main
+# -T 1：单线程 reactor；不并行模块编译，拉长总时间但压峰值 CPU
 RUN --mount=type=cache,target=/root/.m2/repository \
-    mvn -B -q package -Dmaven.test.skip=true
+    mvn -B -q -T 1 package -Dmaven.test.skip=true
 RUN java -Djarmode=tools -jar target/*.jar extract \
         --layers --launcher --destination /layers
+# compress=1 比 2 省大量 CPU；镜像略大可接受
 RUN "$JAVA_HOME/bin/jlink" \
         --add-modules java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.crypto.ec,jdk.unsupported \
         --strip-debug \
         --no-man-pages \
         --no-header-files \
-        --compress=2 \
+        --compress=1 \
         --output /opt/jre
 
 FROM debian:bookworm-slim

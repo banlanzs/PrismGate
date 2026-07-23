@@ -435,9 +435,7 @@
                     ${modelChanged ? `<div class="log-model-upstream" title="${escapeHtml(log.upstreamModel)}">→ ${escapeHtml(log.upstreamModel)}</div>` : ''}
                 </td>`,
                 protocol: `<td data-log-column="protocol" style="font-size:12px">
-                    <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.ingressProtocol || '-')}</span>
-                    <span style="color:var(--muted);font-size:10px">→</span>
-                    <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px">${escapeHtml(log.egressProtocol || '-')}</span>
+                    <span class="badge healthy" style="font-family:var(--font-mono);font-size:10px;padding:1px 5px" title="入口协议（客户端 API 格式）">${escapeHtml(log.ingressProtocol || '-')}</span>
                 </td>`,
                 latency: `<td data-log-column="latency" class="latency-stat">
                     <div class="latency-stat-main" style="color:${latencyColor(log.latencyMs)}">总：${fmtSeconds(log.latencyMs)}</div>
@@ -495,7 +493,8 @@
                 <div><span style="color:var(--muted)">渠道</span><div style="margin-top:4px">${escapeHtml(ch)}</div></div>
                 <div><span style="color:var(--muted)">网关模型</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.gatewayModel || '-')}</div></div>
                 <div><span style="color:var(--muted)">上游模型</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.upstreamModel || '-')}</div></div>
-                <div><span style="color:var(--muted)">协议</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.ingressProtocol || '-')} → ${escapeHtml(log.egressProtocol || '-')}</div></div>
+                <div><span style="color:var(--muted)">入口协议</span><div style="margin-top:4px;font-family:var(--font-mono)">${escapeHtml(log.ingressProtocol || '-')}</div></div>
+                <div><span style="color:var(--muted)">出口协议</span><div style="margin-top:4px;font-family:var(--font-mono);color:var(--muted)">${escapeHtml(log.egressProtocol || '-')}</div></div>
                 <div><span style="color:var(--muted)">流式</span><div style="margin-top:4px">${log.isStreaming === 1 ? '是' : '否'}</div></div>
                 <div><span style="color:var(--muted)">Token</span><div class="token-stat" style="margin-top:4px"><div class="token-stat-main">总计：${fmtTokens(totalTokens)}</div><div class="token-stat-sub">输入：${fmtTokens(promptTokens)} | 输出：${fmtTokens(completionTokens)}</div></div></div>
                 <div><span style="color:var(--muted)">读缓存</span><div class="cache-stat" style="margin-top:4px"><div class="token-stat-main">${fmtTokens(cacheReadTokens)}</div><div class="token-stat-sub">${tokenRate(cacheReadTokens, promptTokens)}%命中</div></div></div>
@@ -572,9 +571,8 @@
         push('channel_key_id: ' + (log.channelKeyId != null ? log.channelKeyId : '-'));
         push('网关模型: ' + (log.gatewayModel || '-'));
         push('上游模型: ' + (log.upstreamModel || '-'));
-        push('入口协议: ' + (log.ingressProtocol || '-'));
-        push('出口协议: ' + (log.egressProtocol || '-'));
-        push('协议路径: ' + (log.ingressProtocol || '-') + ' → ' + (log.egressProtocol || '-'));
+        push('入口协议 (客户端 API): ' + (log.ingressProtocol || '-'));
+        push('出口协议 (渠道/上游): ' + (log.egressProtocol || '-'));
 
         sep('3. Token 与费用');
         push('prompt_tokens: ' + promptTokens);

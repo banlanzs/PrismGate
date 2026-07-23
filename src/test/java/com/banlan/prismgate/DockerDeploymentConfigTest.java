@@ -22,6 +22,9 @@ class DockerDeploymentConfigTest {
                 .contains("COPY src/main ./src/main")
                 .contains("org.springframework.boot.loader.launch.JarLauncher")
                 .contains("USER 10001:10001")
+                .contains("ActiveProcessorCount=1")
+                .contains("-T 1")
+                .contains("--compress=1")
                 .doesNotContain("dependency:go-offline");
     }
 
