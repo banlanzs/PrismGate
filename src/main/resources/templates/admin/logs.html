@@ -336,8 +336,9 @@
     }
 
     function formatLogUser(log) {
-        // 测试场请求无 token 用户，用户列展示来源标签
+        // 无 token 用户时，用户列展示来源标签
         if (log.logSource === 'playground') return '测试场';
+        if (log.logSource === 'channel_test') return '渠道测试';
         if (log.userId != null && log.userId !== '') return String(log.userId);
         return '-';
     }

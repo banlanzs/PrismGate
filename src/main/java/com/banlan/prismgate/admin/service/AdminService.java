@@ -376,6 +376,7 @@ public class AdminService {
                             ? modelsUrl + "?key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8)
                             : modelsUrl;
                     log.info("fetchUpstreamModels: GET {} (protocol={})", modelsUrl, protocol);
+                    // 拉取模型是管理配置操作，不写入 usage_log（仅代理/测试场/渠道测试记请求日志）
                     return webClient.get()
                             .uri(URI.create(requestUrl))
                             .headers(headers -> {
