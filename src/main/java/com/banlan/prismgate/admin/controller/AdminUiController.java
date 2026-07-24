@@ -249,28 +249,50 @@ public class AdminUiController {
         return Mono.zip(adminService.listChannels(), adminService.mappingsByChannel())
                 .doOnNext(tuple -> {
                     Map<Long, List<ModelMapping>> mappings = tuple.getT2();
+                    // 测试场：对话渠道 + 生图渠道均可选；模型网关自动调度仅含对话渠道模型
                     List<Channel> availableChannels = tuple.getT1().stream()
                             .filter(channel -> channel.getStatus() != null
                                 && (channel.getStatus() == 1 || channel.getStatus() == 2))
                             .toList();
-                    java.util.Set<Long> availableChannelIds = availableChannels.stream()
+                    java.util.Set<Long> chatChannelIds = availableChannels.stream()
+                            .filter(ch -> !ch.isImageChannel())
                             .map(Channel::getId).collect(java.util.stream.Collectors.toSet());
                     List<Map<String, Object>> channels = availableChannels.stream()
                             .map(channel -> {
                                 Map<String, Object> option = new java.util.LinkedHashMap<>();
                                 option.put("id", channel.getId());
                                 option.put("name", channel.getName());
-                                option.put("models", mappings.getOrDefault(channel.getId(), List.of()).stream()
+                                option.put("kind", channel.isImageChannel() ? "image" : "chat");
+                                List<String> models = mappings.getOrDefault(channel.getId(), List.of()).stream()
                                         .filter(mapping -> mapping.getEnabled() != null && mapping.getEnabled() == 1)
                                         .map(ModelMapping::getGatewayModel)
                                         .filter(value -> value != null && !value.isBlank())
-                                        .distinct().sorted().toList());
+                                        .distinct().sorted().toList();
+                                // 生图可能只写了 channel.models 未建 mapping
+                                if (models.isEmpty() && channel.getModels() != null && !channel.getModels().isBlank()) {
+                                    try {
+                                        com.fasterxml.jackson.databind.JsonNode arr =
+                                                new com.fasterxml.jackson.databind.ObjectMapper()
+                                                        .readTree(channel.getModels());
+                                        if (arr.isArray()) {
+                                            java.util.List<String> fromJson = new java.util.ArrayList<>();
+                                            arr.forEach(n -> {
+                                                if (n != null && n.isTextual() && !n.asText().isBlank()) {
+                                                    fromJson.add(n.asText().trim());
+                                                }
+                                            });
+                                            models = fromJson.stream().distinct().sorted().toList();
+                                        }
+                                    } catch (Exception ignored) {
+                                    }
+                                }
+                                option.put("models", models);
                                 return option;
                             })
                             .filter(channel -> !((List<?>) channel.get("models")).isEmpty())
                             .toList();
                     List<String> gatewayModels = mappings.entrySet().stream()
-                            .filter(entry -> availableChannelIds.contains(entry.getKey()))
+                            .filter(entry -> chatChannelIds.contains(entry.getKey()))
                             .flatMap(entry -> entry.getValue().stream())
                             .filter(mapping -> mapping.getEnabled() != null && mapping.getEnabled() == 1)
                             .map(ModelMapping::getGatewayModel)

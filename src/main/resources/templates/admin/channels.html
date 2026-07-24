@@ -39,6 +39,7 @@
                                 <option value="OPENAI">OpenAI</option>
                                 <option value="ANTHROPIC">Anthropic</option>
                                 <option value="GEMINI">Gemini</option>
+                                <option value="IMAGE">生图</option>
                             </select>
                         </div>
                         <div class="form-field" style="margin:0;min-width:140px">
@@ -49,6 +50,7 @@
                                 <option value="OPENAI_RESPONSES">OpenAI Responses</option>
                                 <option value="ANTHROPIC">Anthropic Messages</option>
                                 <option value="GEMINI">Google Gemini</option>
+                                <option value="IMAGE">生图 (透传)</option>
                             </select>
                         </div>
                         <div class="form-field" style="margin:0;min-width:110px">
@@ -212,10 +214,11 @@
                     </div>
                     <div class="form-field">
                         <label>提供商类型</label>
-                        <select name="providerType">
+                        <select name="providerType" onchange="onProviderTypeChange('create')">
                             <option value="OPENAI">OpenAI</option>
                             <option value="ANTHROPIC">Anthropic</option>
                             <option value="GEMINI">Google Gemini</option>
+                            <option value="IMAGE">生图</option>
                         </select>
                     </div>
                 </div>
@@ -227,7 +230,11 @@
                             <option value="OPENAI_RESPONSES">OpenAI Responses</option>
                             <option value="ANTHROPIC">Anthropic Messages</option>
                             <option value="GEMINI">Google Gemini</option>
+                            <option value="IMAGE" hidden>生图 (完整 URL 透传)</option>
                         </select>
+                        <div id="createProtocolHint" style="font-size:12px;color:var(--muted);margin-top:4px;display:none">
+                            生图渠道不走对话协议，请在 Base URL 填写完整端点（如 https://api.example.com/v1/images/generations）
+                        </div>
                     </div>
                     <div class="form-field">
                         <label>权重</label>
@@ -236,7 +243,8 @@
                 </div>
                 <div class="form-field">
                     <label>Base URL <span style="color:var(--danger)">*</span></label>
-                    <input type="url" name="baseUrl" placeholder="https://api.openai.com/v1" required>
+                    <input type="url" name="baseUrl" id="createBaseUrl" placeholder="https://api.openai.com/v1" required>
+                    <div id="createBaseUrlHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
                 </div>
                 <div class="form-field">
                     <label>API Key <span style="color:var(--danger)">*</span>
@@ -342,10 +350,11 @@
                     </div>
                     <div class="form-field">
                         <label>提供商</label>
-                        <select name="providerType" id="editProviderType">
+                        <select name="providerType" id="editProviderType" onchange="onProviderTypeChange('edit')">
                             <option value="OPENAI">OpenAI</option>
                             <option value="ANTHROPIC">Anthropic</option>
                             <option value="GEMINI">Google Gemini</option>
+                            <option value="IMAGE">生图</option>
                         </select>
                     </div>
                 </div>
@@ -357,7 +366,11 @@
                             <option value="OPENAI_RESPONSES">OpenAI Responses</option>
                             <option value="ANTHROPIC">Anthropic Messages</option>
                             <option value="GEMINI">Google Gemini</option>
+                            <option value="IMAGE" hidden>生图 (完整 URL 透传)</option>
                         </select>
+                        <div id="editProtocolHint" style="font-size:12px;color:var(--muted);margin-top:4px;display:none">
+                            生图渠道不走对话协议，请在 Base URL 填写完整端点（如 https://api.example.com/v1/images/generations）
+                        </div>
                     </div>
                     <div class="form-field">
                         <label>权重</label>
@@ -367,6 +380,7 @@
                 <div class="form-field">
                     <label>Base URL</label>
                     <input type="url" name="baseUrl" id="editBaseUrl" required>
+                    <div id="editBaseUrlHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
                 </div>
                 <div class="form-field">
                     <label>Key 池
@@ -511,7 +525,44 @@
         ui.status.style.display = 'none';
         ui.status.textContent = '';
         setModelRows('create', []);
+        onProviderTypeChange('create');
         GW.openOverlay('#create-channel-modal');
+    }
+
+    /** 生图：协议锁定 IMAGE + Base URL 提示完整端点；对话：协议可选。 */
+    function onProviderTypeChange(mode) {
+        const form = document.getElementById(mode === 'edit' ? 'editForm' : 'createForm');
+        if (!form) return;
+        const provider = form.providerType.value;
+        const protocolSel = form.protocol;
+        const isImage = provider === 'IMAGE';
+        const hint = document.getElementById(mode + 'ProtocolHint');
+        const baseHint = document.getElementById(mode + 'BaseUrlHint');
+        const baseInput = form.baseUrl;
+
+        // 确保 IMAGE option 存在
+        let imageOpt = Array.from(protocolSel.options).find(o => o.value === 'IMAGE');
+        if (!imageOpt) {
+            imageOpt = new Option('生图 (完整 URL 透传)', 'IMAGE');
+            protocolSel.add(imageOpt);
+        }
+        imageOpt.hidden = !isImage;
+
+        if (isImage) {
+            protocolSel.value = 'IMAGE';
+            protocolSel.disabled = true;
+            protocolSel.required = false;
+            if (hint) hint.style.display = 'block';
+            if (baseHint) baseHint.textContent = '请填写完整生图端点 URL，网关不会再拼接 /v1/chat/completions 等路径';
+            if (baseInput) baseInput.placeholder = 'https://api.example.com/v1/images/generations';
+        } else {
+            protocolSel.disabled = false;
+            protocolSel.required = true;
+            if (protocolSel.value === 'IMAGE') protocolSel.value = 'OPENAI_CHAT';
+            if (hint) hint.style.display = 'none';
+            if (baseHint) baseHint.textContent = '对话协议：填主机根路径即可（如 https://api.openai.com/v1），网关会按协议拼接 path';
+            if (baseInput) baseInput.placeholder = 'https://api.openai.com/v1';
+        }
     }
 
     function copyChannel(id) {
@@ -540,6 +591,7 @@
             } catch (_) {}
         }
         setModelRows('create', mappings);
+        onProviderTypeChange('create');
     }
 
     function editChannel(id) {
@@ -554,6 +606,7 @@
         form.providerType.value = ch.providerType || 'OPENAI';
         form.protocol.value = ch.protocol || 'OPENAI_CHAT';
         form.baseUrl.value = ch.baseUrl || '';
+        onProviderTypeChange('edit');
         // 多 Key 池: 隐藏域清空; 追加 textarea 清空; 列表走 JSON API 刷新
         const hiddenApi = document.getElementById('editApiKey');
         if (hiddenApi) hiddenApi.value = '';
@@ -853,6 +906,11 @@
 
     function submitChannel(mode) {
         const ui = channelForm(mode);
+        // 生图：disabled 的 select 不会提交，强制 protocol=IMAGE
+        if (ui.form.providerType && ui.form.providerType.value === 'IMAGE') {
+            ui.form.protocol.disabled = false;
+            ui.form.protocol.value = 'IMAGE';
+        }
         // 编辑模式: 把「追加新 Key」textarea 写入隐藏 name=apiKey, 保存时后端 split 追加到 channel_key
         if (mode === 'edit') {
             const ta = document.getElementById('editNewKeys');

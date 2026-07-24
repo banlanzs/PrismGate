@@ -146,7 +146,7 @@ public class AdminService {
 
     public Mono<Channel> createChannel(Channel channel) {
         return Mono.fromCallable(() -> {
-            channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
+            prepareChannelForSave(channel);
             // 表单 apiKey 支持多行: 每行一条, 首条写入 channel.apiKey (fallback), 全部写入 channel_key
             List<String> keys = splitApiKeys(channel.getApiKey());
             channel.setApiKey(keys.isEmpty() ? null : keys.get(0));
@@ -167,7 +167,7 @@ public class AdminService {
                         "source channel not found");
             }
             channel.setId(null);
-            channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
+            prepareChannelForSave(channel);
             List<String> formKeys = splitApiKeys(channel.getApiKey());
             if (formKeys.isEmpty()) {
                 // 留空: 复制源渠道 channel.apiKey + 全部 channel_key
@@ -197,7 +197,7 @@ public class AdminService {
     public Mono<Channel> updateChannel(Long id, Channel channel) {
         return Mono.fromCallable(() -> {
             channel.setId(id);
-            channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl()));
+            prepareChannelForSave(channel);
             // 编辑弹窗多 Key 走独立 JSON API; 此处 apiKey 非空时视为「追加新 Key」(兼容旧单行提交)
             List<String> newKeys = splitApiKeys(channel.getApiKey());
             if (newKeys.isEmpty()) {
@@ -294,10 +294,40 @@ public class AdminService {
     }
 
     private static String normalizeBaseUrl(String baseUrl) {
+        return normalizeBaseUrl(baseUrl, false);
+    }
+
+    /**
+     * 规范化 baseUrl。
+     * <ul>
+     *   <li>对话协议：去掉末尾 /v1、/v1beta（egressPath 会自带版本前缀）</li>
+     *   <li>生图渠道：仅去空白与尾斜杠，保留完整端点路径（用户自填完整 URL）</li>
+     * </ul>
+     */
+    private static String normalizeBaseUrl(String baseUrl, boolean imageChannel) {
         if (baseUrl == null) return null;
         String value = baseUrl.trim().replaceAll("(?<!:)/{2,}", "/").replaceAll("/+$", "");
-        // 统一去掉末尾 /v1 或 /v1beta：请求路径(egressPath)会自带版本前缀，避免拼出 /v1/v1/...
+        if (imageChannel) {
+            return value;
+        }
         return value.replaceAll("(?i)/(v1beta|v1)+$", "");
+    }
+
+    private static boolean isImageChannel(Channel channel) {
+        if (channel == null) return false;
+        return channel.isImageChannel()
+                || Channel.PROVIDER_IMAGE.equalsIgnoreCase(channel.getProviderType())
+                || Channel.PROTOCOL_IMAGE.equalsIgnoreCase(channel.getProtocol());
+    }
+
+    /** 保存前：生图渠道强制 protocol=IMAGE，baseUrl 按类型规范化。 */
+    private void prepareChannelForSave(Channel channel) {
+        if (channel == null) return;
+        if (Channel.PROVIDER_IMAGE.equalsIgnoreCase(channel.getProviderType())) {
+            channel.setProviderType(Channel.PROVIDER_IMAGE);
+            channel.setProtocol(Channel.PROTOCOL_IMAGE);
+        }
+        channel.setBaseUrl(normalizeBaseUrl(channel.getBaseUrl(), isImageChannel(channel)));
     }
 
     // ===== Model Mapping =====

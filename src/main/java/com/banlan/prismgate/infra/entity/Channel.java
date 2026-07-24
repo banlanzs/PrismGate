@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -21,9 +22,19 @@ public class Channel {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String name;
-    private String providerType;   // OPENAI / ANTHROPIC / GEMINI / DEEPSEEK / QWEN
-    private String protocol;       // 上游协议: OPENAI_CHAT / ANTHROPIC / GEMINI / OPENAI_RESPONSES
+    private String providerType;   // OPENAI / ANTHROPIC / GEMINI / IMAGE(生图) / DEEPSEEK / QWEN
+    private String protocol;       // 上游协议: OPENAI_CHAT / ANTHROPIC / GEMINI / OPENAI_RESPONSES / IMAGE
     private String baseUrl;
+
+    /** 生图渠道：不参与对话 Codec / 负载均衡，baseUrl 为完整端点。 */
+    public static final String PROVIDER_IMAGE = "IMAGE";
+    public static final String PROTOCOL_IMAGE = "IMAGE";
+
+    /** 运行时判断；非 DB 字段，禁止参与 JSON 导入导出（否则反序列化出现未知 imageChannel）。 */
+    @JsonIgnore
+    public boolean isImageChannel() {
+        return PROVIDER_IMAGE.equalsIgnoreCase(providerType) || PROTOCOL_IMAGE.equalsIgnoreCase(protocol);
+    }
 
     /**
      * W11 起建议改用 {@code channel_key} 表; 本字段保留作运行时 fallback.

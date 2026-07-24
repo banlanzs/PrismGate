@@ -1,5 +1,6 @@
 package com.banlan.prismgate.admin.controller;
 
+import com.banlan.prismgate.admin.service.PlaygroundImageService;
 import com.banlan.prismgate.core.service.ChatService;
 import com.banlan.prismgate.gateway.exception.GatewayException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,9 +20,10 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Map;
 
 /**
- * 控制台测试场：将页面状态转换为 OpenAI Chat 请求，复用网关主链路。
+ * 控制台测试场：对话复用 ChatService；生图走 {@link PlaygroundImageService}（完整 baseUrl 透传）。
  */
 @RestController
 @RequestMapping("/api/playground")
@@ -31,10 +33,12 @@ public class PlaygroundController {
     /** 请求日志 log_source；前端「用户」列展示为「测试场」。 */
     private static final String LOG_SOURCE = "playground";
     private final PlaygroundGateway playgroundGateway;
+    private final PlaygroundImageService imageService;
     private final ObjectMapper objectMapper;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public PlaygroundController(ChatService chatService, ObjectMapper objectMapper) {
+    public PlaygroundController(ChatService chatService, PlaygroundImageService imageService,
+                                ObjectMapper objectMapper) {
         this(new PlaygroundGateway() {
             @Override
             public Mono<String> chat(String rawBody, Long channelId, HttpHeaders headers,
@@ -53,12 +57,18 @@ public class PlaygroundController {
                         : chatService.chatStreamForChannel(PROTOCOL, rawBody, null, userAgent, clientIp,
                         headers, channelId, LOG_SOURCE);
             }
-        }, objectMapper);
+        }, imageService, objectMapper);
     }
 
     /** 兼容单元测试直接注入 gateway 替身。 */
     PlaygroundController(PlaygroundGateway playgroundGateway, ObjectMapper objectMapper) {
+        this(playgroundGateway, null, objectMapper);
+    }
+
+    PlaygroundController(PlaygroundGateway playgroundGateway, PlaygroundImageService imageService,
+                         ObjectMapper objectMapper) {
         this.playgroundGateway = playgroundGateway;
+        this.imageService = imageService;
         this.objectMapper = objectMapper;
     }
 
@@ -86,6 +96,40 @@ public class PlaygroundController {
         }
         return playgroundGateway.chat(write(request), channelId, headers, userAgent, clientIp)
                 .map(body -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body));
+    }
+
+    /** 测试场生图：指定 IMAGE 渠道 + 模型 + prompt；写入 usage_log（log_source=playground）。 */
+    @PostMapping(value = "/image", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<Map<String, Object>> image(@RequestBody JsonNode input, ServerWebExchange exchange) {
+        if (imageService == null) {
+            return Mono.error(new GatewayException(500, "internal_error", "image_service_missing",
+                    "image service not configured"));
+        }
+        Long channelId = input.path("channelId").isNumber() ? input.path("channelId").asLong() : null;
+        String model = text(input, "model");
+        String prompt = text(input, "prompt");
+        if (prompt == null) {
+            // 兼容前端把最后一条 user 消息当 prompt
+            JsonNode messages = input.get("messages");
+            if (messages != null && messages.isArray()) {
+                for (int i = messages.size() - 1; i >= 0; i--) {
+                    JsonNode m = messages.get(i);
+                    if ("user".equals(text(m, "role"))) {
+                        prompt = text(m, "content");
+                        break;
+                    }
+                }
+            }
+        }
+        String size = text(input, "size");
+        String responseFormat = text(input, "response_format");
+        if (responseFormat == null) responseFormat = text(input, "responseFormat");
+        Integer n = input.path("n").isIntegralNumber() ? input.path("n").asInt() : null;
+        HttpHeaders headers = exchange.getRequest().getHeaders();
+        String userAgent = headers.getFirst(HttpHeaders.USER_AGENT);
+        String clientIp = exchange.getRequest().getRemoteAddress() == null
+                ? null : exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
+        return imageService.generate(channelId, model, prompt, size, n, responseFormat, userAgent, clientIp);
     }
 
     private ObjectNode buildRequest(JsonNode input) {

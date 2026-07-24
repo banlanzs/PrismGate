@@ -79,7 +79,8 @@ public class ChannelService {
                     .eq(ModelMapping::getEnabled, 1));
             Channel channel = channelMapper.selectById(channelId);
             if (mapping == null || channel == null
-                    || channel.getStatus() == null || (channel.getStatus() != 1 && channel.getStatus() != 2)) {
+                    || channel.getStatus() == null || (channel.getStatus() != 1 && channel.getStatus() != 2)
+                    || channel.isImageChannel()) {
                 return null;
             }
             return new SelectedChannel(channel, mapping.getUpstreamModel());
@@ -131,8 +132,10 @@ public class ChannelService {
                 if (!allowedChannels.isEmpty() && !allowedChannels.contains(mapping.getChannelId())) continue;
                 Channel channel = channels.get(mapping.getChannelId());
                 // status: 1=CLOSED(正常) 2=HALF_OPEN(试探) 可被选；-1=OPEN(熔断) 0=禁用 跳过
+                // 生图渠道不参与对话调度（baseUrl 为完整端点，无 chat egressPath）
                 if (channel != null && channel.getStatus() != null
-                        && (channel.getStatus() == 1 || channel.getStatus() == 2)) {
+                        && (channel.getStatus() == 1 || channel.getStatus() == 2)
+                        && !channel.isImageChannel()) {
                     candidates.add(new SelectedChannel(channel, mapping.getUpstreamModel()));
                 }
             }

@@ -27,6 +27,7 @@
   const retry = document.getElementById('playground-retry');
   const clear = document.getElementById('playground-clear');
   const chatEndpoint = form.dataset.chatEndpoint;
+  const imageEndpoint = form.dataset.imageEndpoint || '/api/playground/image';
 
   if (window.marked) {
     marked.setOptions({
@@ -86,6 +87,19 @@
     return playgroundChannels.find(item => String(item.id) === channel.value);
   }
 
+  function isImageChannel(ch) {
+    return ch && (ch.kind === 'image' || ch.protocol === 'IMAGE' || ch.providerType === 'IMAGE');
+  }
+
+  function isImageMode() {
+    return source.value === 'channel' && isImageChannel(selectedChannel());
+  }
+
+  function channelLabel(item) {
+    const name = item.name || ('渠道 #' + item.id);
+    return isImageChannel(item) ? (name + ' · 生图') : name;
+  }
+
   function syncModels(preferredModel) {
     const values = source.value === 'channel'
       ? (selectedChannel()?.models || [])
@@ -95,6 +109,7 @@
       model.value = preferredModel;
     }
     syncSelection();
+    syncImageUi();
   }
 
   function syncSource(preferredChannelId, preferredModel) {
@@ -103,7 +118,7 @@
     if (fixed) {
       setOptions(channel, playgroundChannels.map(item => ({
         value: String(item.id),
-        label: item.name || ('渠道 #' + item.id)
+        label: channelLabel(item)
       })), '暂无可用渠道');
       if (preferredChannelId != null
           && playgroundChannels.some(item => String(item.id) === String(preferredChannelId))) {
@@ -118,8 +133,26 @@
       selection.textContent = '尚未选择模型';
       return;
     }
-    const channelName = source.value === 'channel' ? selectedChannel()?.name : '自动调度';
-    selection.textContent = model.value + ' · ' + channelName;
+    if (source.value === 'channel') {
+      const ch = selectedChannel();
+      const kind = isImageChannel(ch) ? '生图' : '对话';
+      selection.textContent = model.value + ' · ' + (ch?.name || '渠道') + ' · ' + kind;
+    } else {
+      selection.textContent = model.value + ' · 自动调度';
+    }
+  }
+
+  function syncImageUi() {
+    const image = isImageMode();
+    if (temperature) temperature.disabled = image;
+    if (maxTokens) maxTokens.disabled = image;
+    if (systemPrompt) {
+      systemPrompt.disabled = image;
+      systemPrompt.placeholder = image ? '生图模式不使用系统提示词' : '';
+    }
+    if (input) {
+      input.placeholder = image ? '输入生图提示词 (prompt)' : '输入消息';
+    }
   }
 
   function setStatus(kind, label) {
@@ -148,11 +181,18 @@
           systemPrompt: systemPrompt.value || ''
         },
         messages: state.messages
-          .filter(item => item && item.role && typeof item.content === 'string' && !item.pending)
+          .filter(item => item && item.role && !item.pending
+            && (typeof item.content === 'string' || (item.images && item.images.length)))
           .map(item => ({
             role: item.role,
-            content: item.content,
-            reasoning: item.reasoning || ''
+            content: item.content || '',
+            reasoning: item.reasoning || '',
+            images: Array.isArray(item.images) ? item.images.slice(0, 4).map(img => ({
+              url: img.url || '',
+              // b64 过大不落 localStorage
+              b64_json: '',
+              revised_prompt: img.revised_prompt || ''
+            })).filter(img => img.url || img.revised_prompt) : undefined
           })),
         error: state.error || null
       };
@@ -200,11 +240,12 @@
       ? snapshot.messages
         .filter(item => item
           && (item.role === 'user' || item.role === 'assistant')
-          && typeof item.content === 'string')
+          && (typeof item.content === 'string' || (item.images && item.images.length)))
         .map(item => ({
           role: item.role,
-          content: item.content,
+          content: typeof item.content === 'string' ? item.content : '',
           reasoning: typeof item.reasoning === 'string' ? item.reasoning : '',
+          images: Array.isArray(item.images) ? item.images : undefined,
           pending: false
         }))
       : [];
@@ -427,10 +468,11 @@
     return compact.length > 72 ? compact.slice(0, 72) + '…' : compact;
   }
 
-  function createMessageNode(message) {
+  function createMessageNode(message, messageIndex) {
     const row = document.createElement('article');
     row.className = 'playground-message ' + message.role;
     if (message.pending) row.classList.add('is-streaming');
+    if (messageIndex != null) row.dataset.messageIndex = String(messageIndex);
 
     const label = document.createElement('span');
     label.className = 'playground-message-role';
@@ -458,7 +500,36 @@
     content.className = 'playground-message-content';
     if (message.role === 'assistant') {
       content.classList.add('markdown-body');
-      if (message.content) {
+      if (message.images && message.images.length) {
+        const gallery = document.createElement('div');
+        gallery.className = 'playground-image-gallery';
+        message.images.forEach(img => {
+          const figure = document.createElement('figure');
+          figure.className = 'playground-image-item';
+          const el = document.createElement('img');
+          el.alt = 'generated';
+          el.loading = 'lazy';
+          if (img.url) {
+            el.src = img.url;
+          } else if (img.b64_json) {
+            el.src = 'data:image/png;base64,' + img.b64_json;
+          }
+          figure.appendChild(el);
+          if (img.revised_prompt) {
+            const cap = document.createElement('figcaption');
+            cap.textContent = img.revised_prompt;
+            figure.appendChild(cap);
+          }
+          gallery.appendChild(figure);
+        });
+        content.appendChild(gallery);
+        if (message.content) {
+          const note = document.createElement('div');
+          note.className = 'playground-image-meta';
+          note.textContent = message.content;
+          content.appendChild(note);
+        }
+      } else if (message.content) {
         content.innerHTML = renderMarkdown(message.content);
         renderMath(content);
         renderDiagramBlocks(content);
@@ -476,17 +547,39 @@
       }
     }
     row.append(content);
+
+    if (message.role === 'assistant' && !message.pending && messageIndex != null) {
+      const actions = document.createElement('div');
+      actions.className = 'playground-message-actions';
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn btn-ghost btn-sm playground-msg-retry';
+      retryBtn.textContent = '重试';
+      retryBtn.disabled = state.pending;
+      retryBtn.dataset.messageIndex = String(messageIndex);
+      actions.appendChild(retryBtn);
+      row.append(actions);
+    }
     return row;
   }
 
   function render() {
     empty.hidden = state.messages.length > 0;
     messages.querySelectorAll('.playground-message, .playground-error').forEach(node => node.remove());
-    state.messages.forEach(message => messages.appendChild(createMessageNode(message)));
+    state.messages.forEach((message, index) => messages.appendChild(createMessageNode(message, index)));
     if (state.error) {
       const error = document.createElement('div');
       error.className = 'playground-error';
-      error.textContent = state.error;
+      const text = document.createElement('div');
+      text.className = 'playground-error-text';
+      text.textContent = state.error;
+      error.appendChild(text);
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn btn-ghost btn-sm playground-error-retry';
+      retryBtn.textContent = '重试';
+      retryBtn.disabled = state.pending;
+      error.appendChild(retryBtn);
       messages.appendChild(error);
     }
     clear.disabled = state.pending || state.messages.length === 0;
@@ -509,13 +602,63 @@
     return payload;
   }
 
+  function imagePayloadFromHistory(history) {
+    const lastUser = [...history].reverse().find(item => item.role === 'user');
+    // 与 grok2api 可用 curl 对齐：response_format=url，不强制 size
+    return {
+      model: model.value,
+      channelId: Number(channel.value),
+      prompt: lastUser ? lastUser.content : '',
+      n: 1,
+      response_format: 'url'
+    };
+  }
+
   function extractErrorMessage(raw, statusCode) {
+    const text = (raw || '').trim();
+    if (!text) return '请求失败 (' + statusCode + ')';
+    // Cloudflare / 网关 HTML 错误页：勿整页塞进气泡
+    if (/^<!DOCTYPE/i.test(text) || /^<html/i.test(text)) {
+      const host = (text.match(/utm_campaign=([a-zA-Z0-9._-]+)/) || [])[1]
+        || (text.match(/Host\s*<\/h3>[\s\S]*?truncate">([^<]+)/i) || [])[1]
+        || '';
+      const title = (text.match(/<title>([^<]+)<\/title>/i) || [])[1] || 'Bad gateway';
+      return '上游返回 HTML 错误页 (' + statusCode + ')'
+        + (host ? ' · host=' + host : '')
+        + ' · ' + title.replace(/\s+/g, ' ').trim()
+        + '（请到请求日志核对实际 channel / baseUrl，勿被 HTML 中其它域名误导）';
+    }
     try {
-      const body = JSON.parse(raw);
+      const body = JSON.parse(text);
       return body?.error?.message || ('请求失败 (' + statusCode + ')');
     } catch (_) {
-      return raw || ('请求失败 (' + statusCode + ')');
+      return text.length > 400 ? (text.slice(0, 400) + '…') : text;
     }
+  }
+
+  function retryFromAssistantIndex(assistantIndex) {
+    if (state.pending || assistantIndex == null || assistantIndex < 0) return;
+    if (state.messages[assistantIndex]?.role !== 'assistant') return;
+    state.messages.splice(assistantIndex, 1);
+    state.error = null;
+    render();
+    persistSnapshot();
+    send();
+  }
+
+  function retryLastAssistant() {
+    if (state.pending) return;
+    const lastAssistant = state.messages.map(item => item.role).lastIndexOf('assistant');
+    if (lastAssistant < 0) {
+      // 仅有 user 消息失败：直接重发
+      if (state.messages.some(m => m.role === 'user')) {
+        state.error = null;
+        render();
+        send();
+      }
+      return;
+    }
+    retryFromAssistantIndex(lastAssistant);
   }
 
   function applyDelta(message, chunk) {
@@ -568,6 +711,10 @@
 
   async function send() {
     if (state.pending || !model.value) return;
+    if (isImageMode()) {
+      await sendImage();
+      return;
+    }
 
     const history = state.messages
       .filter(item => !item.pending)
@@ -639,6 +786,77 @@
     }
   }
 
+  async function sendImage() {
+    if (state.pending || !model.value || !channel.value) return;
+    const history = state.messages
+      .filter(item => !item.pending)
+      .map(item => ({ role: item.role, content: item.content }));
+    const assistant = { role: 'assistant', content: '', reasoning: '', images: [], pending: true };
+    state.messages.push(assistant);
+    state.pending = true;
+    state.error = null;
+    state.abortController = new AbortController();
+    input.disabled = true;
+    setSubmitMode('stop');
+    setStatus('warning', '生图中');
+    render();
+
+    try {
+      const response = await fetch(imageEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify(imagePayloadFromHistory(history)),
+        signal: state.abortController.signal
+      });
+      if (!response.ok) {
+        const raw = await response.text();
+        throw new Error(extractErrorMessage(raw, response.status));
+      }
+      const body = await response.json();
+      const images = Array.isArray(body.images) ? body.images : [];
+      if (!images.length) {
+        throw new Error(body.rawBody
+          ? ('上游未返回图片: ' + String(body.rawBody).slice(0, 200))
+          : '上游未返回图片');
+      }
+      assistant.images = images.map(img => ({
+        url: img.url || '',
+        b64_json: img.b64_json || '',
+        revised_prompt: img.revised_prompt || ''
+      }));
+      const meta = [];
+      if (body.latencyMs != null) meta.push(body.latencyMs + ' ms');
+      if (body.requestUrl) meta.push(body.requestUrl);
+      if (body.channelName) meta.push(body.channelName);
+      assistant.content = meta.join(' · ');
+      assistant.pending = false;
+      setStatus('healthy', '完成');
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        assistant.pending = false;
+        if (!assistant.content && !(assistant.images && assistant.images.length)) {
+          assistant.content = '（已中断）';
+        }
+        setStatus('disabled', '已中断');
+      } else {
+        state.messages = state.messages.filter(item => item !== assistant);
+        setStatus('disabled', '失败');
+        state.error = error.message || '请求失败';
+      }
+    } finally {
+      state.pending = false;
+      state.abortController = null;
+      input.disabled = false;
+      setSubmitMode('send');
+      input.focus();
+      render();
+      persistSnapshot();
+    }
+  }
+
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (state.pending) {
@@ -647,6 +865,7 @@
     }
     const content = input.value.trim();
     if (!content || !model.value) return;
+    if (isImageMode() && !channel.value) return;
     state.error = null;
     state.messages.push({ role: 'user', content });
     input.value = '';
@@ -686,15 +905,19 @@
     render();
     try { localStorage.removeItem(STORAGE_KEY); } catch (_) { /* ignore */ }
   });
-  retry.addEventListener('click', () => {
-    if (state.pending) return;
-    const lastAssistant = state.messages.map(item => item.role).lastIndexOf('assistant');
-    if (lastAssistant < 0) return;
-    state.messages.splice(lastAssistant, 1);
-    state.error = null;
-    render();
-    persistSnapshot();
-    send();
+  retry.addEventListener('click', () => retryLastAssistant());
+  messages.addEventListener('click', event => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const msgBtn = target.closest('.playground-msg-retry');
+    if (msgBtn) {
+      const idx = Number(msgBtn.dataset.messageIndex);
+      if (!Number.isNaN(idx)) retryFromAssistantIndex(idx);
+      return;
+    }
+    if (target.closest('.playground-error-retry')) {
+      retryLastAssistant();
+    }
   });
 
   const snapshot = loadSnapshot();

@@ -10,7 +10,9 @@ import com.banlan.prismgate.core.ir.UnifiedChatRequest;
 import com.banlan.prismgate.core.ir.UnifiedContent;
 import com.banlan.prismgate.core.ir.UnifiedGenerationConfig;
 import com.banlan.prismgate.core.ir.UnifiedMessage;
+import com.banlan.prismgate.core.router.ChannelKeyService;
 import com.banlan.prismgate.infra.entity.Channel;
+import com.banlan.prismgate.infra.entity.ChannelKey;
 import com.banlan.prismgate.infra.mapper.ChannelMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +32,7 @@ import java.util.TreeMap;
  * 渠道连通性测试 (参考 ccLoad admin_testing.go). 走渠道原生协议 (channel.protocol 作出口),
  * 构造最小 IR -> codec.encode -> 发真实请求到上游, 全程透明: 返回请求 URL/头(脱敏)/体 + 响应状态/头/体 + 耗时.
  * 不落 usage_log/不触发熔断 (纯诊断).
+ * 生图渠道 (protocol/provider=IMAGE): baseUrl 为完整端点，不拼对话 path.
  */
 @Slf4j
 @Service
@@ -40,6 +43,7 @@ public class ChannelTestService {
     private static final String USER_AGENT = "prism-gate/0.0.1-SNAPSHOT";
 
     private final ChannelMapper channelMapper;
+    private final ChannelKeyService channelKeyService;
     private final CodecRegistry codecRegistry;
     private final WebClient webClient;
 
@@ -48,45 +52,83 @@ public class ChannelTestService {
      * result 字段全透明, 供前端逐段展示请求/响应.
      */
     public Mono<Map<String, Object>> test(Long channelId, String upstreamModel, String message) {
-        return Mono.fromCallable(() -> channelMapper.selectById(channelId))
+        return Mono.fromCallable(() -> {
+                    Channel channel = channelMapper.selectById(channelId);
+                    if (channel == null) return null;
+                    String key = resolveTestKey(channelId, channel);
+                    return new Object[]{channel, key};
+                })
                 .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(channel -> {
-                    if (channel == null) {
+                .flatMap(pair -> {
+                    if (pair == null) {
                         return Mono.just(fail("渠道不存在: id=" + channelId, null));
                     }
-                    if (channel.getApiKey() == null || channel.getApiKey().isBlank()) {
+                    Channel channel = (Channel) pair[0];
+                    String apiKey = (String) pair[1];
+                    if (apiKey == null || apiKey.isBlank()) {
                         return Mono.just(fail("渠道未配置 API Key", null));
                     }
                     String model = (upstreamModel != null && !upstreamModel.isBlank())
                             ? upstreamModel.trim() : firstModel(channel);
-                    if (model == null) {
+                    if (model == null && !channel.isImageChannel()) {
                         return Mono.just(fail("请指定要测试的上游模型", null));
                     }
+                    if (model == null) model = "dall-e-3";
                     String msg = (message != null && !message.isBlank()) ? message.trim() : DEFAULT_MESSAGE;
-                    return sendTest(channel, model, msg);
+                    return sendTest(channel, apiKey, model, msg);
                 });
     }
 
-    private Mono<Map<String, Object>> sendTest(Channel channel, String model, String message) {
-        String proto = channel.getProtocol();
-        RequestCodec codec = codecRegistry.req(proto);
-        if (codec == null) {
-            return Mono.just(fail("不支持的协议: " + proto, null));
+    private String resolveTestKey(Long channelId, Channel channel) {
+        List<ChannelKey> enabled = channelKeyService.listEnabled(channelId);
+        if (!enabled.isEmpty() && enabled.get(0).getKeyValue() != null) {
+            return enabled.get(0).getKeyValue();
         }
+        List<ChannelKey> all = channelKeyService.listByChannel(channelId);
+        if (!all.isEmpty() && all.get(0).getKeyValue() != null) {
+            return all.get(0).getKeyValue();
+        }
+        return channel.getApiKey();
+    }
+
+    private Mono<Map<String, Object>> sendTest(Channel channel, String apiKey, String model, String message) {
+        String proto = channel.getProtocol();
+        boolean image = channel.isImageChannel();
 
         String reqBody;
-        try {
-            reqBody = codec.encode(buildIr(model, message));
-        } catch (Exception e) {
-            return Mono.just(fail("构造测试请求失败: " + e.getMessage(), null));
+        String url;
+        if (image) {
+            // 生图：baseUrl 即完整端点，不拼对话 path；最小探测 body
+            url = channel.getBaseUrl() == null ? "" : channel.getBaseUrl().trim().replaceAll("/+$", "");
+            if (url.isBlank()) {
+                return Mono.just(fail("生图渠道未配置 Base URL（请填写完整端点 URL）", null));
+            }
+            try {
+                reqBody = buildImageProbeBody(model, message);
+            } catch (Exception e) {
+                return Mono.just(fail("构造测试请求失败: " + e.getMessage(), null));
+            }
+            proto = Channel.PROTOCOL_IMAGE;
+        } else {
+            RequestCodec codec = codecRegistry.req(proto);
+            if (codec == null) {
+                return Mono.just(fail("不支持的协议: " + proto, null));
+            }
+            try {
+                reqBody = codec.encode(buildIr(model, message));
+            } catch (Exception e) {
+                return Mono.just(fail("构造测试请求失败: " + e.getMessage(), null));
+            }
+            url = channel.getBaseUrl().replaceAll("/+$", "") + egressPath(proto, model);
         }
 
-        String url = channel.getBaseUrl().replaceAll("/+$", "") + egressPath(proto, model);
-        Map<String, String> reqHeaders = buildRequestHeaders(proto, channel.getApiKey());
+        Map<String, String> reqHeaders = buildRequestHeaders(proto, apiKey);
 
         Map<String, Object> base = new LinkedHashMap<>();
         base.put("model", model);
         base.put("protocol", proto);
+        base.put("channelId", channel.getId());
+        base.put("channelName", channel.getName());
         base.put("requestMethod", "POST");
         base.put("requestUrl", url);
         base.put("requestHeaders", reqHeaders);
@@ -95,7 +137,7 @@ public class ChannelTestService {
         long startNano = System.nanoTime();
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec.header("User-Agent", USER_AGENT);
-        applyAuth(spec, proto, channel.getApiKey());
+        applyAuth(spec, proto, apiKey);
         return spec.bodyValue(reqBody)
                 .exchangeToMono(resp -> resp.bodyToMono(String.class).defaultIfEmpty("")
                         .map(respBody -> {
@@ -105,20 +147,53 @@ public class ChannelTestService {
                             r.put("statusCode", status);
                             r.put("latencyMs", latencyMs(startNano));
                             r.put("responseHeaders", flatten(resp.headers().asHttpHeaders()));
-                            r.put("responseBody", respBody);
+                            r.put("responseBody", truncateBody(respBody));
                             if (status < 200 || status >= 300) {
-                                r.put("error", "上游返回错误状态 " + status);
+                                r.put("error", "上游返回错误状态 " + status
+                                        + " · " + url
+                                        + (looksLikeHtml(respBody) ? "（HTML 错误页，非 JSON）" : ""));
                             }
                             return r;
                         }))
                 .onErrorResume(e -> {
-                    log.warn("channel test failed: channelId={} model={} err={}", channel.getId(), model, e.toString());
+                    log.warn("channel test failed: channelId={} model={} url={} err={}",
+                            channel.getId(), model, url, e.toString());
                     Map<String, Object> r = new LinkedHashMap<>(base);
                     r.put("success", false);
                     r.put("latencyMs", latencyMs(startNano));
-                    r.put("error", "网络请求失败: " + e.getMessage());
+                    r.put("error", "网络请求失败: " + e.getMessage() + " · " + url);
                     return Mono.just(r);
                 });
+    }
+
+    /** 生图连通性探测：对齐 grok2api / OpenAI Images 常用 curl（response_format=url，不强制 size）。 */
+    private String buildImageProbeBody(String model, String message) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", model);
+        body.put("prompt", message != null && !message.isBlank() ? message : "a simple red circle");
+        body.put("n", 1);
+        body.put("response_format", "url");
+        return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(body);
+    }
+
+    private static boolean looksLikeHtml(String body) {
+        if (body == null) return false;
+        String t = body.trim();
+        return t.regionMatches(true, 0, "<!DOCTYPE", 0, 9)
+                || t.regionMatches(true, 0, "<html", 0, 5);
+    }
+
+    private static String truncateBody(String body) {
+        if (body == null) return "";
+        if (looksLikeHtml(body)) {
+            // 避免 Cloudflare HTML 整页刷屏；只留首行提示
+            int end = Math.min(body.length(), 280);
+            return body.substring(0, end) + (body.length() > end ? "…[html truncated]" : "");
+        }
+        if (body.length() > 8000) {
+            return body.substring(0, 8000) + "…[truncated]";
+        }
+        return body;
     }
 
     /** 最小 IR: 一条 user 文本消息 + maxTokens 上限 (Anthropic encode 必填 max_tokens). */

@@ -2069,12 +2069,70 @@ body.sidebar-mobile-open { overflow: hidden; }
 }
 .playground-error {
   align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 12px;
   border: 1px solid color-mix(in oklab, var(--danger), transparent 52%);
   border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--danger), transparent 91%);
   color: var(--danger);
   font-size: 12px;
+}
+.playground-error-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow: auto;
+  line-height: 1.45;
+}
+.playground-error-retry {
+  align-self: flex-start;
+}
+.playground-message-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.playground-message.assistant .playground-message-actions {
+  opacity: 0.55;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+.playground-message.assistant:hover .playground-message-actions {
+  opacity: 1;
+}
+.playground-msg-retry {
+  font-size: 12px;
+  padding: 2px 8px;
+}
+.playground-image-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.playground-image-item {
+  margin: 0;
+  max-width: min(100%, 360px);
+}
+.playground-image-item img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.playground-image-item figcaption {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.playground-image-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
 }
 .playground-composer {
   display: grid;

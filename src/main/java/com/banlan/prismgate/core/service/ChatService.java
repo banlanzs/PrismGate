@@ -238,14 +238,12 @@ public class ChatService {
                     }
                     int statusCode = code != null && code != 0 ? code : 502;
                     logService.logComplete(fail(logId, statusCode, errSummary(e), latency)).subscribe();
-                    if (e instanceof WebClientResponseException wce) {
-                        return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
-                                "upstream returned " + wce.getStatusCode().value()));
-                    }
                     if (e instanceof GatewayException) {
                         return Mono.error(e);
                     }
-                    return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
+                    String hitUrl = ctx.channel().getBaseUrl() + " [channelId=" + channelId
+                            + ", name=" + ctx.channel().getName() + "]";
+                    return Mono.error(toGatewayException(e, hitUrl));
                 })
                 .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, channelId, null, false));
     }
@@ -392,11 +390,9 @@ public class ChatService {
                     if (e instanceof GatewayException) {
                         return Flux.error(e);
                     }
-                    if (e instanceof WebClientResponseException wce) {
-                        return Flux.error(new GatewayException(502, "upstream_error", "upstream_error",
-                                "upstream returned " + wce.getStatusCode().value()));
-                    }
-                    return Flux.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
+                    String hitUrl = ctx.channel().getBaseUrl() + " [channelId=" + channelId
+                            + ", name=" + ctx.channel().getName() + "]";
+                    return Flux.error(toGatewayException(e, hitUrl));
                 })
                 .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, channelId, snapshot, emitted.get()));
     }
@@ -894,17 +890,20 @@ public class ChatService {
                 })
                 .onErrorResume(WebClientResponseException.class, e -> {
                     log.warn("upstream error: {} {}", e.getStatusCode().value(), e.getResponseBodyAsString());
-                    return Mono.error(new GatewayException(502, "upstream_error", "upstream_error",
-                            "upstream returned " + e.getStatusCode().value()));
+                    return Mono.error(toGatewayException(e, url));
                 })
                 .onErrorResume(e -> !(e instanceof GatewayException), e -> {
                     log.error("upstream call failed", e);
-                    return Mono.error(new GatewayException(502, "upstream_error", "upstream_unreachable", e.getMessage()));
+                    return Mono.error(toGatewayException(e, url));
                 });
     }
 
-    /** 出口协议 -> 上游 path. Gemini 的 model 在 path, 需传入. */
+    /** 出口协议 -> 上游 path. Gemini 的 model 在 path, 需传入. 生图协议禁止走对话出口。 */
     private String egressPath(String proto, String model) {
+        if (Channel.PROTOCOL_IMAGE.equalsIgnoreCase(proto)) {
+            throw new GatewayException(400, "invalid_request_error", "image_channel_not_chat",
+                    "image channel cannot be used for chat completions; use full image endpoint baseUrl");
+        }
         return switch (proto) {
             case OpenAIChatCodec.PROTOCOL -> "/v1/chat/completions";
             case OpenAIResponsesCodec.PROTOCOL -> "/v1/responses";
@@ -953,18 +952,45 @@ public class ChatService {
     }
 
     private GatewayException toGatewayException(Throwable e) {
+        return toGatewayException(e, null);
+    }
+
+    private GatewayException toGatewayException(Throwable e, String requestUrl) {
         if (e instanceof WebClientResponseException wce) {
             return new GatewayException(502, "upstream_error", "upstream_error",
-                    "upstream returned " + wce.getStatusCode().value());
+                    summarizeUpstreamError(wce.getStatusCode().value(), wce.getResponseBodyAsString(), requestUrl));
         }
-        return new GatewayException(502, "upstream_error", "upstream_unreachable",
-                e.getMessage() == null ? "upstream stream failed" : e.getMessage());
+        String msg = e.getMessage() == null ? "upstream stream failed" : e.getMessage();
+        if (requestUrl != null && !requestUrl.isBlank()) {
+            msg = msg + " · " + requestUrl;
+        }
+        return new GatewayException(502, "upstream_error", "upstream_unreachable", msg);
+    }
+
+    /** 上游错误摘要：不回吐整页 HTML；附请求 URL 便于确认真实命中渠道。 */
+    private static String summarizeUpstreamError(int status, String body, String requestUrl) {
+        StringBuilder sb = new StringBuilder("upstream returned ").append(status);
+        if (requestUrl != null && !requestUrl.isBlank()) {
+            sb.append(" · ").append(requestUrl);
+        }
+        if (body != null && !body.isBlank()) {
+            String t = body.trim();
+            boolean html = t.regionMatches(true, 0, "<!DOCTYPE", 0, 9)
+                    || t.regionMatches(true, 0, "<html", 0, 5);
+            if (html) {
+                sb.append(" (HTML error page)");
+            } else {
+                String snippet = t.length() > 160 ? t.substring(0, 160) + "…" : t;
+                sb.append(": ").append(snippet.replaceAll("\\s+", " "));
+            }
+        }
+        return sb.toString();
     }
 
     private String buildStreamError(Throwable e) {
         String message;
         if (e instanceof WebClientResponseException wce) {
-            message = "upstream returned " + wce.getStatusCode().value();
+            message = summarizeUpstreamError(wce.getStatusCode().value(), wce.getResponseBodyAsString(), null);
         } else {
             message = e.getMessage() == null ? "upstream stream failed" : e.getMessage();
         }
