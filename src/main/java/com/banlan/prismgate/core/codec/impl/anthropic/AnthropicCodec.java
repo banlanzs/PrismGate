@@ -80,24 +80,30 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                 body.put("stop_sequences", req.getConfig().getStop());
             }
         }
-        // W6: tools
+        // W6: tools（缺 name 的丢弃；缺 input_schema 时补空 object schema）
         if (req.getTools() != null && !req.getTools().isEmpty()) {
             List<Map<String, Object>> tools = new ArrayList<>();
             for (UnifiedTool t : req.getTools()) {
+                if (t.getName() == null || t.getName().isBlank()) {
+                    continue;
+                }
                 Map<String, Object> tool = new LinkedHashMap<>();
                 tool.put("name", t.getName());
                 if (t.getDescription() != null) {
                     tool.put("description", t.getDescription());
                 }
-                if (t.getInputSchema() != null) {
-                    tool.put("input_schema", t.getInputSchema());
-                }
+                tool.put("input_schema", t.getInputSchema() != null
+                        ? t.getInputSchema() : emptyObjectSchema());
                 tools.add(tool);
             }
-            body.put("tools", tools);
+            if (!tools.isEmpty()) {
+                body.put("tools", tools);
+            }
         }
-        if (req.getToolChoice() != null) {
-            body.put("tool_choice", req.getToolChoice());
+        // OpenAI 系 tool_choice 是字符串 ("auto"/"none"/"required")；Anthropic 必须是对象 {"type":...}
+        Object anthropicToolChoice = toAnthropicToolChoice(req.getToolChoice());
+        if (anthropicToolChoice != null) {
+            body.put("tool_choice", anthropicToolChoice);
         }
         if (req.isStream()) {
             body.put("stream", true);
@@ -658,6 +664,39 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
             case "content_filter" -> "end_turn";
             default -> "end_turn";
         };
+    }
+
+    /**
+     * OpenAI 风格 tool_choice 字符串 -> Anthropic 对象.
+     * auto/none/required/any -> {"type":...}；已是 JSON 对象串则透传解析结果；其它非空串当 function 名.
+     */
+    private Object toAnthropicToolChoice(String toolChoice) {
+        if (toolChoice == null || toolChoice.isBlank()) {
+            return null;
+        }
+        String v = toolChoice.trim();
+        if (v.startsWith("{")) {
+            try {
+                return objectMapper.readValue(v, Object.class);
+            } catch (Exception ignored) {
+                // fall through
+            }
+        }
+        return switch (v.toLowerCase()) {
+            case "auto" -> Map.of("type", "auto");
+            case "none" -> Map.of("type", "none");
+            case "required", "any" -> Map.of("type", "any");
+            default -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("type", "tool");
+                m.put("name", v);
+                yield m;
+            }
+        };
+    }
+
+    private static Map<String, Object> emptyObjectSchema() {
+        return Map.of("type", "object", "properties", Map.of());
     }
 
     private JsonNode readTree(String raw) {

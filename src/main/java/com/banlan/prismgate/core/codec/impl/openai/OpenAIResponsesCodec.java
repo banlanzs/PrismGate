@@ -180,22 +180,26 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
         }
         body.put("input", input);
 
-        // tools 扁平结构 (name 在顶层, 不在 function.name)
+        // tools 扁平结构 (name 在顶层, 不在 function.name)；缺 name 丢弃；缺 parameters 补空 object
         if (req.getTools() != null && !req.getTools().isEmpty()) {
             List<Object> tools = new ArrayList<>();
             for (UnifiedTool t : req.getTools()) {
+                if (t.getName() == null || t.getName().isBlank()) {
+                    continue;
+                }
                 Map<String, Object> tool = new LinkedHashMap<>();
                 tool.put("type", "function");
                 tool.put("name", t.getName());
                 if (t.getDescription() != null) {
                     tool.put("description", t.getDescription());
                 }
-                if (t.getInputSchema() != null) {
-                    tool.put("parameters", t.getInputSchema());
-                }
+                tool.put("parameters", t.getInputSchema() != null
+                        ? t.getInputSchema() : emptyObjectSchema());
                 tools.add(tool);
             }
-            body.put("tools", tools);
+            if (!tools.isEmpty()) {
+                body.put("tools", tools);
+            }
         }
         if (req.getToolChoice() != null) {
             body.put("tool_choice", req.getToolChoice());
@@ -884,6 +888,10 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
             }
         }
         return nodeToObject(node);
+    }
+
+    private static Map<String, Object> emptyObjectSchema() {
+        return Map.of("type", "object", "properties", Map.of());
     }
 
     private Object nodeToObject(JsonNode node) {

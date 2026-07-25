@@ -47,6 +47,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -326,8 +328,12 @@ public class AdminService {
     }
 
     public Mono<Void> deleteChannel(Long id) {
-        return Mono.fromRunnable(() -> channelMapper.deleteById(id))
-                .subscribeOn(Schedulers.boundedElastic()).then();
+        return Mono.fromRunnable(() -> {
+            // model_mapping 无 FK CASCADE，删渠道时必须一并清掉，否则令牌编辑/可选模型仍残留孤儿映射
+            modelMappingMapper.delete(new LambdaQueryWrapper<ModelMapping>()
+                    .eq(ModelMapping::getChannelId, id));
+            channelMapper.deleteById(id);
+        }).subscribeOn(Schedulers.boundedElastic()).then();
     }
 
     public Mono<Integer> clearUsageLogs() {
@@ -380,10 +386,26 @@ public class AdminService {
 
     /** 按渠道分组的完整模型映射（渠道编辑回显 + 列表展示用，保留 gateway↔upstream 完整关系，支持一个上游对多个对外名）。 */
     public Mono<Map<Long, List<ModelMapping>>> mappingsByChannel() {
-        return Mono.fromCallable(() -> modelMappingMapper.selectList(null).stream()
-                        .filter(m -> m.getChannelId() != null)
-                        .collect(Collectors.groupingBy(ModelMapping::getChannelId)))
-                .subscribeOn(Schedulers.boundedElastic());
+        return Mono.fromCallable(() -> {
+            Set<Long> existingChannelIds = channelMapper.selectList(null).stream()
+                    .map(Channel::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            return modelMappingMapper.selectList(null).stream()
+                    .filter(m -> m.getChannelId() != null && existingChannelIds.contains(m.getChannelId()))
+                    .collect(Collectors.groupingBy(ModelMapping::getChannelId));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** 当前仍存在渠道上的对外模型名（令牌编辑可选模型；排除已删渠道的孤儿映射）。 */
+    public Mono<List<String>> listActiveGatewayModels() {
+        return mappingsByChannel().map(map -> map.values().stream()
+                .flatMap(List::stream)
+                .map(ModelMapping::getGatewayModel)
+                .filter(value -> value != null && !value.isBlank())
+                .distinct()
+                .sorted()
+                .toList());
     }
 
     /**

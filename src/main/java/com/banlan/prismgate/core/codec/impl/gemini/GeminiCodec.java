@@ -187,21 +187,25 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                 body.put("generationConfig", genConfig);
             }
         }
-        // W6: tools -> function_declarations
+        // W6: tools -> function_declarations（缺 name 丢弃；缺 parameters 补空 object）
         if (req.getTools() != null && !req.getTools().isEmpty()) {
             List<Map<String, Object>> fds = new ArrayList<>();
             for (UnifiedTool t : req.getTools()) {
+                if (t.getName() == null || t.getName().isBlank()) {
+                    continue;
+                }
                 Map<String, Object> fd = new LinkedHashMap<>();
                 fd.put("name", t.getName());
                 if (t.getDescription() != null) {
                     fd.put("description", t.getDescription());
                 }
-                if (t.getInputSchema() != null) {
-                    fd.put("parameters", t.getInputSchema());
-                }
+                fd.put("parameters", t.getInputSchema() != null
+                        ? t.getInputSchema() : Map.of("type", "object", "properties", Map.of()));
                 fds.add(fd);
             }
-            body.put("tools", List.of(Map.of("function_declarations", fds)));
+            if (!fds.isEmpty()) {
+                body.put("tools", List.of(Map.of("function_declarations", fds)));
+            }
         }
         return writeJson(body);
     }

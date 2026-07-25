@@ -367,7 +367,12 @@
 
     function openEditUser(button) {
         const quota = Number(button.dataset.quota || 0);
-        renderScope('edit', parseScope(button.dataset.channelIds), parseScope(button.dataset.models));
+        // 仅保留当前仍存在渠道 / 模型上的勾选，避免已删渠道残留显示为已选
+        const liveChannelIds = new Set((scopeChannels || []).map(item => String(typeof item === 'object' ? item.id : item)));
+        const liveModels = new Set((scopeModels || []).map(item => String(typeof item === 'object' ? (item.id || item.name || item) : item)));
+        const selectedChannels = parseScope(button.dataset.channelIds).filter(id => liveChannelIds.has(String(id)));
+        const selectedModels = parseScope(button.dataset.models).filter(m => liveModels.has(String(m)));
+        renderScope('edit', selectedChannels, selectedModels);
         const form = document.getElementById('editUserForm');
         form.action = '/users/' + button.dataset.id;
         document.getElementById('editUsername').value = button.dataset.username || '';

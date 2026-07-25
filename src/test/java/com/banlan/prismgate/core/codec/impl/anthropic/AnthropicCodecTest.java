@@ -294,4 +294,49 @@ class AnthropicCodecTest {
         assertThat(usage.path("cache_read_input_tokens").asInt()).isEqualTo(253167);
         assertThat(usage.path("cache_creation_input_tokens").asInt()).isEqualTo(5567);
     }
+
+    @Test
+    void encode_toolChoiceStringMappedToObject() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .tools(List.of(com.banlan.prismgate.core.ir.UnifiedTool.builder()
+                        .name("weather").build()))
+                .toolChoice("auto")
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        // Anthropic 要求对象，不能是字符串 "auto"
+        assertThat(body.get("tool_choice").isObject()).isTrue();
+        assertThat(body.get("tool_choice").get("type").asText()).isEqualTo("auto");
+        // 缺 input_schema 时补空 object
+        assertThat(body.get("tools").get(0).get("input_schema").get("type").asText()).isEqualTo("object");
+    }
+
+    @Test
+    void encode_toolChoiceRequiredMappedToAny() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .toolChoice("required")
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        assertThat(body.get("tool_choice").get("type").asText()).isEqualTo("any");
+    }
+
+    @Test
+    void encode_skipsToolsWithBlankName() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .tools(List.of(
+                        com.banlan.prismgate.core.ir.UnifiedTool.builder().name(null).build(),
+                        com.banlan.prismgate.core.ir.UnifiedTool.builder().name("weather").build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        assertThat(body.get("tools")).hasSize(1);
+        assertThat(body.get("tools").get(0).get("name").asText()).isEqualTo("weather");
+    }
 }

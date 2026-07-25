@@ -318,13 +318,14 @@ public class AdminUiController {
 
     @GetMapping({"/tokens", "/users"})
     public Mono<String> users(Model model) {
-        return Mono.zip(adminService.listUsers(), adminService.listChannels(), adminService.mappingsByChannel(), adminService.totalCostByUser())
+        return Mono.zip(adminService.listUsers(), adminService.listChannels(),
+                        adminService.listActiveGatewayModels(), adminService.totalCostByUser())
                 .doOnNext(tuple -> {
                     model.addAttribute("users", tuple.getT1());
                     model.addAttribute("channels", tuple.getT2());
                     model.addAttribute("userCostMap", tuple.getT4());
-                    model.addAttribute("gatewayModels", tuple.getT3().values().stream().flatMap(List::stream)
-                            .map(ModelMapping::getGatewayModel).filter(value -> value != null && !value.isBlank()).distinct().sorted().toList());
+                    // 仅当前仍存在渠道上的对外模型，不含已删渠道的孤儿映射
+                    model.addAttribute("gatewayModels", tuple.getT3());
                     model.addAttribute("active", "users");
                 }).thenReturn("admin/users");
     }

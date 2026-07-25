@@ -249,4 +249,22 @@ class OpenAIChatCodecTest {
         assertThat(((java.util.Map<?, ?>) tu.getToolInput()).get("city")).isEqualTo("BJ");
         assertThat(ir.getFinishReason()).isEqualTo("tool_calls");
     }
+
+    @Test
+    void encode_toolsMissingParameters_defaultsToEmptyObjectSchema() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .tools(List.of(
+                        com.banlan.prismgate.core.ir.UnifiedTool.builder().name("ns_tool").description("no schema").build(),
+                        com.banlan.prismgate.core.ir.UnifiedTool.builder().name(null).build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        assertThat(body.get("tools")).hasSize(1);
+        JsonNode fn = body.get("tools").get(0).get("function");
+        assertThat(fn.get("name").asText()).isEqualTo("ns_tool");
+        assertThat(fn.get("parameters").get("type").asText()).isEqualTo("object");
+        assertThat(fn.get("parameters").get("properties").isObject()).isTrue();
+    }
 }

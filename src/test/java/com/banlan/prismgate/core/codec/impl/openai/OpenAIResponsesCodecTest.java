@@ -349,4 +349,21 @@ class OpenAIResponsesCodecTest {
         JsonNode node = objectMapper.valueToTree(codec.encodeClient(resp));
         assertThat(node.has("usage")).isFalse();
     }
+
+    @Test
+    void encode_toolsMissingParameters_defaultsToEmptyObjectSchema() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .tools(List.of(
+                        com.banlan.prismgate.core.ir.UnifiedTool.builder().name("ns_tool").build(),
+                        com.banlan.prismgate.core.ir.UnifiedTool.builder().name("").build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        assertThat(body.get("tools")).hasSize(1);
+        JsonNode tool = body.get("tools").get(0);
+        assertThat(tool.get("name").asText()).isEqualTo("ns_tool");
+        assertThat(tool.get("parameters").get("type").asText()).isEqualTo("object");
+    }
 }

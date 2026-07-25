@@ -1140,6 +1140,8 @@ public class ChatService {
     /**
      * 透传用：从请求上下文复制 body 后替换 model；OpenAI 流式请求同时补 usage 选项。
      * 复制的是已解析树，不再对 rawBody 调用 readTree。
+     * 同时清洗 tools：丢弃 name 为空的项，并为缺 parameters/input_schema 的 function 补空 object schema，
+     * 避免 Codex 等客户端发出的「无参数 namespace tool」触发上游 422 missing field parameters。
      */
     private String preparePassthroughBody(SelectedContext ctx, boolean includeUsage) {
         try {
@@ -1154,9 +1156,64 @@ public class ChatService {
                     options.put("include_usage", true);
                 }
             }
+            sanitizeToolsInBody(body);
             return objectMapper.writeValueAsString(body);
         } catch (Exception e) {
             throw new GatewayException(400, "invalid_request_error", "invalid_json", "failed to process body");
+        }
+    }
+
+    /**
+     * 清洗透传 body 中的 tools[]：
+     * - Chat 形态: {type, function:{name, description, parameters?}}
+     * - Responses 形态: {type, name, description, parameters?}
+     * - Anthropic 形态: {name, description, input_schema?}（无 type）
+     */
+    private void sanitizeToolsInBody(ObjectNode body) {
+        JsonNode toolsNode = body.get("tools");
+        if (toolsNode == null || !toolsNode.isArray() || toolsNode.isEmpty()) {
+            return;
+        }
+        com.fasterxml.jackson.databind.node.ArrayNode cleaned = objectMapper.createArrayNode();
+        for (JsonNode t : toolsNode) {
+            if (t == null || !t.isObject()) {
+                continue;
+            }
+            ObjectNode tool = (ObjectNode) t.deepCopy();
+            JsonNode fn = tool.get("function");
+            if (fn != null && fn.isObject()) {
+                ObjectNode function = (ObjectNode) fn;
+                String name = function.path("name").asText(null);
+                if (name == null || name.isBlank()) {
+                    continue;
+                }
+                ensureObjectSchemaField(function, "parameters");
+                cleaned.add(tool);
+            } else if (tool.has("name")) {
+                String name = tool.path("name").asText(null);
+                if (name == null || name.isBlank()) {
+                    continue;
+                }
+                // Anthropic 扁平 tool 无 type；Responses 有 type=function
+                if (tool.has("type")) {
+                    ensureObjectSchemaField(tool, "parameters");
+                } else {
+                    ensureObjectSchemaField(tool, "input_schema");
+                }
+                cleaned.add(tool);
+            } else {
+                cleaned.add(tool);
+            }
+        }
+        body.set("tools", cleaned);
+    }
+
+    private void ensureObjectSchemaField(ObjectNode node, String field) {
+        if (!node.hasNonNull(field) || node.get(field).isNull()) {
+            ObjectNode schema = objectMapper.createObjectNode();
+            schema.put("type", "object");
+            schema.putObject("properties");
+            node.set(field, schema);
         }
     }
 

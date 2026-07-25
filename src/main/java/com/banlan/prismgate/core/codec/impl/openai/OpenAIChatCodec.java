@@ -163,24 +163,28 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
         }
         body.put("messages", messages);
 
-        // W6: tools
+        // W6: tools（缺 name 丢弃；缺 parameters 时补空 object schema，避免上游 422）
         if (req.getTools() != null && !req.getTools().isEmpty()) {
             List<Map<String, Object>> tools = new ArrayList<>();
             for (UnifiedTool t : req.getTools()) {
+                if (t.getName() == null || t.getName().isBlank()) {
+                    continue;
+                }
                 Map<String, Object> fn = new LinkedHashMap<>();
                 fn.put("name", t.getName());
                 if (t.getDescription() != null) {
                     fn.put("description", t.getDescription());
                 }
-                if (t.getInputSchema() != null) {
-                    fn.put("parameters", t.getInputSchema());
-                }
+                fn.put("parameters", t.getInputSchema() != null
+                        ? t.getInputSchema() : emptyObjectSchema());
                 Map<String, Object> tool = new LinkedHashMap<>();
                 tool.put("type", "function");
                 tool.put("function", fn);
                 tools.add(tool);
             }
-            body.put("tools", tools);
+            if (!tools.isEmpty()) {
+                body.put("tools", tools);
+            }
         }
         if (req.getToolChoice() != null) {
             body.put("tool_choice", req.getToolChoice());
@@ -515,6 +519,10 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static Map<String, Object> emptyObjectSchema() {
+        return Map.of("type", "object", "properties", Map.of());
     }
 
     /** 对象 -> OpenAI arguments JSON 字符串 (二次序列化). null/空 -> "{}". */

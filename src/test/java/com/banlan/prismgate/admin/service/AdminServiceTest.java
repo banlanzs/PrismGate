@@ -254,6 +254,7 @@ class AdminServiceTest {
     @Test
     void mappingsByChannel_preservesMultipleGatewayModelsForOneUpstreamModel() {
         ModelMappingMapper mappingMapper = mock(ModelMappingMapper.class);
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
         ModelMapping first = new ModelMapping();
         first.setChannelId(12L);
         first.setGatewayModel("mimo-v2.5");
@@ -263,9 +264,12 @@ class AdminServiceTest {
         second.setGatewayModel("gpt-4o");
         second.setUpstreamModel("mimo-v2.5");
         when(mappingMapper.selectList(null)).thenReturn(List.of(first, second));
+        Channel ch = new Channel();
+        ch.setId(12L);
+        when(channelMapper.selectList(null)).thenReturn(List.of(ch));
 
         AdminService service = new AdminService(
-                mock(ChannelMapper.class), mappingMapper, mock(AppUserMapper.class),
+                channelMapper, mappingMapper, mock(AppUserMapper.class),
                 mock(UsageLogMapper.class), mock(DebugLogMapper.class),
                 mock(SettingService.class), mock(WebClient.class),null,mock(ChannelKeyMapper.class),mock(ChannelKeyService.class));
 
@@ -276,6 +280,53 @@ class AdminServiceTest {
                 .containsExactly("mimo-v2.5", "gpt-4o");
         assertThat(result.get(12L)).extracting(ModelMapping::getUpstreamModel)
                 .containsOnly("mimo-v2.5");
+    }
+
+    @Test
+    void mappingsByChannel_excludesOrphanMappingsOfDeletedChannels() {
+        ModelMappingMapper mappingMapper = mock(ModelMappingMapper.class);
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        ModelMapping live = new ModelMapping();
+        live.setChannelId(1L);
+        live.setGatewayModel("alive-model");
+        live.setUpstreamModel("u1");
+        ModelMapping orphan = new ModelMapping();
+        orphan.setChannelId(99L);
+        orphan.setGatewayModel("deleted-channel-model");
+        orphan.setUpstreamModel("u99");
+        when(mappingMapper.selectList(null)).thenReturn(List.of(live, orphan));
+        Channel ch = new Channel();
+        ch.setId(1L);
+        when(channelMapper.selectList(null)).thenReturn(List.of(ch));
+
+        AdminService service = new AdminService(
+                channelMapper, mappingMapper, mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class), null,
+                mock(ChannelKeyMapper.class), mock(ChannelKeyService.class));
+
+        Map<Long, List<ModelMapping>> result = service.mappingsByChannel().block();
+        List<String> active = service.listActiveGatewayModels().block();
+
+        assertThat(result).containsOnlyKeys(1L);
+        assertThat(active).containsExactly("alive-model");
+        assertThat(active).doesNotContain("deleted-channel-model");
+    }
+
+    @Test
+    void deleteChannel_alsoRemovesModelMappings() {
+        ChannelMapper channelMapper = mock(ChannelMapper.class);
+        ModelMappingMapper mappingMapper = mock(ModelMappingMapper.class);
+        AdminService service = new AdminService(
+                channelMapper, mappingMapper, mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                mock(SettingService.class), mock(WebClient.class), null,
+                mock(ChannelKeyMapper.class), mock(ChannelKeyService.class));
+
+        service.deleteChannel(42L).block();
+
+        verify(mappingMapper).delete(any());
+        verify(channelMapper).deleteById(42L);
     }
 
     @Test
