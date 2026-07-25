@@ -14,8 +14,9 @@ spring:
       # Docker/MySQL 会话若回落到非 UTF-8 客户端字符集，中文渠道名会在 insert/update 时触发
       # Incorrect string value。这里在每个新连接建好后强制 SET NAMES utf8mb4，避免依赖驱动协商。
       connection-init-sql: SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci
-      # 鉴权/选渠道/双写日志共抢连接；5 在管理端轮询+网关并发下易排队
-      maximum-pool-size: 10
+      # 鉴权/选渠道/双写日志/管理台聚合查询共抢连接；仪表盘首屏 Mono.zip 可同时发起 7 条聚合查询，
+      # 留 8 条给代理请求日志批写入。Lite 模式 application-lite.yml 覆盖为更小池。
+      maximum-pool-size: 15
       minimum-idle: 2
       idle-timeout: 60000
       connection-timeout: 5000
@@ -106,9 +107,33 @@ gateway:
     retention-days: 30       # 日志保留天数，超过则由定时任务清理
     debug-enabled: false     # 默认关：开启会攒 body 写 debug_log，CPU/IO 很重
     debug-retention-minutes: 30  # debug_log 保留分钟数，超时自动清理
+    write-buffer:
+      capacity: ${GATEWAY_LOG_BUFFER_CAPACITY:512}
+      batch-size: ${GATEWAY_LOG_BATCH_SIZE:32}
+      max-bytes: ${GATEWAY_LOG_BUFFER_MAX_BYTES:67108864}
+      flush-interval: ${GATEWAY_LOG_FLUSH_INTERVAL:200ms}
+      shutdown-timeout: ${GATEWAY_LOG_SHUTDOWN_TIMEOUT:5s}
 
 logging:
   level:
     com.banlan.prismgate: info
     org.springframework.web.reactive: info
+
+# 运行指标：health 仅暴露最小状态；metrics/prometheus 仍需通过 API Key 鉴权。
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      # 健康探针会触发 Redis/MySQL 指标检查；短缓存避免高并发探针反复打依赖。
+      cache:
+        time-to-live: 2s
+  metrics:
+    tags:
+      application: ${spring.application.name}
 

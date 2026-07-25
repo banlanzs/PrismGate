@@ -60,4 +60,8 @@ public class UsageLog {
     /** 关联的调试日志（瞬态，不落 usage_log 表；LogService 写入后置到 debug_log）。 */
     @TableField(exist = false)
     private DebugLog debugLog;
+
+    /** Lite 模式：待入库标记。true 表示该日志尚未 INSERT，由 BatchWriter 用 insert 代替 updateById。 */
+    @TableField(exist = false)
+    private boolean litePending;
 }

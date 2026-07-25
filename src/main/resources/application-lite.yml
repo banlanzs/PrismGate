@@ -1,0 +1,30 @@
+# Lite 配置：单实例，无需 Redis，本地限流与负载计数
+# 激活: SPRING_PROFILES_ACTIVE=lite
+
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+  datasource:
+    hikari:
+      # Lite 无 Redis 且活跃请求走内存表（少一次 logStart DB INSERT），可降低连接池
+      maximum-pool-size: 8
+      minimum-idle: 1
+      connection-timeout: 4000
+
+gateway:
+  load-balance:
+    distributed: false
+    health-aware: true
+  log:
+    write-buffer:
+      capacity: ${GATEWAY_LOG_BUFFER_CAPACITY:256}
+      batch-size: ${GATEWAY_LOG_BATCH_SIZE:16}
+      max-bytes: ${GATEWAY_LOG_BUFFER_MAX_BYTES:33554432}
+      flush-interval: ${GATEWAY_LOG_FLUSH_INTERVAL:300ms}
+
+logging:
+  level:
+    com.banlan.prismgate: ${LITE_LOG_LEVEL:info}

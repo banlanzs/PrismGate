@@ -1,12 +1,10 @@
 package com.banlan.prismgate.core.service;
 
-import com.banlan.prismgate.infra.entity.DebugLog;
 import com.banlan.prismgate.infra.entity.UsageLog;
-import com.banlan.prismgate.infra.mapper.DebugLogMapper;
 import com.banlan.prismgate.infra.mapper.UsageLogMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -18,26 +16,60 @@ import java.util.List;
 /**
  * 请求日志写入 — 对标 reference/ccLoad 的"请求开始即显示"模型.
  *
- * 设计（简化版，去掉批量队列以换取实时性 — 本项目单实例低吞吐，实时优先）:
- *   - logStart: 请求开始时插入一条 status="处理中" 的记录，返回自增 id.
- *   - logComplete: 请求完成/失败时按 id 更新同一条（latency / tokens / status / code / message）.
- *   - 关联的 debug_log（若有）在同一事务内沿主记录写入.
- *   - DB 调用走 boundedElastic，不阻塞 WebFlux 事件循环.
+ * 设计：
+ *   - logStart (Full 模式): 请求开始时插入一条 status="处理中" 的记录，返回自增 id.
+ *   - logStart (Lite 模式): 请求开始时不写库，存入 ActiveRequestTable，返回本地递增 id.
+ *   - logComplete: 完成事件进入有界队列，按批更新/插入同一条记录并写关联 debug_log.
+ *   - 队列满时走 boundedElastic 直写；所有阻塞 JDBC 调用都与 WebFlux 事件循环隔离.
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class LogService {
 
     private final UsageLogMapper usageLogMapper;
-    private final DebugLogMapper debugLogMapper;
+    private final UsageLogWriteBuffer usageLogWriteBuffer;
+
+    /** Lite 模式活跃请求内存表（仅 profile=lite 时注入），Full 模式下为 null。 */
+    @Autowired(required = false)
+    private ActiveRequestTable activeRequestTable;
+
+    /** Lite 模式专用批写入器：将 pending INSERT 与 UPDATE 混合提交。 */
+    @Autowired(required = false)
+    private UsageLogBatchWriter batchWriter;
+
+    public LogService(UsageLogMapper usageLogMapper, UsageLogWriteBuffer usageLogWriteBuffer) {
+        this.usageLogMapper = usageLogMapper;
+        this.usageLogWriteBuffer = usageLogWriteBuffer;
+    }
 
     /**
      * 请求开始时插入一条"处理中"日志，返回自增 id（用于后续 logComplete）.
-     * status=2 表示处理中，由前端渲染为黄色"处理中".
-     * 如果 DB 写入失败，返回 id=-1（不阻塞请求链路）.
+     * Full  模式: DB INSERT (status=2)，返回 MySQL 自增 id.
+     * Lite  模式: 内存暂存（无 DB 写入），返回本地递增 id.
+     * 如果 DB/内存写入失败，返回 id=-1（不阻塞请求链路）.
      */
     public Mono<Long> logStart(UsageLog entry) {
+        if (activeRequestTable != null) {
+            return Mono.fromCallable(() -> {
+                        if (entry.getCreatedAt() == null) {
+                            entry.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+                        }
+                        if (entry.getStatus() == null) {
+                            entry.setStatus(2); // 处理中
+                        }
+                        long tempId = activeRequestTable.allocate(entry);
+                        if (tempId <= 0) {
+                            // 内存表满，退化到 DB INSERT
+                            usageLogMapper.insert(entry);
+                            return entry.getId();
+                        }
+                        return tempId;
+                    })
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .doOnError(e -> log.error("logStart (lite) failed: {}", e.toString()))
+                    .onErrorReturn(-1L);
+        }
+
         return Mono.fromCallable(() -> {
                     if (entry.getCreatedAt() == null) {
                         entry.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -64,12 +96,47 @@ public class LogService {
             log.warn("logComplete skipped: invalid logId={} (logStart may have failed)", entry.getId());
             return Mono.empty();
         }
-        return Mono.fromCallable(() -> entry)
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(this::doComplete)
+
+        // Lite 模式：从内存表取出原始快照，合并完成数据
+        if (activeRequestTable != null && batchWriter != null) {
+            UsageLog original = activeRequestTable.deallocate(entry.getId());
+            if (original != null) {
+                // 合并完成数据到原始快照，标记为待 INSERT
+                mergeComplete(original, entry);
+                original.setLitePending(true);
+                return usageLogWriteBuffer.submit(original)
+                        .doOnError(e -> log.error("logComplete (lite) failed for logId={}: {}", entry.getId(), e.toString()))
+                        .onErrorResume(e -> Mono.empty())
+                        .then();
+            }
+            // 内存表无快照（可能被驱逐或从退化路径进入），走普通 UPDATE 路径
+        }
+
+        return usageLogWriteBuffer.submit(entry)
                 .doOnError(e -> log.error("logComplete failed for logId={}: {}", entry.getId(), e.toString()))
                 .onErrorResume(e -> Mono.empty())
                 .then();
+    }
+
+    /** 将完成数据合并到原始快照（跳过原始快照中已设的值，只覆盖完成字段）。 */
+    private static void mergeComplete(UsageLog original, UsageLog complete) {
+        original.setStatus(complete.getStatus());
+        original.setStatusCode(complete.getStatusCode());
+        original.setLatencyMs(complete.getLatencyMs());
+        original.setFirstByteMs(complete.getFirstByteMs());
+        original.setMessage(complete.getMessage());
+        if (complete.getPromptTokens() != null) original.setPromptTokens(complete.getPromptTokens());
+        if (complete.getCompletionTokens() != null) original.setCompletionTokens(complete.getCompletionTokens());
+        if (complete.getTotalTokens() != null) original.setTotalTokens(complete.getTotalTokens());
+        if (complete.getCacheReadTokens() != null) original.setCacheReadTokens(complete.getCacheReadTokens());
+        if (complete.getCacheWriteTokens() != null) original.setCacheWriteTokens(complete.getCacheWriteTokens());
+        if (complete.getCost() != null) original.setCost(complete.getCost());
+        if (complete.getDebugLog() != null) original.setDebugLog(complete.getDebugLog());
+    }
+
+    /** 管理台查询当前"处理中"的活跃请求条目（仅 Lite 模式有数据，Full 模式返回空列表）。 */
+    public List<UsageLog> activeEntries() {
+        return activeRequestTable != null ? activeRequestTable.snapshot() : List.of();
     }
 
     /**
@@ -101,23 +168,5 @@ public class LogService {
                     return updated;
                 })
                 .subscribeOn(Schedulers.boundedElastic());
-    }
-    /** 完成写入：先写 usage_log（UPDATE），再写 debug_log（INSERT，若有）. */
-    private Mono<Void> doComplete(UsageLog entry) {
-        return Mono.fromCallable(() -> {
-            usageLogMapper.updateById(entry);
-            if (entry.getDebugLog() != null) {
-                DebugLog d = entry.getDebugLog();
-                if (d.getCreatedAt() == null) {
-                    d.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
-                }
-                debugLogMapper.insert(d);
-                log.info("debug log written for logId={}, reqBody={}B respBody={}B",
-                        entry.getId(),
-                        d.getReqBody() != null ? d.getReqBody().length : 0,
-                        d.getRespBody() != null ? d.getRespBody().length : 0);
-            }
-            return true;
-        }).then();
     }
 }

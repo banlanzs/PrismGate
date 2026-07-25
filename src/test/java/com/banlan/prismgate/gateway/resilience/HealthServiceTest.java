@@ -1,19 +1,30 @@
 package com.banlan.prismgate.gateway.resilience;
 
+import com.banlan.prismgate.infra.entity.Channel;
 import com.banlan.prismgate.infra.mapper.ChannelMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDateTime;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class HealthServiceTest {
 
+    private ChannelMapper mapper;
     private HealthService healthService;
 
     @BeforeEach
     void setUp() {
-        healthService = new HealthService(mock(ChannelMapper.class));
+        mapper = mock(ChannelMapper.class);
+        healthService = spy(new HealthService(mapper));
     }
 
     @Test
@@ -34,5 +45,54 @@ class HealthServiceTest {
         assertThat(healthService.isChannelLevelFailure(404)).isFalse();
         assertThat(healthService.isChannelLevelFailure(422)).isFalse();
         assertThat(healthService.isChannelLevelFailure(406)).isFalse();
+    }
+
+    @Test
+    void recordSuccess_skipsDatabaseWork_whenSelectedChannelIsHealthy() {
+        Channel healthy = channel(1L, 1, 0, 0, null);
+        doNothing().when(healthService).doRecordSuccess(1L);
+
+        healthService.recordSuccess(healthy);
+
+        verifyNoInteractions(mapper);
+        verify(healthService, never()).doRecordSuccess(1L);
+    }
+
+    @Test
+    void recordSuccess_persistsRecovery_whenSelectedChannelIsNotHealthy() {
+        Channel recovering = channel(1L, 2, 3, 1, LocalDateTime.now());
+        doNothing().when(healthService).doRecordSuccess(1L);
+
+        healthService.recordSuccess(recovering);
+
+        verify(healthService, timeout(1000)).doRecordSuccess(1L);
+    }
+
+    @Test
+    void recordSuccess_byIdRemainsImmediateCompatibilityPath() {
+        doNothing().when(healthService).doRecordSuccess(1L);
+
+        healthService.recordSuccess(1L);
+
+        verify(healthService, timeout(1000)).doRecordSuccess(1L);
+    }
+
+    @Test
+    void recordFailure_stillPersistsUpstreamFailure() {
+        doNothing().when(healthService).doRecordFailure(1L, 2);
+
+        healthService.recordFailure(1L, 502);
+
+        verify(healthService, timeout(1000)).doRecordFailure(1L, 2);
+    }
+
+    private Channel channel(Long id, int status, int failCount, int openCount, LocalDateTime lastCheckTime) {
+        Channel channel = new Channel();
+        channel.setId(id);
+        channel.setStatus(status);
+        channel.setFailCount(failCount);
+        channel.setOpenCount(openCount);
+        channel.setLastCheckTime(lastCheckTime);
+        return channel;
     }
 }

@@ -58,7 +58,11 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
     /** 入口: Responses body -> IR. input(string|array)->messages, instructions->system, tools 扁平. */
     @Override
     public UnifiedChatRequest decode(String rawBody) {
-        JsonNode root = readTree(rawBody);
+        return decode(readTree(rawBody));
+    }
+
+    @Override
+    public UnifiedChatRequest decode(JsonNode root) {
         String model = root.path("model").asText(null);
         List<UnifiedMessage> messages = new ArrayList<>();
 

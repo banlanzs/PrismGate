@@ -1,8 +1,10 @@
 package com.banlan.prismgate.gateway.resilience;
 
 import com.banlan.prismgate.gateway.exception.GatewayException;
+import com.banlan.prismgate.infra.metrics.GatewayRequestMetrics;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -14,11 +16,13 @@ import java.util.concurrent.Semaphore;
  * 按来源 IP 的硬性并发限制。
  * 每个 IP 独立一个 Semaphore，不影响其他用户。
  *
- * <p>启动时只用 yml 默认值；管理员修改设置后由 AdminService 调用 refresh() 热重载。
+ * <p>启动时先用 yml 默认值，再通过 {@link #refresh()} 从 DB 加载已保存的管理员设置。
+ * 管理员修改设置后由 AdminService 调用 refresh() 热重载。
  * 超限时返回 429 concurrency_limit_exceeded。
  */
 @Slf4j
 @Component
+@DependsOn("settingService")
 public class ConcurrencyGuard {
 
     @Value("${ratelimit.concurrency-max:5}")
@@ -33,6 +37,9 @@ public class ConcurrencyGuard {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SettingService settingService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GatewayRequestMetrics requestMetrics;
+
     public ConcurrencyGuard() {
         // 空构造，@Value 在 PostConstruct 前注入
     }
@@ -40,7 +47,9 @@ public class ConcurrencyGuard {
     @jakarta.annotation.PostConstruct
     void init() {
         this.perIpMax = ymlDefault;
-        log.info("ConcurrencyGuard init: max={} per IP, enabled={} (yml default)", perIpMax, enabled);
+        // 从 DB 加载已保存的管理员设置（覆盖 yml 默认值）
+        refresh();
+        log.info("ConcurrencyGuard init: max={} per IP, enabled={}", perIpMax, enabled);
     }
 
     /** 防止海量不同 IP 导致 map 无限增长（粗暴：超限整体清空，下次按需重建）. */
@@ -54,13 +63,17 @@ public class ConcurrencyGuard {
             perIp.clear();
         }
         Semaphore s = perIp.computeIfAbsent(ip, k -> new Semaphore(perIpMax, true));
-        return s.tryAcquire();
+        boolean acquired = s.tryAcquire();
+        if (!acquired && requestMetrics != null) {
+            requestMetrics.recordRejected("concurrency");
+        }
+        return acquired;
     }
 
     /** 释放该 IP 的一个并发许可 */
     public void release(String clientIp) {
-        if (clientIp == null) return;
-        Semaphore s = perIp.get(clientIp);
+        String ip = clientIp != null ? clientIp : "unknown";
+        Semaphore s = perIp.get(ip);
         if (s != null) s.release();
     }
 

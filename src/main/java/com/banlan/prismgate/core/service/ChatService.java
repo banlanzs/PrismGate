@@ -27,7 +27,9 @@ import com.banlan.prismgate.core.ir.UnifiedChatRequest;
 import com.banlan.prismgate.core.ir.UnifiedUsage;
 import com.banlan.prismgate.core.ir.UnifiedChatResponse;
 import com.banlan.prismgate.core.ir.UnifiedStreamChunk;
+import com.banlan.prismgate.infra.config.WebClientProvider;
 import com.banlan.prismgate.infra.entity.UsageLog;
+import com.banlan.prismgate.infra.metrics.GatewayRequestMetrics;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -43,6 +45,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.SignalType;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -80,6 +83,13 @@ public class ChatService {
     private final KeySelector keySelector;
     private final ConcurrencyGuard concurrencyGuard;
 
+    /** 可选运行指标：单测/精简嵌入场景未提供时不影响请求链路。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GatewayRequestMetrics requestMetrics;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WebClientProvider webClientProvider;
+
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {};
     private static final int DEBUG_BODY_LIMIT = 512 * 1024;
@@ -91,6 +101,14 @@ public class ChatService {
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp) {
         return chatNonStream(ingressProto, rawBody, userId, userAgent, clientIp, HttpHeaders.EMPTY);
+    }
+
+    /**
+     * 已完成入口解析的非流式请求。Controller 使用此入口，避免再次解析请求体。
+     */
+    public Mono<String> chatNonStreamContext(String ingressProto, ChatRequestContext request,
+                                             Long userId, String userAgent, String clientIp) {
+        return executeNonStream(ingressProto, request, userId, userAgent, clientIp, "proxy");
     }
 
     /**
@@ -112,22 +130,35 @@ public class ChatService {
     public Mono<String> chatNonStream(String ingressProto, String rawBody, Long userId,
                                       String userAgent, String clientIp, HttpHeaders clientHeaders,
                                       String logSource) {
+        final ChatRequestContext request;
+        try {
+            request = ChatRequestContext.parse(objectMapper, rawBody, clientHeaders);
+        } catch (GatewayException e) {
+            return Mono.error(e);
+        }
+        return executeNonStream(ingressProto, request, userId, userAgent, clientIp, logSource);
+    }
+
+    private Mono<String> executeNonStream(String ingressProto, ChatRequestContext request, Long userId,
+                                          String userAgent, String clientIp, String logSource) {
         if (!concurrencyGuard.tryAcquire(clientIp)) return concurrencyGuard.exceeded();
         long startNano = System.nanoTime();
-        String gatewayModel = parseGatewayModel(rawBody);
-        String traceId = extractTraceId(clientHeaders);
+        beginRouteMetrics();
         return checkRateAndQuota(userId, clientIp).then(
-                parseModelAndList(rawBody, userId, false)
-                        .flatMap(candidates -> buildCtx(candidates.get(0), gatewayModel, rawBody, clientHeaders, traceId)
+                parseModelAndList(request, userId, false)
+                        .flatMap(candidates -> buildCtx(candidates.get(0), request)
                                 .flatMap(seedCtx -> {
                                     UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto, seedCtx.channel().getProtocol(),
                                             null, false, resolveKeyValue(seedCtx), userAgent, clientIp, logSource);
                                     return logService.logStart(seed)
                                             .flatMap(logId -> tryNonStreamChannels(
                                                     ingressProto, candidates, 0, logId, startNano, userId,
-                                                    userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null, traceId));
+                                                    userAgent, clientIp, request, null));
                                 })))
-                .doFinally(sig -> concurrencyGuard.release(clientIp));
+                .doFinally(sig -> {
+                    finishRouteMetrics(ingressProto, false, startNano, sig);
+                    concurrencyGuard.release(clientIp);
+                });
     }
 
     /**
@@ -144,12 +175,23 @@ public class ChatService {
                                                  String userAgent, String clientIp,
                                                  HttpHeaders clientHeaders, Long channelId,
                                                  String logSource) {
+        final ChatRequestContext request;
+        try {
+            request = ChatRequestContext.parse(objectMapper, rawBody, clientHeaders);
+        } catch (GatewayException e) {
+            return Mono.error(e);
+        }
+        return executeNonStreamForChannel(ingressProto, request, userId, userAgent, clientIp, channelId, logSource);
+    }
+
+    private Mono<String> executeNonStreamForChannel(String ingressProto, ChatRequestContext request, Long userId,
+                                                    String userAgent, String clientIp, Long channelId,
+                                                    String logSource) {
         long startNano = System.nanoTime();
-        String gatewayModel = parseGatewayModel(rawBody);
-        String traceId = extractTraceId(clientHeaders);
+        beginRouteMetrics();
         return checkRateAndQuota(userId, clientIp).then(
-                channelService.selectByChannel(channelId, gatewayModel)
-                        .flatMap(selected -> buildCtx(selected, gatewayModel, rawBody, clientHeaders, traceId)
+                channelService.selectByChannel(channelId, request.gatewayModel())
+                        .flatMap(selected -> buildCtx(selected, request)
                                 .flatMap(seedCtx -> {
                                     UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto,
                                             seedCtx.channel().getProtocol(), null, false,
@@ -157,15 +199,15 @@ public class ChatService {
                                     return logService.logStart(seed)
                                             .flatMap(logId -> tryNonStreamChannels(
                                                     ingressProto, List.of(selected), 0, logId, startNano, userId,
-                                                    userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null, traceId));
-                                })));
+                                                    userAgent, clientIp, request, null));
+                                })))
+                .doFinally(sig -> finishRouteMetrics(ingressProto, false, startNano, sig));
     }
 
     private Mono<String> tryNonStreamChannels(String ingressProto, List<SelectedChannel> candidates, int idx,
                                              Long logId, long startNano, Long userId,
-                                             String userAgent, String clientIp, HttpHeaders clientHeaders,
-                                             String gatewayModel, String rawBody, Throwable lastError,
-                                             String traceId) {
+                                             String userAgent, String clientIp, ChatRequestContext request,
+                                             Throwable lastError) {
         if (idx >= candidates.size()) {
             int code = extractStatus(lastError) != null ? extractStatus(lastError) : 502;
             String msg = lastError != null ? errSummary(lastError) : "all channels failed";
@@ -174,47 +216,61 @@ public class ChatService {
             return Mono.error(new GatewayException(502, "upstream_error", "all_channels_failed", msg));
         }
 
-        return buildCtx(candidates.get(idx), gatewayModel, rawBody, clientHeaders, traceId)
+        return buildCtx(candidates.get(idx), request)
                 .flatMap(ctx -> runNonStreamAttempt(ingressProto, candidates, idx, logId, startNano, userId,
-                        userAgent, clientIp, clientHeaders, gatewayModel, rawBody, traceId, ctx));
+                        userAgent, clientIp, request, ctx));
     }
 
     private Mono<String> runNonStreamAttempt(String ingressProto, List<SelectedChannel> candidates, int idx,
                                             Long logId, long startNano, Long userId,
-                                            String userAgent, String clientIp, HttpHeaders clientHeaders,
-                                            String gatewayModel, String rawBody, String traceId,
+                                            String userAgent, String clientIp, ChatRequestContext request,
                                             SelectedContext ctx) {
         String egress = ctx.channel().getProtocol();
         boolean passthrough = ingressProto.equals(egress);
         AtomicInteger upstreamStatus = new AtomicInteger(0);
-        boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
-        DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
+        DebugLogPolicy.CaptureMode captureMode = DebugLogPolicy.mode(settingService,
+                logId == null ? -1L : logId);
+        boolean captureBodies = captureMode.capturesBodies();
+        int bodyLimit = DebugLogPolicy.bodyLimitBytes(settingService, captureMode);
+        DebugHeaders debugHeaders = captureBodies ? new DebugHeaders() : null;
+        DebugExchange debugExchange = captureBodies ? new DebugExchange() : null;
         Long channelId = ctx.channel().getId();
         channelMetrics.acquire(channelId);
 
         Mono<String> attempt;
         if (passthrough) {
-            attempt = proxyNonStreamPassthrough(ctx, debugHeaders, upstreamStatus);
+            attempt = proxyNonStreamPassthrough(ctx, debugHeaders, upstreamStatus, debugExchange);
         } else {
             attempt = proxyNonStreamCrossProtocol(ingressProto, egress, ctx, logId,
-                    startNano, userId, userAgent, clientIp, upstreamStatus);
+                    startNano, userId, userAgent, clientIp, upstreamStatus,
+                    captureMode, debugHeaders, debugExchange);
         }
 
+        Mono<String> timedAttempt = Mono.defer(() -> {
+            long upstreamStart = System.nanoTime();
+            return attempt.doFinally(sig -> finishUpstreamMetrics(egress, false, upstreamStart, sig));
+        });
+
         final int currentIdx = idx;
-        return attempt
+        return timedAttempt
                 .doOnNext(r -> {
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     if (passthrough) {
                         UnifiedUsage usage = parseUsageFromRaw(r, egress);
-                        logService.logComplete(ok(logId, latency, latency, usage, gatewayModel, ctx.upstreamModel())).subscribe();
+                        UsageLog update = ok(logId, latency, latency, usage,
+                                request.gatewayModel(), ctx.upstreamModel());
+                        DebugLogPolicy.attach(update, captureMode, false, () -> buildDebugLog(
+                                logId, "POST", debugExchange.url, debugExchange.reqBody,
+                                debugHeaders.statusOr(200), debugExchange.respBody, debugHeaders, bodyLimit));
+                        logService.logComplete(update).subscribe();
                         if (usage != null) recordQuotaUsage(userId, usage);
                     }
                     // 跨协议成功日志/配额在 proxyNonStreamCrossProtocol 内（含 usage）
-                    healthService.recordSuccess(channelId);
+                    healthService.recordSuccess(ctx.channel());
                     channelMetrics.recordSuccess(channelId, latency);
                     // W13: Key 级成功计数 (selectedKey=null 表示走 channel.apiKey fallback, 不记)
                     if (ctx.selectedKey() != null && ctx.selectedKey().getId() != null) {
-                        keyService.recordSuccess(ctx.selectedKey().getId());
+                        keyService.recordSuccess(ctx.selectedKey());
                     }
                 })
                 .doFinally(sig -> channelMetrics.release(channelId))
@@ -234,10 +290,16 @@ public class ChatService {
                     }
                     if (isFailoverable(e) && currentIdx < candidates.size() - 1) {
                         return tryNonStreamChannels(ingressProto, candidates, currentIdx + 1, logId, startNano,
-                                userId, userAgent, clientIp, clientHeaders, gatewayModel, rawBody, e, traceId);
+                                userId, userAgent, clientIp, request, e);
                     }
                     int statusCode = code != null && code != 0 ? code : 502;
-                    logService.logComplete(fail(logId, statusCode, errSummary(e), latency)).subscribe();
+                    UsageLog update = fail(logId, statusCode, errSummary(e), latency);
+                    DebugLogPolicy.attach(update, captureMode, true, () -> buildDebugLog(
+                            logId, "POST", debugExchange.url, debugExchange.reqBody,
+                            debugHeaders.statusOr(statusCode),
+                            debugExchange.respBody != null ? debugExchange.respBody : errorResponseBody(e),
+                            debugHeaders, bodyLimit));
+                    logService.logComplete(update).subscribe();
                     if (e instanceof GatewayException) {
                         return Mono.error(e);
                     }
@@ -257,6 +319,14 @@ public class ChatService {
         return chatStream(ingressProto, rawBody, userId, userAgent, clientIp, HttpHeaders.EMPTY);
     }
 
+    /**
+     * 已完成入口解析的流式请求。Controller 使用此入口，避免再次解析请求体。
+     */
+    public Flux<ServerSentEvent<String>> chatStreamContext(String ingressProto, ChatRequestContext request,
+                                                           Long userId, String userAgent, String clientIp) {
+        return executeStream(ingressProto, request, userId, userAgent, clientIp, "proxy");
+    }
+
     public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
                                                      String userAgent, String clientIp, HttpHeaders clientHeaders) {
         return chatStream(ingressProto, rawBody, userId, userAgent, clientIp, clientHeaders, "proxy");
@@ -265,22 +335,36 @@ public class ChatService {
     public Flux<ServerSentEvent<String>> chatStream(String ingressProto, String rawBody, Long userId,
                                                      String userAgent, String clientIp, HttpHeaders clientHeaders,
                                                      String logSource) {
+        final ChatRequestContext request;
+        try {
+            request = ChatRequestContext.parse(objectMapper, rawBody, clientHeaders);
+        } catch (GatewayException e) {
+            return Flux.error(e);
+        }
+        return executeStream(ingressProto, request, userId, userAgent, clientIp, logSource);
+    }
+
+    private Flux<ServerSentEvent<String>> executeStream(String ingressProto, ChatRequestContext request,
+                                                        Long userId, String userAgent, String clientIp,
+                                                        String logSource) {
         if (!concurrencyGuard.tryAcquire(clientIp)) return Flux.error(concurrencyGuard.exceededException());
         long startNano = System.nanoTime();
-        String gatewayModel = parseGatewayModel(rawBody);
-        String traceId = extractTraceId(clientHeaders);
+        beginRouteMetrics();
         return checkRateAndQuota(userId, clientIp).thenMany(
-                parseModelAndList(rawBody, userId, true)
-                        .flatMapMany(candidates -> buildCtx(candidates.get(0), gatewayModel, rawBody, clientHeaders, traceId)
+                parseModelAndList(request, userId, true)
+                        .flatMapMany(candidates -> buildCtx(candidates.get(0), request)
                                 .flatMapMany(seedCtx -> {
                                     UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto, seedCtx.channel().getProtocol(),
                                             null, true, resolveKeyValue(seedCtx), userAgent, clientIp, logSource);
                                     return logService.logStart(seed)
                                             .flatMapMany(logId -> tryStreamChannels(
                                                     ingressProto, candidates, 0, logId, startNano, userId,
-                                                    userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null, traceId));
+                                                    userAgent, clientIp, request, null));
                                 })))
-                .doFinally(sig -> concurrencyGuard.release(clientIp));
+                .doFinally(sig -> {
+                    finishRouteMetrics(ingressProto, true, startNano, sig);
+                    concurrencyGuard.release(clientIp);
+                });
     }
 
     /**
@@ -297,12 +381,23 @@ public class ChatService {
                                                               String userAgent, String clientIp,
                                                               HttpHeaders clientHeaders, Long channelId,
                                                               String logSource) {
+        final ChatRequestContext request;
+        try {
+            request = ChatRequestContext.parse(objectMapper, rawBody, clientHeaders);
+        } catch (GatewayException e) {
+            return Flux.error(e);
+        }
+        return executeStreamForChannel(ingressProto, request, userId, userAgent, clientIp, channelId, logSource);
+    }
+
+    private Flux<ServerSentEvent<String>> executeStreamForChannel(String ingressProto, ChatRequestContext request,
+                                                                  Long userId, String userAgent, String clientIp,
+                                                                  Long channelId, String logSource) {
         long startNano = System.nanoTime();
-        String gatewayModel = parseGatewayModel(rawBody);
-        String traceId = extractTraceId(clientHeaders);
+        beginRouteMetrics();
         return checkRateAndQuota(userId, clientIp).thenMany(
-                channelService.selectByChannel(channelId, gatewayModel)
-                        .flatMapMany(selected -> buildCtx(selected, gatewayModel, rawBody, clientHeaders, traceId)
+                channelService.selectByChannel(channelId, request.gatewayModel())
+                        .flatMapMany(selected -> buildCtx(selected, request)
                                 .flatMapMany(seedCtx -> {
                                     UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto,
                                             seedCtx.channel().getProtocol(), null, true,
@@ -310,8 +405,9 @@ public class ChatService {
                                     return logService.logStart(seed)
                                             .flatMapMany(logId -> tryStreamChannels(
                                                     ingressProto, List.of(selected), 0, logId, startNano, userId,
-                                                    userAgent, clientIp, clientHeaders, gatewayModel, rawBody, null, traceId));
-                                })));
+                                                    userAgent, clientIp, request, null));
+                                })))
+                .doFinally(sig -> finishRouteMetrics(ingressProto, true, startNano, sig));
     }
 
     /**
@@ -319,9 +415,8 @@ public class ChatService {
      */
     private Flux<ServerSentEvent<String>> tryStreamChannels(String ingressProto, List<SelectedChannel> candidates,
                                                             int idx, Long logId, long startNano, Long userId,
-                                                            String userAgent, String clientIp, HttpHeaders clientHeaders,
-                                                            String gatewayModel, String rawBody, Throwable lastError,
-                                                            String traceId) {
+                                                            String userAgent, String clientIp, ChatRequestContext request,
+                                                            Throwable lastError) {
         if (idx >= candidates.size()) {
             int code = extractStatus(lastError) != null ? extractStatus(lastError) : 502;
             String msg = lastError != null ? errSummary(lastError) : "all channels failed";
@@ -330,23 +425,27 @@ public class ChatService {
             return Flux.error(new GatewayException(502, "upstream_error", "all_channels_failed", msg));
         }
 
-        return buildCtx(candidates.get(idx), gatewayModel, rawBody, clientHeaders, traceId)
+        return buildCtx(candidates.get(idx), request)
                 .flatMapMany(ctx -> runStreamAttempt(ingressProto, candidates, idx, logId, startNano, userId,
-                        userAgent, clientIp, clientHeaders, gatewayModel, rawBody, traceId, ctx));
+                        userAgent, clientIp, request, ctx));
     }
 
     private Flux<ServerSentEvent<String>> runStreamAttempt(String ingressProto, List<SelectedChannel> candidates, int idx,
                                                            Long logId, long startNano, Long userId,
-                                                           String userAgent, String clientIp, HttpHeaders clientHeaders,
-                                                           String gatewayModel, String rawBody, String traceId,
+                                                           String userAgent, String clientIp, ChatRequestContext request,
                                                            SelectedContext ctx) {
         String egress = ctx.channel().getProtocol();
         Long channelId = ctx.channel().getId();
         AtomicInteger upstreamStatus = new AtomicInteger(0);
         AtomicBoolean emitted = new AtomicBoolean(false);
         AtomicReference<UsageLog> preparedFailLog = new AtomicReference<>();
-        // 取消/失败时仍保留请求快照（不依赖 debug 开关）
-        RequestSnapshot snapshot = new RequestSnapshot(ingressProto, egress, ctx, clientHeaders, rawBody);
+        DebugLogPolicy.CaptureMode captureMode = DebugLogPolicy.mode(settingService,
+                logId == null ? -1L : logId);
+        int bodyLimit = DebugLogPolicy.bodyLimitBytes(settingService, captureMode);
+        RequestSnapshot snapshot = captureMode.capturesBodies()
+                ? new RequestSnapshot(ingressProto, egress, ctx,
+                        request.clientHeaders(), request.rawBody(), captureMode, bodyLimit)
+                : null;
         channelMetrics.acquire(channelId);
 
         Flux<ServerSentEvent<String>> attempt;
@@ -358,8 +457,13 @@ public class ChatService {
                     userAgent, clientIp, upstreamStatus, emitted, snapshot);
         }
 
+        Flux<ServerSentEvent<String>> timedAttempt = Flux.defer(() -> {
+            long upstreamStart = System.nanoTime();
+            return attempt.doFinally(sig -> finishUpstreamMetrics(egress, true, upstreamStart, sig));
+        });
+
         final int currentIdx = idx;
-        return attempt
+        return timedAttempt
                 .doFinally(sig -> channelMetrics.release(channelId))
                 .onErrorResume(e -> {
                     Integer code = extractStatus(e);
@@ -376,7 +480,7 @@ public class ChatService {
                     if (canFailOver) {
                         log.debug("stream channel {} failed ({}), failover to next", channelId, e.toString());
                         return tryStreamChannels(ingressProto, candidates, currentIdx + 1, logId, startNano,
-                                userId, userAgent, clientIp, clientHeaders, gatewayModel, rawBody, e, traceId);
+                                userId, userAgent, clientIp, request, e);
                     }
                     if (!emitted.get()) {
                         UsageLog failLog = preparedFailLog.get();
@@ -403,30 +507,33 @@ public class ChatService {
             AtomicInteger upstreamStatus, AtomicBoolean emitted, AtomicReference<UsageLog> preparedFailLog,
             RequestSnapshot snapshot) {
         String egress = ctx.channel().getProtocol();
-        boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
+        boolean captureEnabled = snapshot != null;
         AtomicReference<Long> firstByteNano = new AtomicReference<>();
         AtomicReference<UnifiedUsage> usageRef = new AtomicReference<>();
-        String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
+        boolean includeUsage = OpenAIChatCodec.PROTOCOL.equals(egress)
+                || OpenAIResponsesCodec.PROTOCOL.equals(egress);
+        String upstreamBody = preparePassthroughBody(ctx, includeUsage);
         String upstreamUrl = ctx.channel().getBaseUrl().replaceAll("/+$", "")
                 + streamPath(egress, ctx.upstreamModel());
         if (snapshot != null) {
             snapshot.upstreamUrl = upstreamUrl;
             snapshot.upstreamBody = upstreamBody;
         }
-        StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
-        // 始终捕获请求头，取消时也能落盘
-        DebugHeaders debugHeaders = new DebugHeaders();
+        StringBuilder debugResponse = captureEnabled ? snapshot.responseBuffer() : null;
+        DebugHeaders debugHeaders = captureEnabled ? new DebugHeaders() : null;
         Long channelId = ctx.channel().getId();
-        return streamPassthrough(ingressProto, ctx, debugHeaders, upstreamStatus)
+        return streamPassthrough(ingressProto, ctx, upstreamBody, upstreamUrl, debugHeaders, upstreamStatus)
                 .doOnNext(sse -> {
                     emitted.set(true);
-                    firstByteNano.compareAndSet(null, System.nanoTime());
+                    long firstByte = System.nanoTime();
+                    if (firstByteNano.compareAndSet(null, firstByte)) {
+                        recordTtftMetrics(ingressProto, firstByte - startNano);
+                    }
                     UnifiedUsage u = parseUsageFromStreamSse(sse, egress);
                     if (u != null) usageRef.updateAndGet(current -> mergeUsage(current, u));
-                    appendDebugSse(debugResponse, sse);
                     if (snapshot != null) {
                         snapshot.debugHeaders = debugHeaders;
-                        appendDebugSse(snapshot.responseBuffer(), sse);
+                        appendDebugSse(debugResponse, sse, snapshot.bodyLimit);
                     }
                 })
                 .doOnComplete(() -> {
@@ -435,17 +542,20 @@ public class ChatService {
                             ? (int) Math.min((firstByteNano.get() - startNano) / 1_000_000, Integer.MAX_VALUE)
                             : null;
                     UsageLog update = ok(logId, latency, fbm, usageRef.get(), ctx.gatewayModel(), ctx.upstreamModel());
-                    if (debugEnabled) {
-                        update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                                upstreamBody, debugHeaders.statusOr(200),
-                                debugResponse != null ? debugResponse.toString() : null, debugHeaders));
-                    }
+                    DebugLogPolicy.attach(update,
+                            snapshot != null && snapshot.capturesSuccess()
+                                    ? DebugLogPolicy.CaptureMode.FULL : DebugLogPolicy.CaptureMode.NONE,
+                            false, () -> buildDebugLog(
+                            logId, "POST", upstreamUrl, upstreamBody,
+                            debugHeaders.statusOr(200),
+                            debugResponse != null ? debugResponse.toString() : null, debugHeaders,
+                            snapshot != null ? snapshot.bodyLimit : 0));
                     logService.logComplete(update).subscribe();
-                    healthService.recordSuccess(channelId);
+                    healthService.recordSuccess(ctx.channel());
                     channelMetrics.recordSuccess(channelId, latency, fbm != null ? fbm : -1);
                     // W13: Key 级成功
                     if (ctx.selectedKey() != null && ctx.selectedKey().getId() != null) {
-                        keyService.recordSuccess(ctx.selectedKey().getId());
+                        keyService.recordSuccess(ctx.selectedKey());
                     }
                     recordQuotaUsage(userId, usageRef.get());
                 })
@@ -453,36 +563,31 @@ public class ChatService {
                     if (preparedFailLog == null) return;
                     int code = extractStatus(e) != null ? extractStatus(e) : 0;
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-                    appendDebugError(debugResponse, e);
                     if (snapshot != null) {
                         snapshot.debugHeaders = debugHeaders;
-                        appendDebugError(snapshot.responseBuffer(), e);
+                        appendDebugError(debugResponse, e, snapshot.bodyLimit);
                     }
                     UsageLog update = fail(logId, code != 0 ? code : 502, errSummary(e), latency);
-                    update.setDebugLog(buildDebugLog(logId, "POST", upstreamUrl,
-                            upstreamBody, debugHeaders.statusOr(code != 0 ? code : 502),
+                    DebugLogPolicy.attach(update,
+                            snapshot != null ? snapshot.captureMode : DebugLogPolicy.CaptureMode.NONE,
+                            true, () -> buildDebugLog(
+                            logId, "POST", upstreamUrl, upstreamBody,
+                            debugHeaders.statusOr(code != 0 ? code : 502),
                             debugResponse != null ? debugResponse.toString() : snapshotResponse(snapshot),
-                            debugHeaders));
+                            debugHeaders, snapshot != null ? snapshot.bodyLimit : 0));
                     preparedFailLog.set(update);
                 });
     }
 
     private Flux<ServerSentEvent<String>> streamPassthrough(String proto, SelectedContext ctx,
+                                                            String upstreamBody, String url,
                                                             DebugHeaders debugHeaders,
                                                             AtomicInteger upstreamStatus) {
         log.debug("stream passthrough -> {} proto={} upstreamModel={} (gateway={})",
                 ctx.channel().getBaseUrl(), proto, ctx.upstreamModel(), ctx.gatewayModel());
         AtomicBoolean emitted = new AtomicBoolean(false);
-        String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
-        // 外部客户端流式未必带 stream_options.include_usage，导致上游不在末尾 chunk 返回 usage、token 记为 0。
-        // 对 OpenAI Chat / Responses 透传流式强制注入，确保计费/日志能拿到 token。
-        if (OpenAIChatCodec.PROTOCOL.equals(proto) || OpenAIResponsesCodec.PROTOCOL.equals(proto)) {
-            upstreamBody = withIncludeUsage(upstreamBody);
-        }
         final String finalUpstreamBody = upstreamBody;
-        // W10.2: 流式透传用 streamPath (Gemini :streamGenerateContent?alt=sse), 非流式 egressPath 会拿到非 SSE 响应导致 bodyToFlux 0 元素
-        String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + streamPath(proto, ctx.upstreamModel());
-        WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
+        WebClient.RequestBodySpec spec = upstreamClient(true).post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyForwardHeaders(spec, ctx.clientHeaders());
         spec = applyAuth(spec, proto, resolveKeyValue(ctx));
         Flux<ServerSentEvent<String>> stream = spec
@@ -532,7 +637,7 @@ public class ChatService {
 
         UnifiedChatRequest ir;
         try {
-            ir = inCodec.decode(ctx.rawBody());
+            ir = inCodec.decode(ctx.requestBody());
             ir.setModel(ctx.upstreamModel());
             ir.setStream(true);
         } catch (Exception e) {
@@ -549,16 +654,16 @@ public class ChatService {
         log.debug("stream cross -> {} ingress={} egress={} upstreamModel={} (gateway={})",
                 url, ingress, egress, ctx.upstreamModel(), ctx.gatewayModel());
 
-        boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
-        StringBuilder debugResponse = debugEnabled ? new StringBuilder() : null;
-        DebugHeaders debugHeaders = new DebugHeaders();
+        boolean captureEnabled = snapshot != null;
+        StringBuilder debugResponse = captureEnabled ? snapshot.responseBuffer() : null;
+        DebugHeaders debugHeaders = captureEnabled ? new DebugHeaders() : null;
         if (snapshot != null) {
             snapshot.upstreamUrl = url;
             snapshot.upstreamBody = upstreamBody;
             snapshot.debugHeaders = debugHeaders;
         }
         Long channelId = ctx.channel().getId();
-        WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
+        WebClient.RequestBodySpec spec = upstreamClient(true).post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyForwardHeaders(spec, ctx.clientHeaders());
         spec = applyAuth(spec, egress, resolveKeyValue(ctx));
         Flux<ServerSentEvent<String>> upstreamSse = spec
@@ -575,15 +680,13 @@ public class ChatService {
                 })
                 .doOnNext(e -> {
                     emitted.set(true);
-                    appendDebugSse(debugResponse, e);
                     if (snapshot != null) {
-                        appendDebugSse(snapshot.responseBuffer(), e);
+                        appendDebugSse(debugResponse, e, snapshot.bodyLimit);
                     }
                 })
                 .doOnError(e -> {
-                    appendDebugError(debugResponse, e);
                     if (snapshot != null) {
-                        appendDebugError(snapshot.responseBuffer(), e);
+                        appendDebugError(debugResponse, e, snapshot.bodyLimit);
                     }
                 })
                 .onErrorResume(e -> {
@@ -601,7 +704,10 @@ public class ChatService {
         return outStream.decodeUpstreamStream(upstreamSse)
                 .doOnNext(chunk -> {
                     emitted.set(true);
-                    firstByteNano.compareAndSet(null, System.nanoTime());
+                    long firstByte = System.nanoTime();
+                    if (firstByteNano.compareAndSet(null, firstByte)) {
+                        recordTtftMetrics(ingress, firstByte - startNano);
+                    }
                     if (chunk != null && chunk.getUsage() != null) {
                         usageRef.updateAndGet(current -> mergeUsage(current, chunk.getUsage()));
                     }
@@ -614,22 +720,34 @@ public class ChatService {
                             : null;
                     UsageLog update = ok(logId, latency, fbm, usageRef.get(),
                             ctx.gatewayModel(), ctx.upstreamModel());
-                    if (debugEnabled) {
-                        update.setDebugLog(buildDebugLog(logId, "POST", url,
-                                upstreamBody, debugHeaders.statusOr(200),
-                                debugResponse != null ? debugResponse.toString() : null, debugHeaders));
-                    }
+                    DebugLogPolicy.attach(update,
+                            snapshot != null && snapshot.capturesSuccess()
+                                    ? DebugLogPolicy.CaptureMode.FULL : DebugLogPolicy.CaptureMode.NONE,
+                            false, () -> buildDebugLog(
+                            logId, "POST", url, upstreamBody,
+                            debugHeaders.statusOr(200),
+                            debugResponse != null ? debugResponse.toString() : null, debugHeaders,
+                            snapshot != null ? snapshot.bodyLimit : 0));
                     logService.logComplete(update).subscribe();
-                    healthService.recordSuccess(channelId);
+                    healthService.recordSuccess(ctx.channel());
                     channelMetrics.recordSuccess(channelId, latency, fbm != null ? fbm : -1);
                     // W13: Key 级成功
                     if (ctx.selectedKey() != null && ctx.selectedKey().getId() != null) {
-                        keyService.recordSuccess(ctx.selectedKey().getId());
+                        keyService.recordSuccess(ctx.selectedKey());
                     }
                     recordQuotaUsage(userId, usageRef.get());
                 });
     }
 
+    private WebClient upstreamClient(boolean streaming) {
+        if (streaming && webClientProvider != null) {
+            WebClient streamClient = webClientProvider.getStream();
+            if (streamClient != null) {
+                return streamClient;
+            }
+        }
+        return webClient;
+    }
     /** 流式出口 path. Gemini 用 :streamGenerateContent, 其余同 egressPath. */
     private String streamPath(String proto, String model) {
         if (GeminiCodec.PROTOCOL.equals(proto)) {
@@ -641,6 +759,39 @@ public class ChatService {
     /** nanoTime 差值 -> 毫秒. */
     private long latencyMs(long startNano) {
         return (System.nanoTime() - startNano) / 1_000_000;
+    }
+
+    private void beginRouteMetrics() {
+        if (requestMetrics != null) {
+            requestMetrics.requestStarted();
+        }
+    }
+
+    private void finishRouteMetrics(String ingressProto, boolean streaming, long startNano, SignalType signal) {
+        if (requestMetrics == null) return;
+        requestMetrics.recordRoute(ingressProto, streaming,
+                System.nanoTime() - startNano, metricsOutcome(signal));
+        requestMetrics.requestFinished();
+    }
+
+    private void finishUpstreamMetrics(String egressProto, boolean streaming, long startNano, SignalType signal) {
+        if (requestMetrics != null) {
+            requestMetrics.recordUpstream(egressProto, streaming,
+                    System.nanoTime() - startNano, metricsOutcome(signal));
+        }
+    }
+
+    private void recordTtftMetrics(String ingressProto, long elapsedNanos) {
+        if (requestMetrics != null) {
+            requestMetrics.recordTtft(ingressProto, elapsedNanos);
+        }
+    }
+
+    private static String metricsOutcome(SignalType signal) {
+        if (signal == SignalType.CANCEL) return "cancel";
+        if (signal == SignalType.ON_ERROR) return "error";
+        if (signal == SignalType.ON_COMPLETE) return "success";
+        return "unknown";
     }
 
     /** 前置校验: 用户限流 + IP 限流 + 配额, 任一不过抛 GatewayException (429). */
@@ -699,7 +850,7 @@ public class ChatService {
         logService.logComplete(update).subscribe();
     }
 
-    /** 取消/失败时附带请求快照到 debug_log，便于管理端查看 body/headers（不依赖 debug 开关）. */
+    /** 取消/失败时附带请求快照到 debug_log；全量 Debug 或命中失败采样时才创建。 */
     private void attachRequestSnapshot(UsageLog update, RequestSnapshot snapshot, int respStatus, String note) {
         if (update == null || snapshot == null) return;
         String respBody = snapshotResponse(snapshot);
@@ -718,7 +869,11 @@ public class ChatService {
                 headers.reqHeaders = String.valueOf(snapshot.clientHeaders);
             }
         }
-        update.setDebugLog(buildDebugLog(update.getId(), "POST", url, body, respStatus, respBody, headers));
+        String capturedRespBody = respBody;
+        DebugHeaders capturedHeaders = headers;
+        DebugLogPolicy.attach(update, snapshot.captureMode, true, () -> buildDebugLog(
+                update.getId(), "POST", url, body, respStatus, capturedRespBody, capturedHeaders,
+                snapshot.bodyLimit));
     }
 
     private static String snapshotResponse(RequestSnapshot snapshot) {
@@ -735,22 +890,31 @@ public class ChatService {
         final SelectedContext ctx;
         final HttpHeaders clientHeaders;
         final String clientRawBody;
+        final DebugLogPolicy.CaptureMode captureMode;
+        final int bodyLimit;
         volatile String upstreamUrl;
         volatile String upstreamBody;
         volatile DebugHeaders debugHeaders;
         private final StringBuilder responseBuf = new StringBuilder();
 
         RequestSnapshot(String ingress, String egress, SelectedContext ctx,
-                        HttpHeaders clientHeaders, String clientRawBody) {
+                        HttpHeaders clientHeaders, String clientRawBody,
+                        DebugLogPolicy.CaptureMode captureMode, int bodyLimit) {
             this.ingress = ingress;
             this.egress = egress;
             this.ctx = ctx;
             this.clientHeaders = clientHeaders;
             this.clientRawBody = clientRawBody;
+            this.captureMode = captureMode;
+            this.bodyLimit = bodyLimit;
         }
 
         StringBuilder responseBuffer() {
             return responseBuf;
+        }
+
+        boolean capturesSuccess() {
+            return captureMode != null && captureMode.capturesSuccess();
         }
     }
 
@@ -764,10 +928,15 @@ public class ChatService {
 
     /** 同协议透传: 仅替换 model, 原样转发上游响应. 错误直接抛给调用方处理（支持 debug 采集 response body）. */
     private Mono<String> proxyNonStreamPassthrough(SelectedContext ctx, DebugHeaders debugHeaders,
-                                                    AtomicInteger upstreamStatus) {
-        String upstreamBody = replaceModel(ctx.rawBody(), ctx.upstreamModel());
+                                                    AtomicInteger upstreamStatus,
+                                                    DebugExchange debugExchange) {
+        String upstreamBody = preparePassthroughBody(ctx, false);
         String proto = ctx.channel().getProtocol();
         String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + egressPath(proto, ctx.upstreamModel());
+        if (debugExchange != null) {
+            debugExchange.url = url;
+            debugExchange.reqBody = upstreamBody;
+        }
         log.debug("passthrough -> {} upstreamModel={} (gateway={}, channelId={})",
                 url, ctx.upstreamModel(), ctx.gatewayModel(), ctx.channel().getId());
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
@@ -779,9 +948,20 @@ public class ChatService {
                     upstreamStatus.set(response.statusCode().value());
                     captureResponseHeaders(debugHeaders, response);
                     if (response.statusCode().isError()) {
-                        return response.createException().flatMap(Mono::error);
+                        return response.createException()
+                                .doOnNext(error -> {
+                                    if (debugExchange != null) {
+                                        debugExchange.respBody = error.getResponseBodyAsString();
+                                    }
+                                })
+                                .flatMap(Mono::error);
                     }
-                    return response.bodyToMono(String.class);
+                    return response.bodyToMono(String.class)
+                            .doOnNext(body -> {
+                                if (debugExchange != null) {
+                                    debugExchange.respBody = body;
+                                }
+                            });
                 });
     }
 
@@ -789,7 +969,9 @@ public class ChatService {
     private Mono<String> proxyNonStreamCrossProtocol(String ingress, String egress, SelectedContext ctx,
                                                      Long logId, long startNano, Long userId,
                                                      String userAgent, String clientIp,
-                                                     AtomicInteger upstreamStatus) {
+                                                     AtomicInteger upstreamStatus,
+                                                     DebugLogPolicy.CaptureMode captureMode, DebugHeaders debugHeaders,
+                                                     DebugExchange debugExchange) {
         RequestCodec inCodec = codecRegistry.req(ingress);
         RequestCodec outCodec = codecRegistry.req(egress);
         ResponseCodec outResp = codecRegistry.resp(egress);
@@ -801,17 +983,19 @@ public class ChatService {
 
         UnifiedChatRequest ir;
         try {
-            ir = inCodec.decode(ctx.rawBody());
+            ir = inCodec.decode(ctx.requestBody());
             ir.setModel(ctx.upstreamModel());
         } catch (Exception e) {
             return Mono.error(new GatewayException(400, "invalid_request_error", "decode_failed",
                     "failed to decode request: " + e.getMessage()));
         }
 
-        // W8: 查 IR 响应缓存 (仅转换链路, 透传/流式不缓存)
-        // key 含 channelId：不同上游渠道同请求不共享缓存（P1-3）
-        String cacheKey = cacheKeyBuilder.build(ir, ctx.channel().getId());
-        UnifiedChatResponse cached = responseCache.get(cacheKey);
+        // W8: 查 IR 响应缓存 (仅转换链路, 透传/流式不缓存)。
+        // 只有 temperature=0 的纯文本、无工具请求才允许缓存；key 含 channelId，
+        // 不同上游渠道同请求不共享缓存（P1-3）。
+        boolean cacheEligible = responseCache.isEligible(ir);
+        String cacheKey = cacheEligible ? cacheKeyBuilder.build(ir, ctx.channel().getId()) : null;
+        UnifiedChatResponse cached = cacheEligible ? responseCache.get(cacheKey) : null;
         if (cached != null) {
             log.debug("cache hit, skip upstream: gateway={}", ctx.gatewayModel());
             Object clientObj;
@@ -838,11 +1022,13 @@ public class ChatService {
             return Mono.error(new GatewayException(500, "internal_error", "encode_failed", e.getMessage()));
         }
         String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + egressPath(egress, ctx.upstreamModel());
+        if (debugExchange != null) {
+            debugExchange.url = url;
+            debugExchange.reqBody = upstreamBody;
+        }
         log.debug("cross -> {} ingress={} egress={} upstreamModel={} (gateway={})",
                 url, ingress, egress, ctx.upstreamModel(), ctx.gatewayModel());
 
-        boolean debugEnabled = settingService.getBool("debug_log_enabled", false);
-        DebugHeaders debugHeaders = debugEnabled ? new DebugHeaders() : null;
         WebClient.RequestBodySpec spec = webClient.post().uri(url).contentType(MediaType.APPLICATION_JSON);
         spec = applyForwardHeaders(spec, ctx.clientHeaders());
         spec = applyAuth(spec, egress, resolveKeyValue(ctx));
@@ -852,9 +1038,20 @@ public class ChatService {
                     upstreamStatus.set(response.statusCode().value());
                     captureResponseHeaders(debugHeaders, response);
                     if (response.statusCode().isError()) {
-                        return response.createException().flatMap(Mono::error);
+                        return response.createException()
+                                .doOnNext(error -> {
+                                    if (debugExchange != null) {
+                                        debugExchange.respBody = error.getResponseBodyAsString();
+                                    }
+                                })
+                                .flatMap(Mono::error);
                     }
-                    return response.bodyToMono(String.class);
+                    return response.bodyToMono(String.class)
+                            .doOnNext(body -> {
+                                if (debugExchange != null) {
+                                    debugExchange.respBody = body;
+                                }
+                            });
                 })
                 .map(raw -> {
                     UnifiedChatResponse irResp;
@@ -864,7 +1061,7 @@ public class ChatService {
                         throw new GatewayException(502, "upstream_error", "decode_upstream_failed", e.getMessage());
                     }
                     // W8: 存缓存 (不含 tool_use 时, 工具调用响应难复用)
-                    if (!hasToolUse(irResp)) {
+                    if (cacheEligible && !hasToolUse(irResp)) {
                         responseCache.put(cacheKey, irResp);
                     }
                     Object clientObj;
@@ -876,10 +1073,10 @@ public class ChatService {
                     // 成功日志/配额在此写（含 usage）；熔断/metrics 由 tryNonStreamChannels 统一记，避免 failover 双计
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                     UsageLog update = ok(logId, latency, null, irResp.getUsage(), ctx.gatewayModel(), ctx.upstreamModel());
-                    if (debugEnabled) {
-                        update.setDebugLog(buildDebugLog(logId, "POST", url,
-                                upstreamBody, debugHeaders.statusOr(200), raw, debugHeaders));
-                    }
+                    DebugLogPolicy.attach(update, captureMode, false, () -> buildDebugLog(
+                            logId, "POST", url, upstreamBody,
+                            debugHeaders.statusOr(200), raw, debugHeaders,
+                            DebugLogPolicy.bodyLimitBytes(settingService, captureMode)));
                     logService.logComplete(update).subscribe();
                     recordQuotaUsage(userId, irResp.getUsage());
                     try {
@@ -940,11 +1137,23 @@ public class ChatService {
         return spec;
     }
 
-    /** 透传用: 替换 rawBody 的 model 为 upstreamModel, 其余原样. */
-    private String replaceModel(String rawBody, String upstreamModel) {
+    /**
+     * 透传用：从请求上下文复制 body 后替换 model；OpenAI 流式请求同时补 usage 选项。
+     * 复制的是已解析树，不再对 rawBody 调用 readTree。
+     */
+    private String preparePassthroughBody(SelectedContext ctx, boolean includeUsage) {
         try {
-            ObjectNode body = (ObjectNode) objectMapper.readTree(rawBody);
-            body.put("model", upstreamModel);
+            ObjectNode body = ctx.requestBody().deepCopy();
+            body.put("model", ctx.upstreamModel());
+            if (includeUsage && body.path("stream").asBoolean(false)) {
+                JsonNode streamOptions = body.path("stream_options");
+                ObjectNode options = streamOptions.isObject()
+                        ? (ObjectNode) streamOptions
+                        : body.putObject("stream_options");
+                if (!options.path("include_usage").asBoolean(false)) {
+                    options.put("include_usage", true);
+                }
+            }
             return objectMapper.writeValueAsString(body);
         } catch (Exception e) {
             throw new GatewayException(400, "invalid_request_error", "invalid_json", "failed to process body");
@@ -957,8 +1166,15 @@ public class ChatService {
 
     private GatewayException toGatewayException(Throwable e, String requestUrl) {
         if (e instanceof WebClientResponseException wce) {
-            return new GatewayException(502, "upstream_error", "upstream_error",
-                    summarizeUpstreamError(wce.getStatusCode().value(), wce.getResponseBodyAsString(), requestUrl));
+            int upstreamStatus = wce.getStatusCode().value();
+            // 透传上游真实 HTTP 状态码，不再统一抹成 502。客户端需据此区分：
+            //   - 429 → 重试/退避
+            //   - 400/422 → 请求体错误不重试
+            //   - 401/403 → 认证问题
+            //   - 5xx → 真实上游故障
+            // 只有真正的连接/网络错误才返回 502。
+            return new GatewayException(upstreamStatus, "upstream_error", "upstream_error",
+                    summarizeUpstreamError(upstreamStatus, wce.getResponseBodyAsString(), requestUrl));
         }
         String msg = e.getMessage() == null ? "upstream stream failed" : e.getMessage();
         if (requestUrl != null && !requestUrl.isBlank()) {
@@ -1009,42 +1225,12 @@ public class ChatService {
      * 公共前置: 解析 model -> 列出候选渠道（按优先级+权重排序）. 解析/路由失败抛 GatewayException.
      * 返回有序候选列表（ChatService 失败时按序 failover）.
      */
-    private Mono<List<SelectedChannel>> parseModelAndList(String rawBody, Long userId, boolean streaming) {
-        JsonNode root;
-        try {
-            root = objectMapper.readTree(rawBody);
-        } catch (Exception e) {
-            return Mono.error(new GatewayException(400, "invalid_request_error", "invalid_json", "malformed request body"));
-        }
-        JsonNode modelNode = root.get("model");
-        if (modelNode == null || modelNode.isNull()) {
+    private Mono<List<SelectedChannel>> parseModelAndList(ChatRequestContext request, Long userId,
+                                                          boolean streaming) {
+        if (request.gatewayModel() == null || request.gatewayModel().isBlank()) {
             return Mono.error(new GatewayException(400, "invalid_request_error", "missing_model", "field 'model' is required"));
         }
-        return channelService.listCandidates(modelNode.asText(), userId, streaming);
-    }
-
-    private String parseGatewayModel(String rawBody) {
-        try {
-            JsonNode root = objectMapper.readTree(rawBody);
-            JsonNode modelNode = root.get("model");
-            return modelNode == null || modelNode.isNull() ? null : modelNode.asText();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /**
-     * 公共前置: 解析 model -> 选渠道. 解析/路由失败抛 GatewayException.
-     * 返回 SelectedContext (含 rawBody, 透传/IR 各自构造 upstreamBody).
-     * 保留向后兼容（单 channel 路径，内部调用 listCandidates 取第一个）.
-     */
-    private Mono<SelectedContext> parseModelAndSelect(String rawBody, HttpHeaders clientHeaders, Long userId) {
-        String gatewayModel = parseGatewayModel(rawBody);
-        if (gatewayModel == null) {
-            return Mono.error(new GatewayException(400, "invalid_request_error", "missing_model", "field 'model' is required"));
-        }
-        return channelService.selectByModel(gatewayModel, userId)
-                .flatMap(selected -> buildCtx(selected, gatewayModel, rawBody, clientHeaders, null));
+        return channelService.listCandidates(request.gatewayModel(), userId, streaming);
     }
 
     /**
@@ -1081,35 +1267,17 @@ public class ChatService {
         return true;
     }
 
-    /**
-     * 提取 traceId. 优先 X-Trace-Id (OpenTelemetry/SkyWalking/用户自定义), 回退 X-Request-Id (云厂商/网关常见).
-     * 为空时返回 null — 调用方走 round-robin 兜底.
-     */
-    private static String extractTraceId(HttpHeaders clientHeaders) {
-        if (clientHeaders == null) return null;
-        String tid = clientHeaders.getFirst("X-Trace-Id");
-        if (tid == null || tid.isBlank()) tid = clientHeaders.getFirst("X-Request-Id");
-        return (tid == null || tid.isBlank()) ? null : tid;
-    }
-
-    private SelectedContext toCtx(SelectedChannel selected, String gatewayModel, String rawBody,
-                                 HttpHeaders clientHeaders, String traceId) {
-        return toCtx(selected, null, gatewayModel, rawBody, clientHeaders, traceId);
-    }
-
     /** W12: 入口在选定 channel 后调用 KeySelector 选 key, 再构造 SelectedContext. */
-    private Mono<SelectedContext> buildCtx(SelectedChannel selected, String gatewayModel, String rawBody,
-                                           HttpHeaders clientHeaders, String traceId) {
+    private Mono<SelectedContext> buildCtx(SelectedChannel selected, ChatRequestContext request) {
         if (selected == null) return Mono.empty();
-        Optional<ChannelKey> picked = keySelector.selectForChannel(selected.channel().getId(), traceId);
+        Optional<ChannelKey> picked = keySelector.selectForChannel(selected.channel().getId(), request.traceId());
         ChannelKey k = picked.orElse(null);
-        return Mono.just(toCtx(selected, k, gatewayModel, rawBody, clientHeaders, traceId));
+        return Mono.just(toCtx(selected, k, request));
     }
 
-    private SelectedContext toCtx(SelectedChannel selected, ChannelKey selectedKey, String gatewayModel,
-                                 String rawBody, HttpHeaders clientHeaders, String traceId) {
-        return new SelectedContext(selected.channel(), selectedKey, selected.upstreamModel(), gatewayModel,
-                rawBody, clientHeaders != null ? clientHeaders : HttpHeaders.EMPTY, traceId);
+    private SelectedContext toCtx(SelectedChannel selected, ChannelKey selectedKey,
+                                  ChatRequestContext request) {
+        return new SelectedContext(selected.channel(), selectedKey, selected.upstreamModel(), request);
     }
 
     /** 兜底取 keyValue: selectedKey 优先, 否则 channel.apiKey (单 key 兼容). */
@@ -1131,19 +1299,19 @@ public class ChatService {
         return null; // 连接失败
     }
 
-    /** 构造 debug 日志（截断保护：超过 512KB 的 body 截断后只记前 512KB）. */
+    /** 构造 debug 日志；请求体和响应体按当前采集模式的 UTF-8 字节上限截断。 */
     private DebugLog buildDebugLog(Long usageLogId, String method, String url,
                                    String reqBody, int respStatus, String respBody,
-                                   DebugHeaders headers) {
+                                   DebugHeaders headers, int bodyLimit) {
         DebugLog d = new DebugLog();
         d.setUsageLogId(usageLogId);
         d.setReqMethod(method);
         d.setReqUrl(url);
         d.setReqHeaders(headers != null ? headers.reqHeaders : null);
-        d.setReqBody(truncateBody(reqBody));
+        d.setReqBody(DebugLogPolicy.truncateBody(reqBody, bodyLimit));
         d.setRespStatus(respStatus);
         d.setRespHeaders(headers != null ? headers.respHeaders : null);
-        d.setRespBody(truncateBody(respBody));
+        d.setRespBody(DebugLogPolicy.truncateBody(respBody, bodyLimit));
         return d;
     }
 
@@ -1199,39 +1367,51 @@ public class ChatService {
 
     /** 将 WebClient 解码后的 SSE 重新拼成可读原文，供流式 debug 日志展示。 */
     private static void appendDebugSse(StringBuilder target, ServerSentEvent<String> sse) {
-        if (target == null || sse == null || target.length() >= DEBUG_BODY_LIMIT) return;
+        appendDebugSse(target, sse, DEBUG_BODY_LIMIT);
+    }
+
+    private static void appendDebugSse(StringBuilder target, ServerSentEvent<String> sse, int bodyLimit) {
+        if (target == null || sse == null || target.length() >= bodyLimit) return;
         if (sse.id() != null) {
-            appendDebugText(target, "id: ");
-            appendDebugText(target, sse.id());
-            appendDebugText(target, "\n");
+            appendDebugText(target, "id: ", bodyLimit);
+            appendDebugText(target, sse.id(), bodyLimit);
+            appendDebugText(target, "\n", bodyLimit);
         }
         if (sse.event() != null) {
-            appendDebugText(target, "event: ");
-            appendDebugText(target, sse.event());
-            appendDebugText(target, "\n");
+            appendDebugText(target, "event: ", bodyLimit);
+            appendDebugText(target, sse.event(), bodyLimit);
+            appendDebugText(target, "\n", bodyLimit);
         }
         if (sse.data() != null) {
-            appendDebugText(target, "data: ");
-            appendDebugText(target, sse.data());
-            appendDebugText(target, "\n");
+            appendDebugText(target, "data: ", bodyLimit);
+            appendDebugText(target, sse.data(), bodyLimit);
+            appendDebugText(target, "\n", bodyLimit);
         }
-        appendDebugText(target, "\n");
+        appendDebugText(target, "\n", bodyLimit);
     }
 
     /** 连接失败时保留上游错误响应 body；无响应 body 时记录错误摘要。 */
-    private static void appendDebugError(StringBuilder target, Throwable error) {
-        if (target == null || error == null || target.length() >= DEBUG_BODY_LIMIT) return;
+    private static void appendDebugError(StringBuilder target, Throwable error, int bodyLimit) {
+        if (target == null || error == null || target.length() >= bodyLimit) return;
         if (error instanceof WebClientResponseException wce && !wce.getResponseBodyAsString().isBlank()) {
-            appendDebugText(target, wce.getResponseBodyAsString());
+            appendDebugText(target, wce.getResponseBodyAsString(), bodyLimit);
             return;
         }
-        appendDebugText(target, "[stream error] ");
-        appendDebugText(target, errSummary(error));
+        appendDebugText(target, "[stream error] ", bodyLimit);
+        appendDebugText(target, errSummary(error), bodyLimit);
     }
 
-    private static void appendDebugText(StringBuilder target, String text) {
+    private static String errorResponseBody(Throwable error) {
+        if (error instanceof WebClientResponseException wce
+                && !wce.getResponseBodyAsString().isBlank()) {
+            return wce.getResponseBodyAsString();
+        }
+        return errSummary(error);
+    }
+
+    private static void appendDebugText(StringBuilder target, String text, int bodyLimit) {
         if (text == null) return;
-        int remaining = DEBUG_BODY_LIMIT - target.length();
+        int remaining = bodyLimit - target.length();
         if (remaining > 0) {
             target.append(text, 0, Math.min(text.length(), remaining));
         }
@@ -1245,16 +1425,6 @@ public class ChatService {
         private int statusOr(int fallback) {
             return respStatus != null ? respStatus : fallback;
         }
-    }
-
-    /** 截断 body 超过 512KB 的部分，防止大响应撑爆 DB. */
-    private static byte[] truncateBody(String body) {
-        if (body == null) return null;
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length <= DEBUG_BODY_LIMIT) return bytes;
-        byte[] truncated = new byte[DEBUG_BODY_LIMIT];
-        System.arraycopy(bytes, 0, truncated, 0, truncated.length);
-        return truncated;
     }
 
     /** 构造一条 "处理中" 种子日志（请求开始时调用，仅含标识字段，不设 latency/tokens/status）. */
@@ -1329,30 +1499,6 @@ public class ChatService {
         return s.length() > 200 ? s.substring(0, 200) : s;
     }
 
-    /**
-     * 为 OpenAI 兼容流式请求注入 stream_options.include_usage=true。
-     * 外部客户端流式请求若未显式要求 include_usage，上游不会在末尾 chunk 返回 usage，
-     * 导致计费/日志里 token 全部记 0。仅对已经开启流式的请求生效。
-     */
-    private String withIncludeUsage(String body) {
-        if (body == null || body.isBlank()) return body;
-        try {
-            JsonNode root = objectMapper.readTree(body);
-            if (!(root instanceof ObjectNode) || !root.path("stream").asBoolean(false)) {
-                return body;
-            }
-            ObjectNode obj = (ObjectNode) root;
-            JsonNode streamOptions = obj.path("stream_options");
-            ObjectNode options = streamOptions.isObject() ? (ObjectNode) streamOptions : obj.putObject("stream_options");
-            if (!options.path("include_usage").asBoolean(false)) {
-                options.put("include_usage", true);
-            }
-            return objectMapper.writeValueAsString(obj);
-        } catch (Exception e) {
-            return body;
-        }
-    }
-
     /** SHA-256 十六进制 (用于 api_key_hash，不泄露明文 key). */
     private static String sha256Hex(String input) {
         if (input == null || input.isEmpty()) return "";
@@ -1386,12 +1532,25 @@ public class ChatService {
      */
     private UnifiedUsage parseUsageFromStreamSse(ServerSentEvent<String> sse, String egressProto) {
         if (sse == null || sse.data() == null || "[DONE]".equals(sse.data())) return null;
+        if (!mayContainStreamUsage(sse.data(), egressProto)) return null;
         try {
             JsonNode root = objectMapper.readTree(sse.data());
             return extractUsage(root, egressProto);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * 同协议透传只在“可能带 usage”的 SSE 事件上做 JSON 解析，避免普通文本 chunk 每次都走 Jackson。
+     */
+    private boolean mayContainStreamUsage(String raw, String egressProto) {
+        if (raw == null || raw.isBlank()) return false;
+        if (GeminiCodec.PROTOCOL.equals(egressProto)) {
+            return raw.contains("\"usageMetadata\"") || raw.contains("\"promptTokenCount\"");
+        }
+        return raw.contains("\"usage\"") || raw.contains("\"prompt_tokens\"")
+                || raw.contains("\"input_tokens\"");
     }
 
     /**
@@ -1468,10 +1627,33 @@ public class ChatService {
                 .build();
     }
 
-    /**
-     * W12: 加 selectedKey (HRW 选出的 key, null=走 channel.apiKey fallback) 与 traceId.
-     */
+    /** W12: 加 selectedKey (HRW 选出的 key, null=走 channel.apiKey fallback) 与请求解析快照. */
     private record SelectedContext(Channel channel, ChannelKey selectedKey, String upstreamModel,
-                                   String gatewayModel, String rawBody, HttpHeaders clientHeaders,
-                                   String traceId) {}
+                                   ChatRequestContext request) {
+        String gatewayModel() {
+            return request.gatewayModel();
+        }
+
+        String rawBody() {
+            return request.rawBody();
+        }
+
+        ObjectNode requestBody() {
+            return request.body();
+        }
+
+        HttpHeaders clientHeaders() {
+            return request.clientHeaders();
+        }
+
+        String traceId() {
+            return request.traceId();
+        }
+    }
+
+    private static final class DebugExchange {
+        private volatile String url;
+        private volatile String reqBody;
+        private volatile String respBody;
+    }
 }

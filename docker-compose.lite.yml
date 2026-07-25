@@ -1,0 +1,89 @@
+# PrismGate Lite — 单实例精简部署（无需 Redis）
+# 启动: docker compose -f docker-compose.lite.yml up -d
+# 网关 http://localhost:8899 管理台 http://localhost:8899/admin
+name: prism-gate-lite
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: prism-lite-mysql
+    command:
+      - --max-connections=30
+      - --performance-schema=OFF
+      - --innodb-buffer-pool-size=64M
+      - --innodb-redo-log-capacity=32M
+      - --binlog-expire-logs-seconds=604800
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: prism_gate
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - mysql_lite_data:/var/lib/mysql
+    restart: unless-stopped
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 0.5
+    pids_limit: 64
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  gateway:
+    build:
+      context: .
+      extra_hosts:
+        - "host.docker.internal:host-gateway"
+    container_name: prism-lite
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: lite
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/prism_gate?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      SPRING_THYMELEAF_CACHE: "true"
+      MYBATIS_PLUS_CONFIGURATION_LOG_IMPL: org.apache.ibatis.logging.nologging.NoLoggingImpl
+      LOGGING_LEVEL_COM_BANLAN_PRISMGATE: info
+      JAVA_TOOL_OPTIONS: >-
+        -XX:MaxRAMPercentage=40.0
+        -XX:InitialRAMPercentage=20.0
+        -XX:MaxDirectMemorySize=64m
+        -XX:MaxMetaspaceSize=128m
+        -Xss228k
+        -XX:+ExitOnOutOfMemoryError
+        -XX:TieredStopAtLevel=1
+        -XX:+UseSerialGC
+      # Lite 默认不设代理；如需连外网上游，取消下面注释
+      # HTTPS_PROXY: http://host.docker.internal:7890
+      # HTTP_PROXY: http://host.docker.internal:7890
+      # NO_PROXY: localhost,127.0.0.1,mysql,host.docker.internal
+      ADMIN_UI_USER: ${ADMIN_UI_USER:-admin}
+      ADMIN_UI_PASSWORD: ${ADMIN_UI_PASSWORD:-changeme}
+    ports:
+      - "8899:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777,exec
+    restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 128
+    stop_grace_period: 20s
+    logging: *default-logging
+
+volumes:
+  mysql_lite_data:

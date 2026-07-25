@@ -1,16 +1,18 @@
 package com.banlan.prismgate.gateway.resilience;
 
+import com.banlan.prismgate.core.service.UsageLogWriteBuffer;
 import com.banlan.prismgate.infra.entity.DebugLog;
 import com.banlan.prismgate.infra.entity.UsageLog;
 import com.banlan.prismgate.infra.mapper.DebugLogMapper;
 import com.banlan.prismgate.infra.mapper.UsageLogMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.PostConstruct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
@@ -20,7 +22,6 @@ import java.time.ZoneOffset;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class LogCleanupScheduler {
 
     private static final int MAX_REQUEST_LOG_RETENTION_DAYS = 30;
@@ -30,10 +31,34 @@ public class LogCleanupScheduler {
     private final UsageLogMapper usageLogMapper;
     private final DebugLogMapper debugLogMapper;
     private final SettingService settingService;
+    private final UsageLogWriteBuffer usageLogWriteBuffer;
+
+    @Autowired
+    public LogCleanupScheduler(UsageLogMapper usageLogMapper,
+                                DebugLogMapper debugLogMapper,
+                                SettingService settingService,
+                                UsageLogWriteBuffer usageLogWriteBuffer) {
+        this.usageLogMapper = usageLogMapper;
+        this.debugLogMapper = debugLogMapper;
+        this.settingService = settingService;
+        this.usageLogWriteBuffer = usageLogWriteBuffer;
+    }
+
+    /** 保留测试/嵌入式调用的旧构造器；生产 Bean 使用带缓冲区的构造器。 */
+    public LogCleanupScheduler(UsageLogMapper usageLogMapper,
+                               DebugLogMapper debugLogMapper,
+                               SettingService settingService) {
+        this(usageLogMapper, debugLogMapper, settingService, null);
+    }
 
     @PostConstruct
     void cleanupDebugOnStartup() {
-        if (!settingService.getBool("debug_log_enabled", false)) {
+        if (!flushPendingUsageLogs()) return;
+        boolean debugEnabled = settingService.getBool(
+                com.banlan.prismgate.core.service.DebugLogPolicy.ENABLED_KEY, false);
+        int failureSamplePercent = Math.min(100, Math.max(0, settingService.getInt(
+                com.banlan.prismgate.core.service.DebugLogPolicy.FAILURE_SAMPLE_PERCENT_KEY, 0)));
+        if (!debugEnabled && failureSamplePercent == 0) {
             int deleted = debugLogMapper.delete(null);
             if (deleted > 0) {
                 log.info("调试日志未启用，启动时清空历史调试日志 {} 条", deleted);
@@ -63,6 +88,7 @@ public class LogCleanupScheduler {
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     public void cleanupOldLogs() {
+        if (!flushPendingUsageLogs()) return;
         cleanupExpiredUsageLogs();
         cleanupUsageLogsByInterval();
         cleanupDebugLogs();
@@ -109,7 +135,8 @@ public class LogCleanupScheduler {
 
     /** 清理过期的 debug_log（临时存储，按分钟淘汰，时长由前端设置页控制）. */
     private void cleanupDebugLogs() {
-        int minutes = settingService.getInt("debug_log_retention_minutes", 30);
+        int minutes = settingService.getInt(
+                com.banlan.prismgate.core.service.DebugLogPolicy.RETENTION_MINUTES_KEY, 30);
         if (minutes <= 0) return;
         LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(minutes);
         int deleted = debugLogMapper.delete(
@@ -117,5 +144,14 @@ public class LogCleanupScheduler {
         if (deleted > 0) {
             log.info("清理 {} 分钟前过期调试日志 {} 条", minutes, deleted);
         }
+    }
+
+    private boolean flushPendingUsageLogs() {
+        if (usageLogWriteBuffer == null) return true;
+        if (!usageLogWriteBuffer.flushAndAwait(Duration.ofSeconds(2))) {
+            log.warn("清理任务开始前未能在限定时间内刷新完成请求日志");
+            return false;
+        }
+        return true;
     }
 }

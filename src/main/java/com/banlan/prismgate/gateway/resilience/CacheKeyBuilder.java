@@ -20,7 +20,7 @@ public class CacheKeyBuilder {
     /** 构造缓存 key: channelId + model + messages + config + tools 内容的 SHA-256. */
     public String build(UnifiedChatRequest req, Long channelId) {
         StringBuilder sb = new StringBuilder();
-        sb.append("v2:");             // 版本前缀, v2 加 channelId + tools 内容
+        sb.append("v3:");             // v3 纳入图片、工具调用内容和 toolChoice
         sb.append(channelId != null ? channelId : "null").append("|");
         sb.append(nullToEmpty(req.getModel())).append("|");
 
@@ -31,12 +31,16 @@ public class CacheKeyBuilder {
                     for (UnifiedContent c : m.getContents()) {
                         sb.append(nullToEmpty(c.getType())).append(",");
                         sb.append(nullToEmpty(c.getText())).append(",");
+                        sb.append(nullToEmpty(c.getImageUrl())).append(",");
+                        sb.append(nullToEmpty(c.getToolCallId())).append(",");
                         sb.append(nullToEmpty(c.getToolName())).append(",");
+                        sb.append(c.getToolInput() != null ? c.getToolInput().toString() : "").append(",");
                     }
                 }
                 sb.append("|");
             }
         }
+        sb.append("toolChoice=").append(nullToEmpty(req.getToolChoice())).append("|");
         if (req.getConfig() != null) {
             sb.append("t=").append(req.getConfig().getTemperature()).append(",");
             sb.append("m=").append(req.getConfig().getMaxTokens()).append(",");

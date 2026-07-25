@@ -24,7 +24,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 
@@ -50,11 +50,12 @@ public class AuthFilter implements WebFilter {
     private static final String BEARER = "Bearer ";
     public static final String USER_ID_ATTR = "userId";
     public static final String USER_ATTR = "authenticatedUser";
+    public static final String USER_CONTEXT_KEY = AuthFilter.class.getName() + ".user";
 
     // Knife4j / springdoc / 管理后台 UI 白名单
     private static final Set<String> WHITELIST_PREFIX = Set.of(
             "/swagger-ui", "/v3/api-docs", "/doc.html", "/webjars/", "/favicon.ico", "/favicon.png",
-            "/admin/ui", "/css/", "/js/", "/login", "/setup", "/portal"
+            "/admin/ui", "/css/", "/js/", "/login", "/setup", "/portal", "/actuator/health"
     );
 
     /** apiKey -> Optional<AppUser>；empty 表示确认无效（也缓存以防枚举打 DB）。 */
@@ -74,10 +75,10 @@ public class AuthFilter implements WebFilter {
                 return chain.filter(exchange);
             }
         }
-        // UA 黑名单检查（API 路径，白名单之后）
-        if (isUaBlocked(exchange)) {
-            return writeError(exchange, HttpStatus.FORBIDDEN, "ua_blocked",
-                    "user agent not allowed");
+        // 客户端 UA 白名单检查（仅外部 API 路径；管理后台和公开端点已在上方放行）
+        if (!isUaAllowed(exchange)) {
+            return writeError(exchange, HttpStatus.FORBIDDEN, "client_not_allowed",
+                    "client user agent is not in the allowlist");
         }
         String apiKey = extractApiKey(exchange);
         if (apiKey == null) {
@@ -124,9 +125,11 @@ public class AuthFilter implements WebFilter {
             return writeError(exchange, HttpStatus.UNAUTHORIZED, "invalid_api_key",
                     "API key not found or disabled");
         }
-        exchange.getAttributes().put(USER_ID_ATTR, user.get().getId());
-        exchange.getAttributes().put(USER_ATTR, user.get());
-        return chain.filter(exchange);
+        AppUser authenticatedUser = user.get();
+        exchange.getAttributes().put(USER_ID_ATTR, authenticatedUser.getId());
+        exchange.getAttributes().put(USER_ATTR, authenticatedUser);
+        return chain.filter(exchange)
+                .contextWrite(context -> context.put(USER_CONTEXT_KEY, authenticatedUser));
     }
 
     private static boolean isConsolePath(String path) {
@@ -136,18 +139,19 @@ public class AuthFilter implements WebFilter {
                 || path.startsWith("/prices") || path.startsWith("/settings") || "/logout".equals(path) || path.startsWith("/api/");
     }
 
-    /** 检查 User-Agent 是否在黑名单中。黑名单为逗号分隔的 UA 前缀列表。 */
-    private boolean isUaBlocked(ServerWebExchange exchange) {
-        if (!settingService.getBool("ua_blocklist_enabled", false)) return false;
+    /** 白名单关闭时不限制；开启后缺失 UA、空白名单或未匹配前缀均拒绝。 */
+    private boolean isUaAllowed(ServerWebExchange exchange) {
+        if (!settingService.getBool("ua_allowlist_enabled", false)) return true;
         String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
         if (ua == null || ua.isBlank()) return false;
-        String list = settingService.get("ua_blocklist", "");
-        if (list.isBlank()) return false;
-        String lowerUa = ua.toLowerCase();
+        String list = settingService.get("ua_allowlist", "");
+        if (list == null || list.isBlank()) return false;
+        String lowerUa = ua.trim().toLowerCase(Locale.ROOT);
         return Arrays.stream(list.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
-                .anyMatch(prefix -> lowerUa.contains(prefix.toLowerCase()));
+                .map(prefix -> prefix.toLowerCase(Locale.ROOT))
+                .anyMatch(lowerUa::startsWith);
     }
 
     private String extractApiKey(ServerWebExchange exchange) {

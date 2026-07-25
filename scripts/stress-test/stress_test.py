@@ -57,6 +57,8 @@ class Config:
     """压测配置,全部可通过 CLI 覆盖."""
     base_url: str = "http://localhost:8899"
     api_keys_file: str = "test_keys.txt"
+    api_key: Optional[str] = None
+    fixed_model: Optional[str] = None
     output_dir: str = "results"
 
     # 并发与时长
@@ -73,6 +75,9 @@ class Config:
     # HTTP
     request_timeout_seconds: float = 60.0
     connect_timeout_seconds: float = 10.0
+    http2: bool = False                 # 网关服务端未显式开启 HTTP/2，默认关闭避免失真
+    trust_env: bool = False             # 本地基准不继承系统代理；远端测试可显式开启
+    ip_pool_size: int = 4096            # 足够大的来源 IP 池，避免 IP 限流成为瓶颈
 
     # 监控
     docker_monitor_interval: float = 5.0 # 秒
@@ -82,6 +87,81 @@ class Config:
     # 采样
     latency_reservoir_size: int = 20_000 # 水库采样上限
     validate_models: bool = False         # 启动前验证模型可用性
+
+
+_PROMETHEUS_GATEWAY_METRICS = {
+    "cache_requests": "prismgate_response_cache_requests_total",
+    "cache_hits": "prismgate_response_cache_hits_total",
+}
+
+
+def parse_prometheus_metric(payload: str, metric_name: str) -> Optional[float]:
+    """读取一个 Prometheus 样本；同名多标签序列按总和返回。"""
+    total = 0.0
+    found = False
+    for raw_line in payload.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split()
+        if len(fields) < 2 or fields[0].split("{", 1)[0] != metric_name:
+            continue
+        try:
+            value = float(fields[1])
+        except ValueError:
+            continue
+        if not math.isfinite(value):
+            continue
+        total += value
+        found = True
+    return total if found else None
+
+
+async def fetch_gateway_metrics(client: httpx.AsyncClient, api_key: str) -> Dict[str, float]:
+    """读取受鉴权的网关指标；不可用时返回空字典，不中断压测。"""
+    try:
+        response = await client.get(
+            "/actuator/prometheus",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=5.0,
+        )
+    except httpx.HTTPError:
+        return {}
+    if response.status_code != 200:
+        return {}
+
+    result: Dict[str, float] = {}
+    for name, prometheus_name in _PROMETHEUS_GATEWAY_METRICS.items():
+        value = parse_prometheus_metric(response.text, prometheus_name)
+        if value is not None:
+            result[name] = value
+    return result
+
+
+def attach_gateway_metric_deltas(summary: Dict[str, Any], before: Dict[str, float],
+                                 after: Dict[str, float], scenarios: List[str]) -> None:
+    """将压测窗口内的缓存计数增量加入报告，指标缺失或重置时保留为 None。"""
+    def delta(name: str) -> Optional[int]:
+        start = before.get(name)
+        end = after.get(name)
+        if start is None or end is None or end < start:
+            return None
+        return int(round(end - start))
+
+    requests_delta = delta("cache_requests")
+    hits_delta = delta("cache_hits")
+    hit_rate = None
+    if requests_delta is not None and hits_delta is not None and requests_delta > 0:
+        hit_rate = hits_delta / requests_delta
+
+    summary["gateway_metrics"] = {
+        "source": "actuator/prometheus",
+        "cache_requests_delta": requests_delta,
+        "cache_hits_delta": hits_delta,
+        "cache_hit_rate": hit_rate,
+    }
+    if scenarios == ["cache"] and hits_delta is not None and "cache" in summary["by_scenario"]:
+        summary["by_scenario"]["cache"]["cache_hits"] = hits_delta
 
 
 # ---------------------------------------------------------------------------
@@ -387,7 +467,8 @@ _SCENARIO_DEFAULTS = {
 
 
 def build_request(scenario: str, api_key: str, model: str,
-                  profile: Optional[Dict[str, Any]] = None) -> dict:
+                  profile: Optional[Dict[str, Any]] = None,
+                  client_ip: Optional[str] = None) -> dict:
     """用 api_key + model + client profile 填充请求参数."""
     if profile is None:
         profile = get_profile(scenario)
@@ -415,8 +496,8 @@ def build_request(scenario: str, api_key: str, model: str,
     if "Content-Type" not in headers:
         headers["Content-Type"] = "application/json"
 
-    # 伪造客户端 IP
-    headers["X-Forwarded-For"] = random.choice(_FAKE_IPS)
+    # 伪造客户端 IP；调用方传入时使用可控的足量池，旧调用仍保留随机回退。
+    headers["X-Forwarded-For"] = client_ip or random.choice(_FAKE_IPS)
     headers["X-Real-IP"] = headers["X-Forwarded-For"]
 
     body = dict(tmpl["body_skeleton"])
@@ -428,6 +509,13 @@ def build_request(scenario: str, api_key: str, model: str,
         "json": body,
         "is_stream": tmpl.get("stream", False),
     }
+
+
+def client_ip_for_index(index: int, pool_size: int) -> str:
+    """生成 RFC  reserved benchmark 地址，前 pool_size 个值互不重复。"""
+    size = max(1, min(pool_size, 65_024))
+    value = index % size
+    return f"198.18.{(value // 254) % 256}.{value % 254 + 1}"
 
 
 # ---------------------------------------------------------------------------
@@ -461,14 +549,20 @@ class StressRunner:
         # 进度
         self._start_time: float = 0.0
         self._stop_event = asyncio.Event()
+        self._ip_index = 0
+
+    def _next_client_ip(self) -> str:
+        index = self._ip_index
+        self._ip_index += 1
+        return client_ip_for_index(index, self.cfg.ip_pool_size)
 
     # ---- 单次请求 ----
     async def _do_request(self, scenario: str) -> RequestResult:
         key = random.choice(self.keys)
         models = self.models.get(scenario, self.models.get("chat", ["deepseek-v4-flash"]))
-        model = random.choice(models)
+        model = self.cfg.fixed_model or random.choice(models)
         profile = get_profile(scenario)
-        req = build_request(scenario, key, model, profile)
+        req = build_request(scenario, key, model, profile, self._next_client_ip())
         t0 = time.perf_counter()
 
         def _mk(status, err=None, ttfb=None, tokens=None, chunks=0, cached=False):
@@ -736,6 +830,10 @@ class StressRunner:
                 "sustain_s": self.cfg.sustain_seconds,
                 "ramp_down_s": self.cfg.ramp_down_seconds,
                 "total_keys": len(self.keys),
+                "fixed_model": self.cfg.fixed_model,
+                "ip_pool_size": self.cfg.ip_pool_size,
+                "http2": self.cfg.http2,
+                "trust_env": self.cfg.trust_env,
             },
             "overall": {
                 "total_requests": total_all,
@@ -770,7 +868,8 @@ class StressRunner:
                 "p50": s.latencies.percentile(50),
                 "p95": s.latencies.percentile(95),
                 "p99": s.latencies.percentile(99),
-                "cache_hits": s.cache_hits,
+                # 单次响应没有稳定的缓存标记；缓存场景由压测窗口的 Actuator counter 增量回填。
+                "cache_hits": None,
                 "total_tokens": s.total_tokens,
                 "total_chunks": s.total_chunks,
                 "status_counts": dict(s.status_counts),
@@ -806,6 +905,18 @@ def print_report(summary: Dict[str, Any]) -> None:
     print(f"  │ 平均 RPS:   {ov['avg_rps']:>8.1f}")
     print(f"  │ 总时长:     {ov['duration_s']:>8.1f}s")
     print(f"  └────────────────────────────────────────────────")
+
+    gateway_metrics = summary.get("gateway_metrics")
+    if gateway_metrics:
+        def metric_text(value: Any) -> str:
+            return "不可用" if value is None else str(value)
+
+        print(f"\n  ┌─ 网关运行指标 (Actuator) ─────────────────────")
+        print(f"  │ 缓存请求增量: {metric_text(gateway_metrics.get('cache_requests_delta'))}")
+        print(f"  │ 缓存命中增量: {metric_text(gateway_metrics.get('cache_hits_delta'))}")
+        rate = gateway_metrics.get("cache_hit_rate")
+        print(f"  │ 缓存命中率:   {'不可用' if rate is None else f'{rate * 100:.1f}%'}")
+        print(f"  └────────────────────────────────────────────────")
 
     print(f"\n  ┌─ 延迟分布 (ms) ───────────────────────────────")
     print(f"  │  p50:  {lat['p50']:>8.1f}")
@@ -1003,6 +1114,19 @@ def generate_markdown_report(summary: Dict[str, Any], docker_csv: Optional[str],
     lines.append(f"| 总时长 | {ov['duration_s']:.1f}s |")
     lines.append("")
 
+    gateway_metrics = summary.get("gateway_metrics")
+    if gateway_metrics:
+        cache_requests_delta = gateway_metrics.get("cache_requests_delta")
+        cache_hits_delta = gateway_metrics.get("cache_hits_delta")
+        lines.append("### 网关运行指标（Actuator/Prometheus）\n")
+        lines.append("| 指标 | 压测窗口增量 |")
+        lines.append("|------|--------------|")
+        lines.append(f"| 缓存请求 | {'不可用' if cache_requests_delta is None else cache_requests_delta} |")
+        lines.append(f"| 缓存命中 | {'不可用' if cache_hits_delta is None else cache_hits_delta} |")
+        hit_rate = gateway_metrics.get("cache_hit_rate")
+        lines.append(f"| 缓存命中率 | {'不可用' if hit_rate is None else f'{hit_rate * 100:.1f}%'} |")
+        lines.append("")
+
     lines.append("## 3. 延迟分布\n")
     lines.append("| 分位 | 延迟 (ms) |")
     lines.append("|------|-----------|")
@@ -1020,10 +1144,12 @@ def generate_markdown_report(summary: Dict[str, Any], docker_csv: Optional[str],
     lines.append("| 场景 | 总数 | 成功 | 失败 | p50 | p95 | p99 | 缓存命中 |")
     lines.append("|------|------|------|------|-----|-----|-----|----------|")
     for name, s in summary["by_scenario"].items():
+        cache_hits = s.get("cache_hits")
+        cache_hits_text = "-" if cache_hits is None else str(cache_hits)
         lines.append(
             f"| {name} | {s['total']} | {s['success']} | {s['failed']} |"
             f" {s['p50']:.0f}ms | {s['p95']:.0f}ms | {s['p99']:.0f}ms |"
-            f" {s['cache_hits']} |"
+            f" {cache_hits_text} |"
         )
     lines.append("")
 
@@ -1207,6 +1333,10 @@ def parse_args() -> Config:
     p.add_argument("--base-url", default="http://localhost:8899")
     p.add_argument("--api-keys-file", "--keys", dest="api_keys_file",
                    default="test_keys.txt", help="API key 列表文件")
+    p.add_argument("--api-key", dest="api_key",
+                   help="直接使用一个 API key；适合已有测试用户的短基准")
+    p.add_argument("--model", dest="fixed_model",
+                   help="固定模型名；设置后不访问 MySQL 发现模型")
     p.add_argument("--output-dir", default="results")
     p.add_argument("--max-concurrency", type=int, default=1000)
     p.add_argument("--duration", type=int, default=420,
@@ -1221,6 +1351,13 @@ def parse_args() -> Config:
                    dest="request_timeout_seconds")
     p.add_argument("--connect-timeout", type=float, default=10.0,
                    dest="connect_timeout_seconds")
+    p.add_argument("--ip-pool-size", type=int, default=4096,
+                   help="X-Forwarded-For 地址池大小，默认 4096")
+    p.add_argument("--http2", action="store_true", default=False,
+                   help="显式启用 HTTP/2；默认按网关当前 HTTP/1.1 能力测试")
+    p.add_argument("--trust-env", action="store_true", default=False,
+                   dest="trust_env",
+                   help="继承 HTTP(S)/SOCKS 代理环境变量；默认关闭，避免 localhost 基准被代理干扰")
     p.add_argument("--no-docker-monitor", action="store_true", default=False,
                    dest="no_docker_monitor",
                    help="禁用 Docker 资源监控")
@@ -1237,7 +1374,7 @@ async def main() -> int:
     cfg = parse_args()
 
     # 校验
-    if not os.path.exists(cfg.api_keys_file):
+    if not cfg.api_key and not os.path.exists(cfg.api_keys_file):
         print(f"[ERROR] API keys 文件不存在: {cfg.api_keys_file}")
         print(f"  请先运行: bash setup.sh {cfg.max_concurrency}")
         return 1
@@ -1249,7 +1386,10 @@ async def main() -> int:
         cfg.sustain_seconds = max(10, total * 3 // 5)      # 60%
         cfg.ramp_down_seconds = max(10, total // 5)        # 20%
 
-    keys = load_api_keys(cfg.api_keys_file)
+    keys = [cfg.api_key] if cfg.api_key else load_api_keys(cfg.api_keys_file)
+    if not keys:
+        print("[ERROR] 至少需要一个 API key（--api-key 或 --api-keys-file）")
+        return 1
     if len(keys) < cfg.max_concurrency:
         print(f"[WARN] API keys 不足: {len(keys)} < {cfg.max_concurrency} (并发数)")
         print(f"  限流是 per-key 的,key 不足时高并发可能触发 429。")
@@ -1265,9 +1405,13 @@ async def main() -> int:
     }
     scenarios = scenario_map[cfg.scenario]
 
-    # 模型池 — 直接从 DB 查询所有可用模型
-    print(f"\n[模型发现] 查询网关中所有可用模型...")
-    model_pool = discover_models()
+    # 显式模型用于确定性 Mock 基准；未指定时才查询 DB，保留真实上游体验测试。
+    if cfg.fixed_model:
+        model_pool = {sc: [cfg.fixed_model] for sc in scenarios}
+        print(f"\n[固定模型] {cfg.fixed_model}（跳过 MySQL 模型发现）")
+    else:
+        print(f"\n[模型发现] 查询网关中所有可用模型...")
+        model_pool = discover_models()
     for sc in scenarios:
         models = model_pool.get(sc, [])
         print(f"  [{sc}] {len(models)} models")
@@ -1313,7 +1457,8 @@ async def main() -> int:
         timeout=httpx.Timeout(cfg.request_timeout_seconds,
                               connect=cfg.connect_timeout_seconds),
         limits=limits,
-        http2=True,
+        http2=cfg.http2,
+        trust_env=cfg.trust_env,
         # 哨兵 User-Agent: 所有请求都会经过 build_request 显式设置为 Codex/Claude Code UA,
         # 这个默认值只在意外漏设时出现,避免暴露 python-httpx/x.x.x
         headers={"User-Agent": "MISSING-PROFILE"},
@@ -1329,12 +1474,16 @@ async def main() -> int:
             monitor.start()
             print(f"[Docker 监控] 启动, 写入 {docker_csv}")
 
+        gateway_metrics_before = await fetch_gateway_metrics(client, keys[0])
         try:
             runner = StressRunner(cfg, keys, model_pool, client)
             summary = await runner.run(scenarios)
         finally:
             if monitor:
                 monitor.stop()
+        gateway_metrics_after = await fetch_gateway_metrics(client, keys[0])
+        attach_gateway_metric_deltas(summary, gateway_metrics_before,
+                                     gateway_metrics_after, scenarios)
 
         # 报告
         print_report(summary)

@@ -93,6 +93,23 @@ public class HealthService {
     // 成功/失败记录
     // ============================================================
 
+    /**
+     * 使用本次路由已选出的渠道快照记录成功。
+     * 正常 CLOSED 且无恢复字段时不访问数据库；只有恢复状态才异步持久化。
+     */
+    public void recordSuccess(Channel selectedChannel) {
+        if (selectedChannel == null || selectedChannel.getId() == null) return;
+        if (isHealthy(selectedChannel)) return;
+        recordSuccess(selectedChannel.getId());
+    }
+
+    private boolean isHealthy(Channel channel) {
+        return Integer.valueOf(1).equals(channel.getStatus())
+                && (channel.getFailCount() == null || channel.getFailCount() == 0)
+                && (channel.getOpenCount() == null || channel.getOpenCount() == 0)
+                && channel.getLastCheckTime() == null;
+    }
+
     /** 业务成功: 清零连续失败并恢复 CLOSED. 异步写库，避免挡 Netty 线程. */
     public void recordSuccess(Long channelId) {
         if (channelId == null) return;
@@ -125,7 +142,8 @@ public class HealthService {
                 .eq(Channel::getId, channelId)
                 .set(Channel::getFailCount, 0)
                 .set(Channel::getStatus, 1)
-                .set(Channel::getOpenCount, 0));
+                .set(Channel::getOpenCount, 0)
+                .set(Channel::getLastCheckTime, null));
         log.debug("channel {} success, reset fail_count, rows={}", channelId, rows);
     }
 

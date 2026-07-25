@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 class AdminServiceTest {
@@ -370,6 +371,53 @@ class AdminServiceTest {
 
         verify(settingService).set("request_log_clear_interval_days", "30");
         assertThat(result).containsEntry("request_log_clear_interval_days", "30");
+    }
+
+    @Test
+    void updateSettings_acceptsClientAllowlistAndIgnoresLegacyBlocklistKeys() {
+        SettingService settingService = mock(SettingService.class);
+        when(settingService.getAll()).thenReturn(new java.util.HashMap<>(Map.of(
+                "ua_allowlist_enabled", "true",
+                "ua_allowlist", "claude-code")));
+        AdminService service = new AdminService(
+                mock(ChannelMapper.class), mock(ModelMappingMapper.class), mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                settingService, mock(WebClient.class), null,
+                mock(ChannelKeyMapper.class), mock(ChannelKeyService.class));
+
+        Map<String, String> result = service.updateSettings(Map.of(
+                "ua_allowlist_enabled", "true",
+                "ua_allowlist", "claude-code",
+                "ua_blocklist", "curl")).block();
+
+        verify(settingService).set("ua_allowlist_enabled", "true");
+        verify(settingService).set("ua_allowlist", "claude-code");
+        verify(settingService, never()).set("ua_blocklist", "curl");
+        assertThat(result).containsEntry("ua_allowlist", "claude-code");
+    }
+
+    @Test
+    void updateSettings_clampsDebugSnapshotControls() {
+        SettingService settingService = mock(SettingService.class);
+        when(settingService.getAll()).thenReturn(new java.util.HashMap<>(Map.of(
+                "debug_log_body_limit_kb", "512",
+                "debug_failure_sample_percent", "0",
+                "debug_failure_body_limit_kb", "64")));
+        AdminService service = new AdminService(
+                mock(ChannelMapper.class), mock(ModelMappingMapper.class), mock(AppUserMapper.class),
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                settingService, mock(WebClient.class), null,
+                mock(ChannelKeyMapper.class), mock(ChannelKeyService.class));
+
+        Map<String, String> result = service.updateSettings(Map.of(
+                "debug_log_body_limit_kb", "9999",
+                "debug_failure_sample_percent", "-10",
+                "debug_failure_body_limit_kb", "invalid")).block();
+
+        verify(settingService).set("debug_log_body_limit_kb", "512");
+        verify(settingService).set("debug_failure_sample_percent", "0");
+        verify(settingService).set("debug_failure_body_limit_kb", "64");
+        assertThat(result).containsEntry("debug_failure_sample_percent", "0");
     }
 
     @Test

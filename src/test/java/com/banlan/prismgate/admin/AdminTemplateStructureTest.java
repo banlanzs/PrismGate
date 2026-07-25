@@ -174,6 +174,31 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void settings_exposesClientUserAgentAllowlist() throws Exception {
+        String html = readTemplate("/templates/admin/settings.html");
+
+        assertThat(html).contains("启用客户端白名单");
+        assertThat(html).contains("id=\"uaAllowlistEnabled\"");
+        assertThat(html).contains("id=\"uaAllowlist\"");
+        assertThat(html).contains("ua_allowlist_enabled");
+        assertThat(html).contains("ua_allowlist");
+        assertThat(html).doesNotContain("ua_blocklist");
+        assertThat(html).doesNotContain("启用客户端黑名单");
+    }
+
+    @Test
+    void settings_exposesBoundedFailureSnapshotControls() throws Exception {
+        String html = readTemplate("/templates/admin/settings.html");
+
+        assertThat(html).contains("id=\"debugBodyLimitKb\"");
+        assertThat(html).contains("id=\"debugFailureSamplePercent\"");
+        assertThat(html).contains("id=\"debugFailureBodyLimitKb\"");
+        assertThat(html).contains("debug_log_body_limit_kb");
+        assertThat(html).contains("debug_failure_sample_percent");
+        assertThat(html).contains("debug_failure_body_limit_kb");
+    }
+
+    @Test
     void sidebarFooter_exposesLogoutMenu() throws Exception {
         String html = readLayout();
 

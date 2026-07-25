@@ -553,6 +553,32 @@
     renderLineChart, renderBarChart, renderDonut, renderSparkline,
   };
 
+  /* ─── Visibility-aware polling ────────────────────────────────── */
+  // Pages should use GW.poll(callback, intervalMs) instead of raw setInterval.
+  // Polling automatically pauses when the tab is hidden/backgrounded.
+  var _pollingJobs = [];
+  var _pageVisible = !document.hidden;
+
+  document.addEventListener('visibilitychange', function () {
+    _pageVisible = !document.hidden;
+  });
+
+  GW.poll = function (fn, intervalMs) {
+    var id = setInterval(function () {
+      if (!_pageVisible) return;
+      fn();
+    }, intervalMs);
+    _pollingJobs.push(id);
+    return id;
+  };
+
+  GW.clearPoll = function (id) {
+    if (id != null) {
+      clearInterval(id);
+      _pollingJobs = _pollingJobs.filter(function (j) { return j !== id; });
+    }
+  };
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {

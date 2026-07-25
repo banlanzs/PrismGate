@@ -18,7 +18,7 @@ RUN java -Djarmode=tools -jar target/*.jar extract \
         --layers --launcher --destination /layers
 # compress=1 比 2 省大量 CPU；镜像略大可接受
 RUN "$JAVA_HOME/bin/jlink" \
-        --add-modules java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.crypto.ec,jdk.unsupported \
+        --add-modules java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,java.xml.crypto,jdk.crypto.ec,jdk.jfr,jdk.management,jdk.unsupported \
         --strip-debug \
         --no-man-pages \
         --no-header-files \

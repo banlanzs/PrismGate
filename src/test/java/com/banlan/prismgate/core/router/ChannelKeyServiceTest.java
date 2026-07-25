@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -106,6 +107,15 @@ class ChannelKeyServiceTest {
         // 缓存命中, mapper.selectList 仅调一次 (首次 miss)
         verify(keyMapper, org.mockito.Mockito.times(1))
                 .selectList(any(LambdaQueryWrapper.class));
+    }
+
+    @Test
+    void recordSuccess_skipsDatabaseWork_whenSelectedKeyIsAlreadyHealthy() {
+        ChannelKey healthy = makeKey(10L, 1L, "sk-active", 0, 1);
+
+        service.recordSuccess(healthy);
+
+        verifyNoInteractions(keyMapper);
     }
 
     @Test

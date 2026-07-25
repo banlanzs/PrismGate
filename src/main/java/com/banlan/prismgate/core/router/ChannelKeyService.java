@@ -6,6 +6,7 @@ import com.banlan.prismgate.infra.entity.ChannelKey;
 import com.banlan.prismgate.infra.mapper.ChannelKeyMapper;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.stats.CacheStats;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -68,6 +69,18 @@ public class ChannelKeyService {
         return keyMapper.selectList(new LambdaQueryWrapper<ChannelKey>()
                 .eq(ChannelKey::getChannelId, channelId)
                 .orderByAsc(ChannelKey::getKeyIndex));
+    }
+
+    /**
+     * 批量获取各渠道的所有 key（含禁用/熔断），按 channelId 分组。
+     * 替代逐个渠道调用 listByChannel 的 N+1 模式。
+     */
+    public java.util.Map<Long, List<ChannelKey>> listByChannelIds(java.util.Set<Long> channelIds) {
+        if (channelIds == null || channelIds.isEmpty()) return java.util.Collections.emptyMap();
+        List<ChannelKey> all = keyMapper.selectList(new LambdaQueryWrapper<ChannelKey>()
+                .in(ChannelKey::getChannelId, channelIds)
+                .orderByAsc(ChannelKey::getKeyIndex));
+        return all.stream().collect(java.util.stream.Collectors.groupingBy(ChannelKey::getChannelId));
     }
 
     /**
@@ -135,6 +148,15 @@ public class ChannelKeyService {
         if (channelId != null) enabledKeysCache.invalidate(channelId);
     }
 
+    /** 供 Actuator/Micrometer 读取，不暴露缓存内部对象。 */
+    public CacheStats enabledKeysCacheStats() {
+        return enabledKeysCache.stats();
+    }
+
+    public long enabledKeysCacheSize() {
+        return enabledKeysCache.estimatedSize();
+    }
+
     // ============================================================
     // 熔断 (W13) — 与 HealthService 对齐: 状态机/阈值/cooldown 公式同源
     // ============================================================
@@ -177,8 +199,27 @@ public class ChannelKeyService {
         return categorizeError(httpStatus) <= 3;
     }
 
+    /**
+     * 使用本次路由已选出的 key 记录成功。
+     * 正常 CLOSED 且无失败状态时不需要访问数据库；只有恢复状态时才异步持久化。
+     */
+    public void recordSuccess(ChannelKey selectedKey) {
+        if (selectedKey == null || selectedKey.getId() == null) return;
+        if (isHealthy(selectedKey)) return;
+        persistSuccess(selectedKey.getId());
+    }
+
+    private boolean isHealthy(ChannelKey key) {
+        return Integer.valueOf(1).equals(key.getStatus())
+                && (key.getFailCount() == null || key.getFailCount() == 0)
+                && (key.getOpenCount() == null || key.getOpenCount() == 0)
+                && key.getCooldownUntil() == null
+                && key.getCooldownDurationMs() == null
+                && key.getLastCheckTime() == null;
+    }
+
     /** 业务成功: 清零连续失败并恢复 CLOSED. 异步写库. */
-    public void recordSuccess(Long channelKeyId) {
+    private void persistSuccess(Long channelKeyId) {
         if (channelKeyId == null) return;
         Mono.fromRunnable(() -> doRecordSuccess(channelKeyId))
                 .subscribeOn(Schedulers.boundedElastic())
@@ -223,6 +264,9 @@ public class ChannelKeyService {
         if (rows == 0) return;
         ChannelKey k = keyMapper.selectById(channelKeyId);
         if (k == null) return;
+        // 失败属于低频事件。立即失效可确保下一次选出的对象带有最新 fail_count，
+        // 后续成功才能进入恢复写入；正常成功路径仍保持零数据库访问。
+        invalidateCache(k.getChannelId());
         int failCount = k.getFailCount() == null ? 0 : k.getFailCount();
         log.info("channelKey {} fail_count={} errorCategory={}", channelKeyId, failCount, errorCategory);
 

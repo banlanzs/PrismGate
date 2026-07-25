@@ -1,9 +1,9 @@
 package com.banlan.prismgate.ingress.anthropic;
 
 import com.banlan.prismgate.core.codec.impl.anthropic.AnthropicCodec;
+import com.banlan.prismgate.core.service.ChatRequestContext;
 import com.banlan.prismgate.gateway.filter.AuthFilter;
 import com.banlan.prismgate.core.service.ChatService;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -40,27 +40,23 @@ public class AnthropicController {
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
         String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
         String ip = extractClientIp(exchange);
-        if (isStream(rawBody)) {
-            Flux<ServerSentEvent<String>> body = chatService.chatStream(
-                    AnthropicCodec.PROTOCOL, rawBody, userId, ua, ip, exchange.getRequest().getHeaders());
+        final ChatRequestContext request;
+        try {
+            request = ChatRequestContext.parse(objectMapper, rawBody, exchange.getRequest().getHeaders());
+        } catch (RuntimeException e) {
+            return Mono.error(e);
+        }
+        if (request.streaming()) {
+            Flux<ServerSentEvent<String>> body = chatService.chatStreamContext(
+                    AnthropicCodec.PROTOCOL, request, userId, ua, ip);
             return Mono.just(ResponseEntity.ok()
                     .contentType(MediaType.TEXT_EVENT_STREAM)
                     .body(body));
         }
-        return chatService.chatNonStream(AnthropicCodec.PROTOCOL, rawBody, userId, ua, ip,
-                        exchange.getRequest().getHeaders())
+        return chatService.chatNonStreamContext(AnthropicCodec.PROTOCOL, request, userId, ua, ip)
                 .map(body -> (ResponseEntity<?>) ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
-    }
-
-    private boolean isStream(String rawBody) {
-        try {
-            JsonNode stream = objectMapper.readTree(rawBody).get("stream");
-            return stream != null && stream.asBoolean(false);
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     private String extractClientIp(ServerWebExchange exchange) {

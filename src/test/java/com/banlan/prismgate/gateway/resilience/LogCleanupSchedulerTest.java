@@ -1,5 +1,6 @@
 package com.banlan.prismgate.gateway.resilience;
 
+import com.banlan.prismgate.core.service.UsageLogWriteBuffer;
 import com.banlan.prismgate.infra.mapper.DebugLogMapper;
 import com.banlan.prismgate.infra.mapper.UsageLogMapper;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,23 @@ class LogCleanupSchedulerTest {
         scheduler.cleanupDebugOnStartup();
 
         verify(debugLogMapper).delete(any());
+    }
+
+    @Test
+    void startup_keepsSampledFailureSnapshotsWhenFullDebugIsDisabled() {
+        DebugLogMapper debugLogMapper = mock(DebugLogMapper.class);
+        SettingService settingService = mock(SettingService.class);
+        when(settingService.getBool("debug_log_enabled", false)).thenReturn(false);
+        when(settingService.getInt("debug_failure_sample_percent", 0)).thenReturn(10);
+        when(settingService.getInt("debug_log_retention_minutes", 30)).thenReturn(30);
+
+        LogCleanupScheduler scheduler = new LogCleanupScheduler(
+                mock(UsageLogMapper.class), debugLogMapper, settingService);
+
+        scheduler.cleanupDebugOnStartup();
+
+        verify(debugLogMapper).delete(any());
+        verify(debugLogMapper, never()).delete(isNull());
     }
 
     @Test
@@ -92,5 +110,21 @@ class LogCleanupSchedulerTest {
 
         verify(usageLogMapper, never()).delete(isNull());
         verify(settingService).set(eq("request_log_last_cleared_at"), anyString());
+    }
+
+    @Test
+    void scheduledCleanup_flushesPendingCompletionLogsBeforeDeleting() {
+        UsageLogWriteBuffer writeBuffer = mock(UsageLogWriteBuffer.class);
+        SettingService settingService = mock(SettingService.class);
+        when(writeBuffer.flushAndAwait(any())).thenReturn(true);
+        when(settingService.getInt("request_log_clear_interval_days", 30)).thenReturn(7);
+        when(settingService.get("request_log_last_cleared_at", "")).thenReturn("");
+        LogCleanupScheduler scheduler = new LogCleanupScheduler(
+                mock(UsageLogMapper.class), mock(DebugLogMapper.class),
+                settingService, writeBuffer);
+
+        scheduler.cleanupOldLogs();
+
+        verify(writeBuffer).flushAndAwait(any());
     }
 }

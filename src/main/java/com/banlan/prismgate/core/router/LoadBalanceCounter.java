@@ -1,6 +1,7 @@
 package com.banlan.prismgate.core.router;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -13,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * LB 轮询计数：可选 Redis 分布式 INCR，失败降级本地 AtomicInteger。
  * 在 ChannelService 的 boundedElastic 同步路径中调用（允许短超时 block）。
+ * Full 模式：Redis 分布式 INCR。Lite 模式（无 Redis Bean）：纯本地 AtomicInteger。
  */
 @Slf4j
 @Component
@@ -26,16 +28,15 @@ public class LoadBalanceCounter {
     private final ConcurrentHashMap<String, AtomicInteger> local = new ConcurrentHashMap<>();
     private final AtomicLong degradeCount = new AtomicLong(0);
 
-    public LoadBalanceCounter(ReactiveStringRedisTemplate redisTemplate,
-                              @Value("${gateway.load-balance.distributed:true}") boolean distributed) {
+    /**
+     * Full 模式构造（Redis Bean 存在时）。Lite 模式（无 Redis Bean）时
+     * redisTemplate 为 null，自动退化本地。
+     */
+    public LoadBalanceCounter(
+            @Autowired(required = false) ReactiveStringRedisTemplate redisTemplate,
+            @Value("${gateway.load-balance.distributed:true}") boolean distributed) {
         this.redisTemplate = redisTemplate;
-        this.distributed = distributed;
-    }
-
-    /** 单测 / 降级：仅本地计数。 */
-    public LoadBalanceCounter() {
-        this.redisTemplate = null;
-        this.distributed = false;
+        this.distributed = redisTemplate != null ? distributed : false;
     }
 
     /** 返回单调递增序号（从 0 起可用于 floorMod）。 */

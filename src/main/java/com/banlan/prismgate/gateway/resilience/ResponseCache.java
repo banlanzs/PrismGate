@@ -1,5 +1,6 @@
 package com.banlan.prismgate.gateway.resilience;
 
+import com.banlan.prismgate.core.ir.UnifiedChatRequest;
 import com.banlan.prismgate.core.ir.UnifiedChatResponse;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -40,6 +41,39 @@ public class ResponseCache {
         cache.put(key, resp);
     }
 
+    /**
+     * 只缓存调用方明确要求确定性生成的纯文本请求。
+     *
+     * <p>缺省/非零 temperature、流式、图片和工具都可能依赖随机性或外部状态；
+     * 即使缓存键不碰撞，也不能保证重复请求应返回同一响应，因此直接绕过缓存。</p>
+     */
+    public boolean isEligible(UnifiedChatRequest request) {
+        if (request == null || request.isStream() || request.getConfig() == null
+                || request.getConfig().getTemperature() == null
+                || Double.compare(request.getConfig().getTemperature(), 0D) != 0) {
+            return false;
+        }
+        if (request.getTools() != null && !request.getTools().isEmpty()) {
+            return false;
+        }
+        String toolChoice = request.getToolChoice();
+        if (toolChoice != null && !toolChoice.isBlank() && !"none".equalsIgnoreCase(toolChoice.trim())) {
+            return false;
+        }
+        if (request.getMessages() == null) return true;
+        return request.getMessages().stream()
+                .filter(java.util.Objects::nonNull)
+                .flatMap(message -> message.getContents() == null
+                        ? java.util.stream.Stream.empty()
+                        : message.getContents().stream())
+                .filter(java.util.Objects::nonNull)
+                .allMatch(content -> (content.getType() == null || "text".equalsIgnoreCase(content.getType()))
+                        && content.getImageUrl() == null
+                        && content.getToolCallId() == null
+                        && content.getToolName() == null
+                        && content.getToolInput() == null);
+    }
+
     /** 触发 Caffeine 待处理淘汰 (测试用; 生产读路径不依赖). */
     void cleanUp() {
         cache.cleanUp();
@@ -48,6 +82,10 @@ public class ResponseCache {
     /** 缓存统计 (命中率等), 供管理后台/日志用. */
     public com.github.benmanes.caffeine.cache.stats.CacheStats stats() {
         return cache.stats();
+    }
+
+    public long estimatedSize() {
+        return cache.estimatedSize();
     }
 
     private static int estimateWeight(String key, UnifiedChatResponse response) {

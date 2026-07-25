@@ -1,12 +1,10 @@
 package com.banlan.prismgate.ingress.gemini;
 
 import com.banlan.prismgate.core.codec.impl.gemini.GeminiCodec;
-import com.banlan.prismgate.gateway.exception.GatewayException;
+import com.banlan.prismgate.core.service.ChatRequestContext;
 import com.banlan.prismgate.gateway.filter.AuthFilter;
 import com.banlan.prismgate.core.service.ChatService;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -25,7 +23,7 @@ import reactor.core.publisher.Mono;
  * W5 起支持: @google/genai SDK 调本网关, 走 IR 转换到任意出口协议 (G->O / 透传 G->G).
  *
  * model 在 path 不在 body: Controller 把 path model 注入 rawBody 的 model 字段,
- * 供 ChatService.parseModelAndSelect 解析. GeminiCodec.decode 不读 model 字段, 无副作用;
+ * 供 ChatRequestContext 与路由读取. GeminiCodec.decode 不读 model 字段, 无副作用;
  * GeminiCodec.encode (出口) 不塞 model, 上游不收 body model, 安全.
  *
  * 鉴权复用 AuthFilter: Authorization: Bearer <gateway api_key>.
@@ -43,12 +41,12 @@ public class GeminiController {
     public Mono<ResponseEntity<String>> generateContent(@PathVariable("model") String model,
                                                         @RequestBody String rawBody,
                                                         ServerWebExchange exchange) {
-        String bodyWithModel = injectModel(rawBody, model);
+        ChatRequestContext request = ChatRequestContext.parse(
+                objectMapper, rawBody, exchange.getRequest().getHeaders(), model, false);
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
         String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
         String ip = extractClientIp(exchange);
-        return chatService.chatNonStream(GeminiCodec.PROTOCOL, bodyWithModel, userId, ua, ip,
-                        exchange.getRequest().getHeaders())
+        return chatService.chatNonStreamContext(GeminiCodec.PROTOCOL, request, userId, ua, ip)
                 .map(body -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
@@ -59,24 +57,12 @@ public class GeminiController {
     public Flux<ServerSentEvent<String>> streamGenerateContent(@PathVariable("model") String model,
                                                                @RequestBody String rawBody,
                                                                ServerWebExchange exchange) {
-        String bodyWithModel = injectModel(rawBody, model);
+        ChatRequestContext request = ChatRequestContext.parse(
+                objectMapper, rawBody, exchange.getRequest().getHeaders(), model, true);
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
         String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
         String ip = extractClientIp(exchange);
-        return chatService.chatStream(GeminiCodec.PROTOCOL, bodyWithModel, userId, ua, ip,
-                exchange.getRequest().getHeaders());
-    }
-
-    /** 把 path model 注入 rawBody 的 model 字段 (若已存在则覆盖). 解析失败抛 400. */
-    private String injectModel(String rawBody, String model) {
-        try {
-            JsonNode root = objectMapper.readTree(rawBody);
-            ObjectNode obj = root instanceof ObjectNode ? (ObjectNode) root : objectMapper.createObjectNode();
-            obj.put("model", model);
-            return objectMapper.writeValueAsString(obj);
-        } catch (Exception e) {
-            throw new GatewayException(400, "invalid_request_error", "invalid_json", "malformed request body");
-        }
+        return chatService.chatStreamContext(GeminiCodec.PROTOCOL, request, userId, ua, ip);
     }
 
     private String extractClientIp(ServerWebExchange exchange) {

@@ -4,8 +4,11 @@ import com.banlan.prismgate.admin.dto.UsageAggregate;
 import com.banlan.prismgate.infra.entity.Channel;
 import com.banlan.prismgate.infra.entity.ModelMapping;
 import com.banlan.prismgate.admin.service.AdminService;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import com.banlan.prismgate.gateway.filter.AdminBasicAuthFilter;
@@ -24,6 +27,8 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
+import java.util.HexFormat;
 import java.util.List;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -33,6 +38,8 @@ import java.util.Base64;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
@@ -51,6 +58,11 @@ public class AdminUiController {
     private final com.banlan.prismgate.admin.service.ChannelTestService channelTestService;
     private final SettingService settingService;
     private final com.banlan.prismgate.admin.service.ModelPriceService modelPriceService;
+
+    /** 日志查询 single-flight + ETag（可选注入，测试中为 null）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LogQueryCache logQueryCache;
+
     @org.springframework.beans.factory.annotation.Autowired
     public AdminUiController(AdminService adminService, com.banlan.prismgate.admin.service.ChannelTestService channelTestService,
                              SettingService settingService, com.banlan.prismgate.admin.service.ModelPriceService modelPriceService) {
@@ -669,15 +681,62 @@ public class AdminUiController {
 
     @GetMapping(value = "/api/logs", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
-    public Mono<Map<String, Object>> logsData(@RequestParam(defaultValue = "100") int limit,
-                                              @RequestParam(defaultValue = "0") int offset,
-                                              @RequestParam(defaultValue = "today") String range,
-                                              @RequestParam(required = false) Integer status,
-                                              @RequestParam(required = false) Long channelId,
-                                              @RequestParam(required = false) Integer isStreaming,
-                                              @RequestParam(required = false) String model,
-                                              @RequestParam(required = false) String logSource) {
-        return adminService.listLogsAdvanced(limit, offset, range, status, channelId, isStreaming, model, logSource);
+    public Mono<ResponseEntity<Map<String, Object>>> logsData(
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(defaultValue = "today") String range,
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) Long channelId,
+            @RequestParam(required = false) Integer isStreaming,
+            @RequestParam(required = false) String model,
+            @RequestParam(required = false) String logSource,
+            ServerWebExchange exchange) {
+        String key = LogQueryCache.buildKey(limit, offset, range, status, channelId, isStreaming, model, logSource);
+
+        // ETag 检查：若与上轮摘要相同则 304 不传 body
+        if (logQueryCache != null) {
+            String ifNoneMatch = exchange.getRequest().getHeaders().getFirst(HttpHeaders.IF_NONE_MATCH);
+            if (logQueryCache.etagMatch(ifNoneMatch, key)) {
+                return Mono.just(ResponseEntity.status(HttpStatus.NOT_MODIFIED).build());
+            }
+        }
+
+        Mono<Map<String, Object>> query = adminService.listLogsAdvanced(
+                limit, offset, range, status, channelId, isStreaming, model, logSource);
+
+        Mono<Map<String, Object>> result = logQueryCache != null
+                ? logQueryCache.coalesce(key, exchange.getRequest().getHeaders().getFirst(HttpHeaders.IF_NONE_MATCH), query)
+                : query;
+
+        return result.map(body -> ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-cache")
+                .header(HttpHeaders.ETAG, computeBodyEtag(body))
+                .body(body));
+    }
+
+    private static String computeBodyEtag(Map<String, Object> body) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            Object total = body.get("total");
+            if (total != null) md.update(total.toString().getBytes(StandardCharsets.UTF_8));
+            Object logs = body.get("logs");
+            if (logs instanceof List<?> list && !list.isEmpty()) {
+                Object first = list.getFirst();
+                Object last = list.getLast();
+                if (first instanceof Map<?, ?> fm) {
+                    Object id = fm.get("id");
+                    if (id != null) md.update(("f:" + id).getBytes(StandardCharsets.UTF_8));
+                }
+                if (last instanceof Map<?, ?> lm) {
+                    Object id = lm.get("id");
+                    if (id != null) md.update(("l:" + id).getBytes(StandardCharsets.UTF_8));
+                }
+                md.update(("c:" + list.size()).getBytes(StandardCharsets.UTF_8));
+            }
+            return '"' + HexFormat.of().formatHex(md.digest()).substring(0, 16) + '"';
+        } catch (Exception e) {
+            return "\"0\"";
+        }
     }
 
     /**

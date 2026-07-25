@@ -4,6 +4,7 @@ import com.banlan.prismgate.admin.dto.SelectedChannel;
 import com.banlan.prismgate.core.router.LoadBalanceStrategy;
 import com.banlan.prismgate.core.router.ScoringEngine;
 import com.banlan.prismgate.gateway.exception.GatewayException;
+import com.banlan.prismgate.gateway.filter.AuthFilter;
 import com.banlan.prismgate.infra.entity.AppUser;
 import com.banlan.prismgate.infra.entity.Channel;
 import com.banlan.prismgate.infra.entity.ModelMapping;
@@ -23,6 +24,7 @@ import reactor.core.scheduler.Schedulers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -111,42 +113,49 @@ public class ChannelService {
      * @param streaming    true=流式请求（评分侧重 TTFT），false=非流式（评分侧重总延迟）
      */
     public Mono<List<SelectedChannel>> listCandidates(String gatewayModel, Long userId, boolean streaming) {
-        return Mono.fromCallable(() -> {
-            // 1. 用户 scope 过滤
-            AppUser user = userId == null ? null : appUserMapper.selectById(userId);
-            Set<String> allowedModels = stringScope(user == null ? null : user.getAllowedModels());
-            Set<Long> allowedChannels = longScope(user == null ? null : user.getAllowedChannelIds());
-            if (!allowedModels.isEmpty() && !allowedModels.contains(gatewayModel)) return List.<SelectedChannel>of();
+        return Mono.deferContextual(context -> {
+            AppUser authenticatedUser = context.hasKey(AuthFilter.USER_CONTEXT_KEY)
+                    ? context.get(AuthFilter.USER_CONTEXT_KEY)
+                    : null;
+            return Mono.fromCallable(() -> {
+                // 1. 用户 scope 过滤
+                AppUser user = authenticatedUser != null && Objects.equals(authenticatedUser.getId(), userId)
+                        ? authenticatedUser
+                        : (userId == null ? null : appUserMapper.selectById(userId));
+                Set<String> allowedModels = stringScope(user == null ? null : user.getAllowedModels());
+                Set<Long> allowedChannels = longScope(user == null ? null : user.getAllowedChannelIds());
+                if (!allowedModels.isEmpty() && !allowedModels.contains(gatewayModel)) return List.<SelectedChannel>of();
 
-            // 2. 模型映射 → 候选渠道池
-            List<ModelMapping> mappings = modelMappingMapper.selectList(new LambdaQueryWrapper<ModelMapping>()
-                    .eq(ModelMapping::getGatewayModel, gatewayModel).eq(ModelMapping::getEnabled, 1));
-            if (mappings.isEmpty()) return List.<SelectedChannel>of();
+                // 2. 模型映射 → 候选渠道池
+                List<ModelMapping> mappings = modelMappingMapper.selectList(new LambdaQueryWrapper<ModelMapping>()
+                        .eq(ModelMapping::getGatewayModel, gatewayModel).eq(ModelMapping::getEnabled, 1));
+                if (mappings.isEmpty()) return List.<SelectedChannel>of();
 
-            Map<Long, Channel> channels = channelMapper.selectBatchIds(
-                    mappings.stream().map(ModelMapping::getChannelId).toList())
-                    .stream().collect(Collectors.toMap(Channel::getId, channel -> channel));
+                Map<Long, Channel> channels = channelMapper.selectBatchIds(
+                        mappings.stream().map(ModelMapping::getChannelId).toList())
+                        .stream().collect(Collectors.toMap(Channel::getId, channel -> channel));
 
-            List<SelectedChannel> candidates = new ArrayList<>();
-            for (ModelMapping mapping : mappings) {
-                if (!allowedChannels.isEmpty() && !allowedChannels.contains(mapping.getChannelId())) continue;
-                Channel channel = channels.get(mapping.getChannelId());
-                // status: 1=CLOSED(正常) 2=HALF_OPEN(试探) 可被选；-1=OPEN(熔断) 0=禁用 跳过
-                // 生图渠道不参与对话调度（baseUrl 为完整端点，无 chat egressPath）
-                if (channel != null && channel.getStatus() != null
-                        && (channel.getStatus() == 1 || channel.getStatus() == 2)
-                        && !channel.isImageChannel()) {
-                    candidates.add(new SelectedChannel(channel, mapping.getUpstreamModel()));
+                List<SelectedChannel> candidates = new ArrayList<>();
+                for (ModelMapping mapping : mappings) {
+                    if (!allowedChannels.isEmpty() && !allowedChannels.contains(mapping.getChannelId())) continue;
+                    Channel channel = channels.get(mapping.getChannelId());
+                    // status: 1=CLOSED(正常) 2=HALF_OPEN(试探) 可被选；-1=OPEN(熔断) 0=禁用 跳过
+                    // 生图渠道不参与对话调度（baseUrl 为完整端点，无 chat egressPath）
+                    if (channel != null && channel.getStatus() != null
+                            && (channel.getStatus() == 1 || channel.getStatus() == 2)
+                            && !channel.isImageChannel()) {
+                        candidates.add(new SelectedChannel(channel, mapping.getUpstreamModel()));
+                    }
                 }
-            }
-            if (candidates.isEmpty()) return List.<SelectedChannel>of();
+                if (candidates.isEmpty()) return List.<SelectedChannel>of();
 
-            // 3. 评分排序：优先用 ScoringEngine，回退到 LoadBalanceStrategy
-            if (scoringEnabled) {
-                return scoringEngine.rank(candidates, streaming);
-            }
-            return loadBalanceStrategy.order(candidates, gatewayModel);
-        }).subscribeOn(Schedulers.boundedElastic())
+                // 3. 评分排序：优先用 ScoringEngine，回退到 LoadBalanceStrategy
+                if (scoringEnabled) {
+                    return scoringEngine.rank(candidates, streaming);
+                }
+                return loadBalanceStrategy.order(candidates, gatewayModel);
+            }).subscribeOn(Schedulers.boundedElastic());
+        })
                 .flatMap(list -> list.isEmpty()
                         ? Mono.error(new GatewayException(404, "invalid_request_error", "model_not_found",
                                 "No available channel for model: " + gatewayModel))

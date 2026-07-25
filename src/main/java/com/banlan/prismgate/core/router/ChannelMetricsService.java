@@ -163,6 +163,39 @@ public class ChannelMetricsService {
         return s == null ? 0 : s.inflight.get();
     }
 
+    /** 全局在途请求数，供运行指标使用。 */
+    public int totalInflight() {
+        return stats.values().stream().mapToInt(s -> s.inflight.get()).sum();
+    }
+
+    /** 全局样本数，供运行指标使用。 */
+    public long totalSamples() {
+        return stats.values().stream().mapToLong(s -> s.totalSamples.sum()).sum();
+    }
+
+    /** 有样本渠道的平均 EWMA 总延迟；无样本返回 -1。 */
+    public double averageEwmaLatencyMs() {
+        return average(value -> value.ewmaLatency.get());
+    }
+
+    /** 有流式样本渠道的平均 EWMA TTFT；无样本返回 -1。 */
+    public double averageEwmaTtftMs() {
+        return average(value -> value.ewmaTtft.get());
+    }
+
+    private double average(java.util.function.ToLongFunction<Stats> value) {
+        long total = 0;
+        int count = 0;
+        for (Stats stat : stats.values()) {
+            long current = value.applyAsLong(stat);
+            if (current >= 0) {
+                total += current;
+                count++;
+            }
+        }
+        return count == 0 ? -1 : (double) total / count;
+    }
+
     /** 429 限流次数。 */
     public long rateLimit429Count(Long channelId) {
         Stats s = channelId == null ? null : stats.get(channelId);

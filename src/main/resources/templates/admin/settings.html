@@ -43,6 +43,33 @@
                             <span style="font-size:12px;color:var(--muted)">分钟后自动清理（1-1440）</span>
                         </div>
                     </div>
+
+                    <div class="form-field" style="margin-bottom:20px">
+                        <label style="font-size:13px;font-weight:500">Debug body 上限（KB）</label>
+                        <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+                            <input type="number" id="debugBodyLimitKb" min="1" max="512" value="512"
+                                   style="width:100px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                            <span style="font-size:12px;color:var(--muted)">每个请求体/响应体最多保存 1-512KB</span>
+                        </div>
+                    </div>
+
+                    <div class="form-field" style="margin-bottom:20px">
+                        <label style="font-size:13px;font-weight:500">失败快照采样率（%）</label>
+                        <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+                            <input type="number" id="debugFailureSamplePercent" min="0" max="100" value="0"
+                                   style="width:100px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                            <span style="font-size:12px;color:var(--muted)">仅在 Debug 关闭时对失败请求采集；0% 关闭，默认关闭</span>
+                        </div>
+                    </div>
+
+                    <div class="form-field">
+                        <label style="font-size:13px;font-weight:500">失败快照 body 上限（KB）</label>
+                        <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+                            <input type="number" id="debugFailureBodyLimitKb" min="1" max="512" value="64"
+                                   style="width:100px;padding:7px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
+                            <span style="font-size:12px;color:var(--muted)">采样失败请求的请求体/响应体上限（1-512KB）</span>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -103,28 +130,28 @@
             <div class="card" style="max-width:640px;margin-top:20px">
                 <div class="card-header">
                     <h3>客户端访问控制</h3>
-                    <span class="badge" id="uaBlockStatusBadge"><span class="dot"></span><span id="uaBlockStatusText">加载中</span></span>
+                    <span class="badge" id="uaAllowStatusBadge"><span class="dot"></span><span id="uaAllowStatusText">加载中</span></span>
                 </div>
                 <div style="padding:20px">
                     <div class="form-field" style="margin-bottom:20px">
                         <label style="display:flex;align-items:center;gap:12px;cursor:pointer">
-                            <input type="checkbox" id="uaBlocklistEnabled" style="width:18px;height:18px;accent-color:var(--accent)">
+                            <input type="checkbox" id="uaAllowlistEnabled" style="width:18px;height:18px;accent-color:var(--accent)">
                             <div>
-                                <div style="font-weight:500">启用客户端黑名单</div>
+                                <div style="font-weight:500">启用客户端白名单</div>
                                 <div style="font-size:12px;color:var(--muted);margin-top:2px">
-                                    启用后，黑名单中的 User-Agent 将无法访问 API。
+                                    启用后，仅白名单中的 User-Agent 可以访问外部 API。
                                 </div>
                             </div>
                         </label>
                     </div>
                     <div class="form-field">
-                        <label style="font-size:13px;font-weight:500">黑名单（逗号分隔的 UA 前缀）</label>
+                        <label style="font-size:13px;font-weight:500">白名单（逗号分隔的 UA 前缀）</label>
                         <div style="margin-top:6px">
-                            <input type="text" id="uaBlocklist" placeholder="claude-cli, Codex Desktop, opencode, codex-tui"
+                            <input type="text" id="uaAllowlist" placeholder="claude-code, codex, opencode"
                                    style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;font-family:var(--font-mono)">
                             <div style="font-size:12px;color:var(--muted);margin-top:6px">
-                                以逗号分隔的 User-Agent 前缀，匹配任一即拒绝。例如 claude-cli, Codex Desktop, opencode。
-                                区分大小写？不区分。
+                                按 User-Agent 前缀匹配，不区分大小写。开启后，缺失 User-Agent、
+                                白名单为空或未匹配任一前缀都会被拒绝。
                             </div>
                         </div>
                     </div>
@@ -249,6 +276,9 @@
 <script>
     const debugEnabled = document.getElementById('debugEnabled');
     const debugRetention = document.getElementById('debugRetention');
+    const debugBodyLimitKb = document.getElementById('debugBodyLimitKb');
+    const debugFailureSamplePercent = document.getElementById('debugFailureSamplePercent');
+    const debugFailureBodyLimitKb = document.getElementById('debugFailureBodyLimitKb');
     const requestLogRetention = document.getElementById('requestLogRetention');
     const clearRequestLogs = document.getElementById('clearRequestLogs');
     const clearRequestLogsMsg = document.getElementById('clearRequestLogsMsg');
@@ -266,10 +296,10 @@
     const debugStatusBadge = document.getElementById('debugStatusBadge');
     const proxyStatusText = document.getElementById('proxyStatusText');
     const proxyStatusBadge = document.getElementById('proxyStatusBadge');
-    const uaBlocklistEnabled = document.getElementById('uaBlocklistEnabled');
-    const uaBlocklist = document.getElementById('uaBlocklist');
-    const uaBlockStatusText = document.getElementById('uaBlockStatusText');
-    const uaBlockStatusBadge = document.getElementById('uaBlockStatusBadge');
+    const uaAllowlistEnabled = document.getElementById('uaAllowlistEnabled');
+    const uaAllowlist = document.getElementById('uaAllowlist');
+    const uaAllowStatusText = document.getElementById('uaAllowStatusText');
+    const uaAllowStatusBadge = document.getElementById('uaAllowStatusBadge');
     const concurrencyMax = document.getElementById('concurrencyMax');
     const concurrencyEnabled = document.getElementById('concurrencyEnabled');
     const concurrencyBadge = document.getElementById('concurrencyBadge');
@@ -295,9 +325,9 @@
         proxyStatusBadge.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
     }
 
-    function updateUaBlockBadge(enabled) {
-        uaBlockStatusText.textContent = enabled ? '已启用' : '已关闭';
-        uaBlockStatusBadge.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
+    function updateUaAllowBadge(enabled) {
+        uaAllowStatusText.textContent = enabled ? '已启用' : '已关闭';
+        uaAllowStatusBadge.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
     }
 
     function updateRateBadge(badgeEl, textEl, enabled) {
@@ -411,6 +441,9 @@
             const enabled = data.debug_log_enabled === 'true' || data.debug_log_enabled === '1';
             debugEnabled.checked = enabled;
             debugRetention.value = parseInt(data.debug_log_retention_minutes || '30', 10);
+            debugBodyLimitKb.value = parseInt(data.debug_log_body_limit_kb || '512', 10);
+            debugFailureSamplePercent.value = parseInt(data.debug_failure_sample_percent || '0', 10);
+            debugFailureBodyLimitKb.value = parseInt(data.debug_failure_body_limit_kb || '64', 10);
             requestLogRetention.value = parseInt(data.request_log_clear_interval_days || '30', 10);
             updateDebugBadge(enabled);
 
@@ -420,10 +453,10 @@
             updateProxyBadge(mode !== 'none');
             syncProxyUrlVisibility();
 
-            const uaEnabled = data.ua_blocklist_enabled === 'true' || data.ua_blocklist_enabled === '1';
-            uaBlocklistEnabled.checked = uaEnabled;
-            uaBlocklist.value = data.ua_blocklist || '';
-            updateUaBlockBadge(uaEnabled);
+            const uaEnabled = data.ua_allowlist_enabled === 'true' || data.ua_allowlist_enabled === '1';
+            uaAllowlistEnabled.checked = uaEnabled;
+            uaAllowlist.value = data.ua_allowlist || '';
+            updateUaAllowBadge(uaEnabled);
 
             // 限流配置
             const ruEnabled = !data.rate_limit_user_enabled || data.rate_limit_user_enabled === 'true';
@@ -462,11 +495,14 @@
             const body = {
                 debug_log_enabled: debugEnabled.checked ? 'true' : 'false',
                 debug_log_retention_minutes: String(Math.min(1440, Math.max(1, parseInt(debugRetention.value, 10) || 30))),
+                debug_log_body_limit_kb: String(Math.min(512, Math.max(1, parseInt(debugBodyLimitKb.value, 10) || 512))),
+                debug_failure_sample_percent: String(Math.min(100, Math.max(0, parseInt(debugFailureSamplePercent.value, 10) || 0))),
+                debug_failure_body_limit_kb: String(Math.min(512, Math.max(1, parseInt(debugFailureBodyLimitKb.value, 10) || 64))),
                 request_log_clear_interval_days: String(Math.min(30, Math.max(1, parseInt(requestLogRetention.value, 10) || 30))),
                 proxy_mode: proxyMode.value,
                 proxy_url: proxyUrl.value.trim(),
-                ua_blocklist_enabled: uaBlocklistEnabled.checked ? 'true' : 'false',
-                ua_blocklist: uaBlocklist.value.trim(),
+                ua_allowlist_enabled: uaAllowlistEnabled.checked ? 'true' : 'false',
+                ua_allowlist: uaAllowlist.value.trim(),
                 rate_limit_user_enabled: rateLimitUserEnabled.checked ? 'true' : 'false',
                 rate_limit_user_max: String(Math.min(10000, Math.max(1, parseInt(rateLimitUserMax.value, 10) || 60))),
                 rate_limit_user_window: String(Math.min(3600, Math.max(1, parseInt(rateLimitUserWindow.value, 10) || 60))),
@@ -491,6 +527,9 @@
             const enabled = data.debug_log_enabled === 'true' || data.debug_log_enabled === '1';
             updateDebugBadge(enabled);
             debugRetention.value = parseInt(data.debug_log_retention_minutes || '30', 10);
+            debugBodyLimitKb.value = parseInt(data.debug_log_body_limit_kb || '512', 10);
+            debugFailureSamplePercent.value = parseInt(data.debug_failure_sample_percent || '0', 10);
+            debugFailureBodyLimitKb.value = parseInt(data.debug_failure_body_limit_kb || '64', 10);
             requestLogRetention.value = parseInt(data.request_log_clear_interval_days || '30', 10);
 
             const mode = data.proxy_mode || 'system';
@@ -499,10 +538,10 @@
             updateProxyBadge(mode !== 'none');
             syncProxyUrlVisibility();
 
-            const uaEnabled2 = data.ua_blocklist_enabled === 'true' || data.ua_blocklist_enabled === '1';
-            uaBlocklistEnabled.checked = uaEnabled2;
-            uaBlocklist.value = data.ua_blocklist || '';
-            updateUaBlockBadge(uaEnabled2);
+            const uaEnabled2 = data.ua_allowlist_enabled === 'true' || data.ua_allowlist_enabled === '1';
+            uaAllowlistEnabled.checked = uaEnabled2;
+            uaAllowlist.value = data.ua_allowlist || '';
+            updateUaAllowBadge(uaEnabled2);
 
             const ru2 = !data.rate_limit_user_enabled || data.rate_limit_user_enabled === 'true';
             rateLimitUserEnabled.checked = ru2;

@@ -151,7 +151,11 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
     /** 入口: Anthropic body -> IR. 顶层 system 抽到 messages[role=system], content blocks -> contents. */
     @Override
     public UnifiedChatRequest decode(String rawBody) {
-        JsonNode root = readTree(rawBody);
+        return decode(readTree(rawBody));
+    }
+
+    @Override
+    public UnifiedChatRequest decode(JsonNode root) {
         String model = root.path("model").asText(null);
 
         List<UnifiedMessage> messages = new ArrayList<>();

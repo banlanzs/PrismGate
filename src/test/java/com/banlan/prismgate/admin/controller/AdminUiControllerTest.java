@@ -13,6 +13,10 @@ import com.banlan.prismgate.infra.mapper.ModelMappingMapper;
 import com.banlan.prismgate.infra.mapper.UsageLogMapper;
 import com.banlan.prismgate.gateway.resilience.SettingService;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.ui.ExtendedModelMap;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
@@ -44,12 +48,17 @@ class AdminUiControllerTest {
 
     @Test
     void logsData_returnsRecentLogsWithChannelNames() {
-        Map<String, Object> result = controller.logsData(100, 0, "today", null, null, null, null, null).block();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/logs").build());
 
-        assertThat(result).isNotNull();
-        assertThat(result.get("logs")).isNotNull();
-        assertThat(result.get("total")).isNotNull();
-        assertThat(result.get("channelNameMap")).isNotNull();
+        ResponseEntity<Map<String, Object>> entity = controller.logsData(
+                100, 0, "today", null, null, null, null, null, exchange).block();
+
+        assertThat(entity).isNotNull();
+        assertThat(entity.getBody()).isNotNull();
+        assertThat(entity.getBody().get("logs")).isNotNull();
+        assertThat(entity.getBody().get("total")).isNotNull();
+        assertThat(entity.getBody().get("channelNameMap")).isNotNull();
     }
 
     @Test

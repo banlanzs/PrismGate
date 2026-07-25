@@ -80,12 +80,34 @@ public class AdminService {
     private ConcurrencyGuard concurrencyGuard;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RateLimiter rateLimiter;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.banlan.prismgate.core.service.LogService logService;
 
     // 管理后台聚合查询缓存（15s TTL，减少单核下切页面时的重复 SQL 开销）
     private final Cache<String, Object> statsCache = Caffeine.newBuilder()
             .maximumSize(64)
             .expireAfterWrite(Duration.ofSeconds(15))
             .build();
+
+    /** 管理台聚合查询并发信号量：限制同时执行的聚合 SQL 数，防止仪表盘/用量页 Mono.zip
+     *  的 7 条聚合同时打满连接池。超过上限时排队等待（非直接拒绝）。 */
+    private final java.util.concurrent.Semaphore adminQuerySemaphore =
+            new java.util.concurrent.Semaphore(4);
+
+    /** 包装管理查询：获取信号量许可 → 执行 → 释放。超时 5s 未获取则降级放行（排队不阻塞）。 */
+    private <T> Mono<T> withAdminBudget(Supplier<Mono<T>> query) {
+        return Mono.defer(() -> {
+            boolean acquired = false;
+            try {
+                acquired = adminQuerySemaphore.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                acquired = false;
+            }
+            final boolean held = acquired;
+            return query.get().doFinally(sig -> { if (held) adminQuerySemaphore.release(); });
+        });
+    }
 
     @SuppressWarnings("unchecked")
     private <T> Mono<T> cachedStats(String key, Supplier<Mono<T>> loader) {
@@ -107,6 +129,10 @@ public class AdminService {
                                     Collectors.mapping(ModelMapping::getUpstreamModel,
                                             Collectors.collectingAndThen(Collectors.toList(), values ->
                                                     values.stream().distinct().toList()))));
+                    // 批量加载各渠道的 Key 列表（消除逐渠道 N+1 查询）
+                    java.util.Set<Long> channelIds = channels.stream()
+                            .map(Channel::getId).collect(Collectors.toSet());
+                    java.util.Map<Long, List<ChannelKey>> keysByChannel = channelKeyService.listByChannelIds(channelIds);
                     for (Channel channel : channels) {
                         if ((channel.getModels() == null || channel.getModels().isBlank())
                                 && mappedModels.containsKey(channel.getId())) {
@@ -117,8 +143,8 @@ public class AdminService {
                             channelMapper.updateById(repair);
                         }
                         channel.setApiKey(maskSecret(channel.getApiKey()));
-                        // W14: 列表页挂 keys 元数据 (不含明文, 供 Key 数徽章 + 编辑弹窗初次渲染)
-                        List<ChannelKey> keys = channelKeyService.listByChannel(channel.getId());
+                        // W14: 用批量加载的 key 列表替代逐条查询
+                        List<ChannelKey> keys = keysByChannel.getOrDefault(channel.getId(), List.of());
                         List<ChannelKey> safe = new ArrayList<>();
                         for (ChannelKey k : keys) {
                             ChannelKey s = new ChannelKey();
@@ -733,7 +759,7 @@ public class AdminService {
     public Mono<Map<String, Object>> listLogsAdvanced(int limit, int offset, String range,
                                                       Integer status, Long channelId,
                                                       Integer isStreaming, String model, String logSource) {
-        return Mono.fromCallable(() -> {
+        return withAdminBudget(() -> Mono.fromCallable(() -> {
             // 解析时间范围 -> since (UTC)
             LocalDateTime since = parseRangeSince(range);
 
@@ -756,7 +782,7 @@ public class AdminService {
             Double avgLatencyMs = summary != null ? summary.getAvgLatencyMs() : null;
 
             applyLogFilters(w, since, status, channelId, isStreaming, model, logSource);
-            w.last("LIMIT " + Math.min(Math.max(limit, 1), 500) + " OFFSET " + Math.max(offset, 0));
+            w.last("LIMIT " + Math.min(Math.max(limit, 1), 200) + " OFFSET " + Math.max(offset, 0));
             List<UsageLog> logs = usageLogMapper.selectList(w);
 
             // 时区校正 (UTC -> +8 用于前端展示, 与 W9.6 一致)
@@ -782,8 +808,29 @@ public class AdminService {
                 }
             }
             Map<String, Object> result = new HashMap<>();
-            result.put("logs", logs);
-            result.put("total", total);
+            // Lite 模式：合并还未落库的活跃请求（只在前几页/无过滤时追加，避免翻页时重复）
+            List<UsageLog> activeEntries = (offset == 0 && status == null && channelId == null
+                    && isStreaming == null && model == null && logSource == null && logService != null)
+                    ? logService.activeEntries()
+                    : List.of();
+            if (!activeEntries.isEmpty()) {
+                // 活跃条目插入 DB 日志列表头部（复用已有 channelNameMap）
+                List<UsageLog> merged = new ArrayList<>(activeEntries.size() + logs.size());
+                for (UsageLog ae : activeEntries) {
+                    if (ae.getCreatedAt() != null) {
+                        ae.setCreatedAt(ae.getCreatedAt()
+                                .atOffset(ZoneOffset.UTC)
+                                .withOffsetSameInstant(ZoneOffset.ofHours(8))
+                                .toLocalDateTime());
+                    }
+                }
+                merged.addAll(activeEntries);
+                merged.addAll(logs);
+                result.put("logs", merged);
+            } else {
+                result.put("logs", logs);
+            }
+            result.put("total", total + activeEntries.size());
             result.put("totalCost", totalCost);
             result.put("successCount", successCount);
             result.put("failedCount", failedCount);
@@ -791,7 +838,7 @@ public class AdminService {
                     ? null : (int) Math.round(avgLatencyMs));
             result.put("channelNameMap", channelNameMap);
             return result;
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).subscribeOn(Schedulers.boundedElastic()));
     }
 
     /** 应用日志查询过滤条件到 wrapper（count 与 list 共用，保证条件一致）. */
@@ -878,7 +925,8 @@ public class AdminService {
             DebugLog d = debugLogMapper.selectOne(
                     new LambdaQueryWrapper<DebugLog>().eq(DebugLog::getUsageLogId, usageLogId).last("LIMIT 1"));
             if (d == null) {
-                boolean enabled = settingService.getBool("debug_log_enabled", false);
+                boolean enabled = settingService.getBool(
+                        com.banlan.prismgate.core.service.DebugLogPolicy.ENABLED_KEY, false);
                 long total = debugLogMapper.selectCount(null);
                 Map<String, Object> miss = new HashMap<>();
                 miss.put("available", false);
@@ -1173,6 +1221,9 @@ public class AdminService {
             java.util.Set<String> allowed = java.util.Set.of(
                     "debug_log_enabled",
                     "debug_log_retention_minutes",
+                    "debug_log_body_limit_kb",
+                    "debug_failure_sample_percent",
+                    "debug_failure_body_limit_kb",
                     "request_log_clear_interval_days",
                     "proxy_mode",
                     "proxy_url",
@@ -1181,8 +1232,8 @@ public class AdminService {
                     "backup_export_settings",
                     "backup_export_tokens",
                     "backup_mask_secrets",
-                    "ua_blocklist_enabled",
-                    "ua_blocklist",
+                    "ua_allowlist_enabled",
+                    "ua_allowlist",
                     "rate_limit_user_enabled",
                     "rate_limit_user_max",
                     "rate_limit_user_window",
@@ -1206,6 +1257,15 @@ public class AdminService {
                             days = 30;
                         }
                         value = String.valueOf(Math.min(30, Math.max(1, days)));
+                    }
+                    if ("debug_log_body_limit_kb".equals(e.getKey())) {
+                        value = String.valueOf(clampSettingInt(value, 512, 1, 512));
+                    }
+                    if ("debug_failure_sample_percent".equals(e.getKey())) {
+                        value = String.valueOf(clampSettingInt(value, 0, 0, 100));
+                    }
+                    if ("debug_failure_body_limit_kb".equals(e.getKey())) {
+                        value = String.valueOf(clampSettingInt(value, 64, 1, 512));
                     }
                     settingService.set(e.getKey(), value);
                     if ("proxy_mode".equals(e.getKey()) || "proxy_url".equals(e.getKey())) {
@@ -1231,5 +1291,15 @@ public class AdminService {
             }
             return settingService.getAll();
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private static int clampSettingInt(String value, int fallback, int min, int max) {
+        int parsed;
+        try {
+            parsed = Integer.parseInt(value);
+        } catch (NumberFormatException ex) {
+            parsed = fallback;
+        }
+        return Math.min(max, Math.max(min, parsed));
     }
 }

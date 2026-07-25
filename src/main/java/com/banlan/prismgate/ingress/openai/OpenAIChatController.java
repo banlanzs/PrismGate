@@ -1,9 +1,9 @@
 package com.banlan.prismgate.ingress.openai;
 
 import com.banlan.prismgate.core.codec.impl.openai.OpenAIChatCodec;
+import com.banlan.prismgate.core.service.ChatRequestContext;
 import com.banlan.prismgate.gateway.filter.AuthFilter;
 import com.banlan.prismgate.core.service.ChatService;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,28 +36,23 @@ public class OpenAIChatController {
         Long userId = exchange.getAttribute(AuthFilter.USER_ID_ATTR);
         String ua = extractUserAgent(exchange);
         String ip = extractClientIp(exchange);
-        if (isStream(rawBody)) {
-            Flux<ServerSentEvent<String>> body = chatService.chatStream(
-                    OpenAIChatCodec.PROTOCOL, rawBody, userId, ua, ip, exchange.getRequest().getHeaders());
+        final ChatRequestContext request;
+        try {
+            request = ChatRequestContext.parse(objectMapper, rawBody, exchange.getRequest().getHeaders());
+        } catch (RuntimeException e) {
+            return Mono.error(e);
+        }
+        if (request.streaming()) {
+            Flux<ServerSentEvent<String>> body = chatService.chatStreamContext(
+                    OpenAIChatCodec.PROTOCOL, request, userId, ua, ip);
             return Mono.just(ResponseEntity.ok()
                     .contentType(MediaType.TEXT_EVENT_STREAM)
                     .body(body));
         }
-        return chatService.chatNonStream(OpenAIChatCodec.PROTOCOL, rawBody, userId, ua, ip,
-                        exchange.getRequest().getHeaders())
+        return chatService.chatNonStreamContext(OpenAIChatCodec.PROTOCOL, request, userId, ua, ip)
                 .map(body -> (ResponseEntity<?>) ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body));
-    }
-    /** 判断请求体 stream 字段（默认 false）。 */
-    private boolean isStream(String rawBody) {
-        try {
-            JsonNode root = objectMapper.readTree(rawBody);
-            JsonNode s = root.get("stream");
-            return s != null && s.asBoolean(false);
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     /** 提取 User-Agent. */

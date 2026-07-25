@@ -112,7 +112,6 @@
                         <option value="50">50 条</option>
                         <option value="100" selected>100 条</option>
                         <option value="200">200 条</option>
-                        <option value="500">500 条</option>
                     </select>
                     <button type="button" class="btn btn-ghost btn-sm" id="columnSettingsBtn"
                             data-toggle="modal" data-target="#log-column-modal">列设置</button>
@@ -158,9 +157,17 @@
 
             <!-- Pager -->
             <div class="logs-pager">
-                <button class="btn btn-ghost btn-sm" id="prevPage" disabled>上一页</button>
-                <span id="pageInfo">第 0-0 / 共 0 条</span>
-                <button class="btn btn-ghost btn-sm" id="nextPage" disabled>下一页</button>
+                <div>
+                    第 <input type="number" id="pageJump" min="1" value="1"
+                           style="width:60px;padding:4px 6px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);font-size:13px;text-align:center"> 页 / 共 <span id="totalPages">1</span> 页
+                </div>
+                <div id="pageButtons" style="display:flex;gap:6px">
+                    <button class="btn btn-ghost btn-sm" id="firstPage" title="首页">««</button>
+                    <button class="btn btn-ghost btn-sm" id="prevPage" disabled>‹ 上一页</button>
+                    <button class="btn btn-ghost btn-sm" id="nextPage" disabled>下一页 ›</button>
+                    <button class="btn btn-ghost btn-sm" id="lastPage" title="末页">»»</button>
+                </div>
+                <span id="pageInfo" style="white-space:nowrap">第 0-0 / 共 0 条</span>
             </div>
 
         </main>
@@ -392,11 +399,19 @@
 
     function updatePager() {
         const limit = Number(limitSelect.value);
+        const finalLimit = Math.min(limit, 200); // 服务端上限
         const from = total === 0 ? 0 : offset + 1;
         const to = Math.min(offset + limit, total);
-        document.getElementById('pageInfo').textContent = `第 ${from}-${to} / 共 ${total} 条`;
+        const curPage = total === 0 ? 1 : Math.floor(offset / limit) + 1;
+        const maxPage = Math.max(1, Math.ceil(total / limit));
+        document.getElementById('totalPages').textContent = maxPage;
+        document.getElementById('pageJump').value = curPage;
+        document.getElementById('pageJump').max = maxPage;
+        document.getElementById('pageInfo').textContent = `第 ${from}-${to} / 共 ${total.toLocaleString('zh-CN')} 条`;
+        document.getElementById('firstPage').disabled = offset <= 0;
         prevPage.disabled = offset <= 0;
         nextPage.disabled = offset + limit >= total;
+        document.getElementById('lastPage').disabled = offset + limit >= total;
     }
 
     function renderLogs(newIds) {
@@ -841,6 +856,27 @@
         offset = offset + Number(limitSelect.value);
         loadLogs(true);
     });
+    document.getElementById('firstPage').addEventListener('click', () => {
+        offset = 0;
+        loadLogs(true);
+    });
+    document.getElementById('lastPage').addEventListener('click', () => {
+        const limit = Number(limitSelect.value);
+        offset = Math.floor((total - 1) / limit) * limit;
+        loadLogs(true);
+    });
+    document.getElementById('pageJump').addEventListener('change', function () {
+        const limit = Number(limitSelect.value);
+        const max = Math.max(1, Math.ceil(total / limit));
+        let page = parseInt(this.value, 10);
+        if (isNaN(page) || page < 1) page = 1;
+        if (page > max) page = max;
+        offset = (page - 1) * limit;
+        loadLogs(true);
+    });
+    document.getElementById('pageJump').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') this.dispatchEvent(new Event('change'));
+    });
 
     document.getElementById('clearFiltersBtn').addEventListener('click', () => {
         rangeFilter.value = 'today';
@@ -855,7 +891,7 @@
 
     applyColumnVisibility();
     loadLogs(true);
-    setInterval(() => loadLogs(false), 10000);
+    GW.poll(() => loadLogs(false), 10000);
 </script>
 </body>
 </html>

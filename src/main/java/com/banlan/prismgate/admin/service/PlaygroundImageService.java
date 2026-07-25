@@ -1,6 +1,7 @@
 package com.banlan.prismgate.admin.service;
 
 import com.banlan.prismgate.core.router.ChannelKeyService;
+import com.banlan.prismgate.core.service.DebugLogPolicy;
 import com.banlan.prismgate.core.service.LogService;
 import com.banlan.prismgate.gateway.exception.GatewayException;
 import com.banlan.prismgate.gateway.resilience.SettingService;
@@ -34,7 +35,7 @@ import java.util.Map;
 
 /**
  * 测试场生图：指定 IMAGE 渠道，baseUrl 为完整端点，不拼对话 path，不走 ChatService。
- * 写入 usage_log（log_source=playground）；失败始终写 debug_log，成功在 debug 开关开启时写。
+ * 写入 usage_log（log_source=playground）；成功与失败都遵循全局 debug 开关。
  */
 @Slf4j
 @Service
@@ -43,7 +44,6 @@ public class PlaygroundImageService {
 
     private static final String LOG_SOURCE = "playground";
     private static final String PROTOCOL = "IMAGE";
-    private static final int DEBUG_BODY_LIMIT = 512 * 1024;
 
     private final ChannelMapper channelMapper;
     private final ModelMappingMapper modelMappingMapper;
@@ -101,7 +101,13 @@ public class PlaygroundImageService {
                 .flatMap(resolved -> {
                     UsageLog seed = buildSeedLog(resolved, userAgent, clientIp);
                     return logService.logStart(seed)
-                            .flatMap(logId -> callUpstream(resolved, promptVal, sizeVal, nVal, formatVal, logId));
+                            .flatMap(logId -> {
+                                DebugLogPolicy.CaptureMode captureMode = DebugLogPolicy.mode(settingService,
+                                        logId == null ? -1L : logId);
+                                int bodyLimit = DebugLogPolicy.bodyLimitBytes(settingService, captureMode);
+                                return callUpstream(resolved, promptVal, sizeVal, nVal, formatVal,
+                                        logId, captureMode, bodyLimit);
+                            });
                 });
     }
 
@@ -186,7 +192,8 @@ public class PlaygroundImageService {
     }
 
     private Mono<Map<String, Object>> callUpstream(Resolved r, String prompt, String size, int n,
-                                                   String responseFormat, Long logId) {
+                                                   String responseFormat, Long logId,
+                                                   DebugLogPolicy.CaptureMode captureMode, int bodyLimit) {
         // 与可用 curl 对齐:
         // { "model", "prompt", "n", "response_format": "url" }；size 仅在显式传入时带上
         ObjectNode body = objectMapper.createObjectNode();
@@ -203,7 +210,8 @@ public class PlaygroundImageService {
         try {
             reqBody = objectMapper.writeValueAsString(body);
         } catch (Exception e) {
-            completeFail(logId, 500, e.getMessage(), 0, null, null, null, null, null);
+            completeFail(logId, 500, e.getMessage(), 0,
+                    null, null, null, null, null, captureMode, bodyLimit);
             return Mono.error(new GatewayException(500, "internal_error", "serialize_failed", e.getMessage()));
         }
 
@@ -228,15 +236,13 @@ public class PlaygroundImageService {
                                 int latency = (int) Math.min((System.nanoTime() - start) / 1_000_000, Integer.MAX_VALUE);
                                 if (status < 200 || status >= 300) {
                                     String msg = summarizeError(status, respBody, url, r.channel());
-                                    // 失败始终落 debug（不依赖开关），便于排障
                                     completeFail(logId, status, msg, latency, url, reqBody, reqHeadersJson,
-                                            respBody, respHeadersJson);
+                                            respBody, respHeadersJson, captureMode, bodyLimit);
                                     return Mono.error(new GatewayException(502, "upstream_error", "upstream_error", msg));
                                 }
                                 Map<String, Object> result = buildSuccess(respBody, r, url, latency, prompt);
-                                // 成功：仅 debug 开关开启时写完整 debug_log
                                 completeOk(logId, latency, status, url, reqBody, reqHeadersJson,
-                                        respBody, respHeadersJson);
+                                        respBody, respHeadersJson, captureMode, bodyLimit);
                                 return Mono.just(result);
                             });
                 })
@@ -257,7 +263,8 @@ public class PlaygroundImageService {
                                 + " · " + url + " [channelId=" + r.channel().getId()
                                 + ", name=" + r.channel().getName() + "]";
                     }
-                    completeFail(logId, code, msg, latency, url, reqBody, reqHeadersJson, respBody, null);
+                    completeFail(logId, code, msg, latency, url, reqBody, reqHeadersJson,
+                            respBody, null, captureMode, bodyLimit);
                     return Mono.error(new GatewayException(502, "upstream_error",
                             e instanceof WebClientResponseException ? "upstream_error" : "upstream_unreachable", msg));
                 });
@@ -265,7 +272,8 @@ public class PlaygroundImageService {
 
     private void completeOk(Long logId, int latencyMs, int statusCode,
                             String url, String reqBody, String reqHeaders,
-                            String respBody, String respHeaders) {
+                            String respBody, String respHeaders,
+                            DebugLogPolicy.CaptureMode captureMode, int bodyLimit) {
         if (logId == null || logId <= 0) return;
         UsageLog entry = new UsageLog();
         entry.setId(logId);
@@ -274,15 +282,15 @@ public class PlaygroundImageService {
         entry.setMessage("ok");
         entry.setLatencyMs(latencyMs);
         entry.setFirstByteMs(latencyMs);
-        if (settingService.getBool("debug_log_enabled", false)) {
-            entry.setDebugLog(buildDebugLog(logId, url, reqBody, reqHeaders, statusCode, respBody, respHeaders));
-        }
+        DebugLogPolicy.attach(entry, captureMode, false, () -> buildDebugLog(
+                logId, url, reqBody, reqHeaders, statusCode, respBody, respHeaders, bodyLimit));
         logService.logComplete(entry).subscribe();
     }
 
     private void completeFail(Long logId, int statusCode, String message, int latencyMs,
                               String url, String reqBody, String reqHeaders,
-                              String respBody, String respHeaders) {
+                              String respBody, String respHeaders,
+                              DebugLogPolicy.CaptureMode captureMode, int bodyLimit) {
         if (logId == null || logId <= 0) return;
         UsageLog entry = new UsageLog();
         entry.setId(logId);
@@ -290,23 +298,23 @@ public class PlaygroundImageService {
         entry.setStatusCode(statusCode);
         entry.setMessage(message == null ? "failed" : (message.length() > 500 ? message.substring(0, 500) : message));
         entry.setLatencyMs(latencyMs);
-        // 失败始终写 debug_log（与 ChatService 失败路径一致，不依赖开关）
-        entry.setDebugLog(buildDebugLog(logId, url, reqBody, reqHeaders, statusCode,
-                respBody != null ? respBody : message, respHeaders));
+        DebugLogPolicy.attach(entry, captureMode, true, () -> buildDebugLog(
+                logId, url, reqBody, reqHeaders, statusCode,
+                respBody != null ? respBody : message, respHeaders, bodyLimit));
         logService.logComplete(entry).subscribe();
     }
 
     private DebugLog buildDebugLog(Long usageLogId, String url, String reqBody, String reqHeaders,
-                                   int respStatus, String respBody, String respHeaders) {
+                                   int respStatus, String respBody, String respHeaders, int bodyLimit) {
         DebugLog d = new DebugLog();
         d.setUsageLogId(usageLogId);
         d.setReqMethod("POST");
         d.setReqUrl(url);
         d.setReqHeaders(reqHeaders);
-        d.setReqBody(truncateBody(reqBody));
+        d.setReqBody(DebugLogPolicy.truncateBody(reqBody, bodyLimit));
         d.setRespStatus(respStatus);
         d.setRespHeaders(respHeaders);
-        d.setRespBody(truncateBody(respBody));
+        d.setRespBody(DebugLogPolicy.truncateBody(respBody, bodyLimit));
         return d;
     }
 
@@ -337,12 +345,7 @@ public class PlaygroundImageService {
     }
 
     private static byte[] truncateBody(String body) {
-        if (body == null) return null;
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length <= DEBUG_BODY_LIMIT) return bytes;
-        byte[] truncated = new byte[DEBUG_BODY_LIMIT];
-        System.arraycopy(bytes, 0, truncated, 0, truncated.length);
-        return truncated;
+        return DebugLogPolicy.truncateBody(body, DebugLogPolicy.DEFAULT_DEBUG_BODY_LIMIT_BYTES);
     }
 
     private static String maskSecret(String value) {

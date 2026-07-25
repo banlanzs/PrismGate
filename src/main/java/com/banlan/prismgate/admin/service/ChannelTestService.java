@@ -11,6 +11,7 @@ import com.banlan.prismgate.core.ir.UnifiedContent;
 import com.banlan.prismgate.core.ir.UnifiedGenerationConfig;
 import com.banlan.prismgate.core.ir.UnifiedMessage;
 import com.banlan.prismgate.core.router.ChannelKeyService;
+import com.banlan.prismgate.core.service.DebugLogPolicy;
 import com.banlan.prismgate.core.service.LogService;
 import com.banlan.prismgate.gateway.resilience.SettingService;
 import com.banlan.prismgate.infra.entity.Channel;
@@ -38,7 +39,7 @@ import java.util.TreeMap;
 /**
  * 渠道连通性测试 (参考 ccLoad admin_testing.go). 走渠道原生协议 (channel.protocol 作出口),
  * 构造最小 IR -> codec.encode -> 发真实请求到上游, 全程透明: 返回请求 URL/头(脱敏)/体 + 响应状态/头/体 + 耗时.
- * 写入 usage_log（log_source=channel_test）；失败始终写 debug_log，成功在 debug 开关开启时写。
+ * 写入 usage_log（log_source=channel_test）；成功与失败都遵循全局 debug 开关。
  * 不触发熔断/不计配额（纯诊断）。
  * 生图渠道 (protocol/provider=IMAGE): baseUrl 为完整端点，不拼对话 path.
  */
@@ -50,7 +51,6 @@ public class ChannelTestService {
     private static final String DEFAULT_MESSAGE = "Hi, please reply with a short greeting.";
     private static final String USER_AGENT = "prism-gate/0.0.1-SNAPSHOT";
     private static final String LOG_SOURCE = "channel_test";
-    private static final int DEBUG_BODY_LIMIT = 512 * 1024;
 
     private final ChannelMapper channelMapper;
     private final ChannelKeyService channelKeyService;
@@ -156,8 +156,10 @@ public class ChannelTestService {
         String finalProto = proto;
         String finalReqBody = reqBody;
         String finalReqHeadersJson = reqHeadersJson;
-
         return logService.logStart(seed).flatMap(logId -> {
+            DebugLogPolicy.CaptureMode captureMode = DebugLogPolicy.mode(settingService,
+                    logId == null ? -1L : logId);
+            int bodyLimit = DebugLogPolicy.bodyLimitBytes(settingService, captureMode);
             long startNano = System.nanoTime();
             WebClient.RequestBodySpec spec = webClient.post().uri(finalUrl).contentType(MediaType.APPLICATION_JSON);
             spec.header("User-Agent", USER_AGENT);
@@ -190,10 +192,10 @@ public class ChannelTestService {
                                                 + (looksLikeHtml(respBody) ? "（HTML 错误页，非 JSON）" : "");
                                         r.put("error", err);
                                         completeFail(logId, status, err, latency, finalUrl, finalReqBody,
-                                                finalReqHeadersJson, respBody, rhJson);
+                                                finalReqHeadersJson, respBody, rhJson, captureMode, bodyLimit);
                                     } else {
                                         completeOk(logId, latency, status, finalUrl, finalReqBody,
-                                                finalReqHeadersJson, respBody, rhJson);
+                                                finalReqHeadersJson, respBody, rhJson, captureMode, bodyLimit);
                                     }
                                     return r;
                                 });
@@ -204,7 +206,7 @@ public class ChannelTestService {
                         int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
                         String err = "网络请求失败: " + e.getMessage() + " · " + finalUrl;
                         completeFail(logId, 502, err, latency, finalUrl, finalReqBody,
-                                finalReqHeadersJson, e.getMessage(), null);
+                                finalReqHeadersJson, e.getMessage(), null, captureMode, bodyLimit);
                         Map<String, Object> r = new LinkedHashMap<>(base);
                         r.put("success", false);
                         r.put("statusCode", 502);
@@ -235,7 +237,8 @@ public class ChannelTestService {
 
     private void completeOk(Long logId, int latencyMs, int statusCode,
                             String url, String reqBody, String reqHeaders,
-                            String respBody, String respHeaders) {
+                            String respBody, String respHeaders,
+                            DebugLogPolicy.CaptureMode captureMode, int bodyLimit) {
         if (logId == null || logId <= 0) return;
         UsageLog entry = new UsageLog();
         entry.setId(logId);
@@ -244,15 +247,15 @@ public class ChannelTestService {
         entry.setMessage("ok");
         entry.setLatencyMs(latencyMs);
         entry.setFirstByteMs(latencyMs);
-        if (settingService.getBool("debug_log_enabled", false)) {
-            entry.setDebugLog(buildDebugLog(logId, url, reqBody, reqHeaders, statusCode, respBody, respHeaders));
-        }
+        DebugLogPolicy.attach(entry, captureMode, false, () -> buildDebugLog(
+                logId, url, reqBody, reqHeaders, statusCode, respBody, respHeaders, bodyLimit));
         logService.logComplete(entry).subscribe();
     }
 
     private void completeFail(Long logId, int statusCode, String message, int latencyMs,
                               String url, String reqBody, String reqHeaders,
-                              String respBody, String respHeaders) {
+                              String respBody, String respHeaders,
+                              DebugLogPolicy.CaptureMode captureMode, int bodyLimit) {
         if (logId == null || logId <= 0) return;
         UsageLog entry = new UsageLog();
         entry.setId(logId);
@@ -260,32 +263,24 @@ public class ChannelTestService {
         entry.setStatusCode(statusCode);
         entry.setMessage(message == null ? "failed" : (message.length() > 500 ? message.substring(0, 500) : message));
         entry.setLatencyMs(latencyMs);
-        entry.setDebugLog(buildDebugLog(logId, url, reqBody, reqHeaders, statusCode,
-                respBody != null ? respBody : message, respHeaders));
+        DebugLogPolicy.attach(entry, captureMode, true, () -> buildDebugLog(
+                logId, url, reqBody, reqHeaders, statusCode,
+                respBody != null ? respBody : message, respHeaders, bodyLimit));
         logService.logComplete(entry).subscribe();
     }
 
     private DebugLog buildDebugLog(Long usageLogId, String url, String reqBody, String reqHeaders,
-                                   int respStatus, String respBody, String respHeaders) {
+                                   int respStatus, String respBody, String respHeaders, int bodyLimit) {
         DebugLog d = new DebugLog();
         d.setUsageLogId(usageLogId);
         d.setReqMethod("POST");
         d.setReqUrl(url);
         d.setReqHeaders(reqHeaders);
-        d.setReqBody(truncateBodyBytes(reqBody));
+        d.setReqBody(DebugLogPolicy.truncateBody(reqBody, bodyLimit));
         d.setRespStatus(respStatus);
         d.setRespHeaders(respHeaders);
-        d.setRespBody(truncateBodyBytes(respBody));
+        d.setRespBody(DebugLogPolicy.truncateBody(respBody, bodyLimit));
         return d;
-    }
-
-    private static byte[] truncateBodyBytes(String body) {
-        if (body == null) return null;
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length <= DEBUG_BODY_LIMIT) return bytes;
-        byte[] truncated = new byte[DEBUG_BODY_LIMIT];
-        System.arraycopy(bytes, 0, truncated, 0, truncated.length);
-        return truncated;
     }
 
     private static String sha256Hex(String input) {

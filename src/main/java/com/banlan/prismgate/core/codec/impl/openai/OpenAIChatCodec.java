@@ -49,7 +49,11 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
     /** 入口: OpenAI Chat body -> IR. 文本对话 + system + config + tools/tool_calls/tool_result (W6). */
     @Override
     public UnifiedChatRequest decode(String rawBody) {
-        JsonNode root = readTree(rawBody);
+        return decode(readTree(rawBody));
+    }
+
+    @Override
+    public UnifiedChatRequest decode(JsonNode root) {
         String model = root.path("model").asText(null);
         List<UnifiedMessage> messages = new ArrayList<>();
         for (JsonNode m : root.path("messages")) {
@@ -115,7 +119,9 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
         if (req.getMessages() != null) {
             for (UnifiedMessage m : req.getMessages()) {
                 Map<String, Object> msg = new LinkedHashMap<>();
-                msg.put("role", m.getRole());
+                // Responses→Chat 转换：developer 角色映射为 system（Chat API 不认 developer）
+                String role = "developer".equals(m.getRole()) ? "system" : m.getRole();
+                msg.put("role", role);
                 // 分离 tool_use: assistant 的 tool_calls 是独立数组, 不在 content
                 List<Map<String, Object>> toolCalls = new ArrayList<>();
                 List<UnifiedContent> nonToolUseContents = new ArrayList<>();

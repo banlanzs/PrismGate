@@ -53,7 +53,11 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
     /** 入口: Gemini body -> IR. model 不在 body (在 path), 由 ChatService 塞入 IR.model. */
     @Override
     public UnifiedChatRequest decode(String rawBody) {
-        JsonNode root = readTree(rawBody);
+        return decode(readTree(rawBody));
+    }
+
+    @Override
+    public UnifiedChatRequest decode(JsonNode root) {
         List<UnifiedMessage> messages = new ArrayList<>();
 
         // systemInstruction -> messages[role=system]
