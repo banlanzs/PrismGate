@@ -5,6 +5,8 @@ import com.banlan.prismgate.core.router.LoadBalanceStrategy;
 import com.banlan.prismgate.core.router.ScoringEngine;
 import com.banlan.prismgate.gateway.exception.GatewayException;
 import com.banlan.prismgate.gateway.filter.AuthFilter;
+import com.banlan.prismgate.gateway.resilience.HealthService;
+import com.banlan.prismgate.gateway.resilience.SettingService;
 import com.banlan.prismgate.infra.entity.AppUser;
 import com.banlan.prismgate.infra.entity.Channel;
 import com.banlan.prismgate.infra.entity.ModelMapping;
@@ -49,10 +51,23 @@ public class ChannelService {
     private final AppUserMapper appUserMapper;
     private final LoadBalanceStrategy loadBalanceStrategy;
     private final ScoringEngine scoringEngine;
+    private final SettingService settingService;
 
     /** 是否启用新版 ScoringEngine 排序（关闭时回退到 LoadBalanceStrategy）。 */
     @Value("${gateway.schedule.scoring.enabled:true}")
     private boolean scoringEnabled;
+
+    private boolean isCircuitBreakerEnabled() {
+        return settingService == null
+                || settingService.getBool(HealthService.CIRCUIT_BREAKER_ENABLED_KEY, true);
+    }
+
+    /** 熔断开: 1/2；熔断关: 1/2/-1；始终排除 0。 */
+    private boolean isSelectableStatus(Integer status) {
+        if (status == null) return false;
+        if (status == 1 || status == 2) return true;
+        return !isCircuitBreakerEnabled() && status == -1;
+    }
 
     // ============================================================
     // 单渠道选择（测试场/指定渠道用）
@@ -81,7 +96,7 @@ public class ChannelService {
                     .eq(ModelMapping::getEnabled, 1));
             Channel channel = channelMapper.selectById(channelId);
             if (mapping == null || channel == null
-                    || channel.getStatus() == null || (channel.getStatus() != 1 && channel.getStatus() != 2)
+                    || !isSelectableStatus(channel.getStatus())
                     || channel.isImageChannel()) {
                 return null;
             }
@@ -139,10 +154,9 @@ public class ChannelService {
                 for (ModelMapping mapping : mappings) {
                     if (!allowedChannels.isEmpty() && !allowedChannels.contains(mapping.getChannelId())) continue;
                     Channel channel = channels.get(mapping.getChannelId());
-                    // status: 1=CLOSED(正常) 2=HALF_OPEN(试探) 可被选；-1=OPEN(熔断) 0=禁用 跳过
+                    // status: 1/2 可选；熔断关时 -1 也可选；0=禁用 跳过
                     // 生图渠道不参与对话调度（baseUrl 为完整端点，无 chat egressPath）
-                    if (channel != null && channel.getStatus() != null
-                            && (channel.getStatus() == 1 || channel.getStatus() == 2)
+                    if (channel != null && isSelectableStatus(channel.getStatus())
                             && !channel.isImageChannel()) {
                         candidates.add(new SelectedChannel(channel, mapping.getUpstreamModel()));
                     }

@@ -199,6 +199,27 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void settings_exposesCircuitBreakerControls() throws Exception {
+        String html = readTemplate("/templates/admin/settings.html");
+
+        assertThat(html).contains("id=\"circuitBreakerEnabled\"");
+        assertThat(html).contains("circuit_breaker_enabled");
+        assertThat(html).contains("/api/circuit/reset-all");
+        assertThat(html).contains("一键清除全部熔断");
+    }
+
+    @Test
+    void channels_exposesCircuitBreakerToolbarAndReset() throws Exception {
+        String html = readTemplate("/templates/admin/channels.html");
+
+        assertThat(html).contains("id=\"circuitBreakerToggle\"");
+        assertThat(html).contains("reset-circuit-btn");
+        assertThat(html).contains("/api/channels/");
+        assertThat(html).contains("/circuit/reset");
+        assertThat(html).contains("/api/circuit/reset-all");
+    }
+
+    @Test
     void sidebarFooter_exposesLogoutMenu() throws Exception {
         String html = readLayout();
 

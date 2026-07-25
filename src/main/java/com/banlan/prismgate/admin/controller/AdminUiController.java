@@ -630,6 +630,20 @@ public class AdminUiController {
         return java.util.Map.of("ok", true, "enabled", enabled);
     }
 
+    /** 清除单渠道熔断（渠道 + 全部 Key）. POST /api/channels/{id}/circuit/reset */
+    @PostMapping(value = "/api/channels/{id}/circuit/reset", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public java.util.Map<String, Object> resetChannelCircuit(@PathVariable("id") Long id) {
+        return adminService.resetChannelCircuit(id);
+    }
+
+    /** 全库清除熔断. POST /api/circuit/reset-all */
+    @PostMapping(value = "/api/circuit/reset-all", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public java.util.Map<String, Object> resetAllCircuits() {
+        return adminService.resetAllCircuits();
+    }
+
     /** 复制按钮: 拉取完整 key 明文. GET /admin/ui/api/channels/{id}/keys/{keyId} */
     @GetMapping(value = "/api/channels/{id}/keys/{keyId}", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody

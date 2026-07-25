@@ -18,6 +18,7 @@ import com.banlan.prismgate.infra.mapper.ModelMappingMapper;
 import com.banlan.prismgate.infra.mapper.UsageLogMapper;
 import com.banlan.prismgate.gateway.filter.AuthFilter;
 import com.banlan.prismgate.gateway.exception.GatewayException;
+import com.banlan.prismgate.gateway.resilience.HealthService;
 import com.banlan.prismgate.gateway.resilience.SettingService;
 import com.banlan.prismgate.gateway.resilience.ConcurrencyGuard;
 import com.banlan.prismgate.gateway.resilience.RateLimiter;
@@ -72,6 +73,9 @@ public class AdminService {
     private final AuthFilter authFilter; // 缓存失效通知；测试中可为 null
     private final ChannelKeyMapper channelKeyMapper;   // W14
     private final ChannelKeyService channelKeyService;  // W14
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HealthService healthService;
 
     // 代理配置持有者；Spring 注入，测试可为 null（此时按“未启用代理”处理）
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -275,6 +279,22 @@ public class AdminService {
     /** 切换 key 启用/禁用. */
     public void setKeyEnabled(Long keyId, boolean enabled) {
         channelKeyService.markEnabled(keyId, enabled);
+    }
+
+    /**
+     * 清除单渠道熔断：渠道 + 其下全部 Key 的 -1/2 → 1；不碰 status=0。
+     */
+    public Map<String, Object> resetChannelCircuit(Long channelId) {
+        int channelRows = healthService == null ? 0 : healthService.resetCircuit(channelId);
+        int keyRows = channelKeyService.resetCircuitByChannel(channelId);
+        return Map.of("ok", true, "channelId", channelId, "channelRows", channelRows, "keyRows", keyRows);
+    }
+
+    /** 全库清除渠道与 Key 熔断态。 */
+    public Map<String, Object> resetAllCircuits() {
+        int channelRows = healthService == null ? 0 : healthService.resetAllCircuits();
+        int keyRows = channelKeyService.resetAllCircuits();
+        return Map.of("ok", true, "channelRows", channelRows, "keyRows", keyRows);
     }
 
     /** 物理删除单 key. */
@@ -1241,7 +1261,8 @@ public class AdminService {
                     "rate_limit_ip_max",
                     "rate_limit_ip_window",
                     "concurrency_enabled",
-                    "concurrency_max"
+                    "concurrency_max",
+                    "circuit_breaker_enabled"
             );
             boolean proxyChanged = false;
             boolean concurrencyChanged = false;

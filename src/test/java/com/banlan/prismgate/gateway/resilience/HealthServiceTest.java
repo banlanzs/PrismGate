@@ -15,16 +15,20 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class HealthServiceTest {
 
     private ChannelMapper mapper;
+    private SettingService settingService;
     private HealthService healthService;
 
     @BeforeEach
     void setUp() {
         mapper = mock(ChannelMapper.class);
-        healthService = spy(new HealthService(mapper));
+        settingService = mock(SettingService.class);
+        when(settingService.getBool(HealthService.CIRCUIT_BREAKER_ENABLED_KEY, true)).thenReturn(true);
+        healthService = spy(new HealthService(mapper, settingService));
     }
 
     @Test
@@ -84,6 +88,17 @@ class HealthServiceTest {
         healthService.recordFailure(1L, 502);
 
         verify(healthService, timeout(1000)).doRecordFailure(1L, 2);
+    }
+
+    @Test
+    void recordFailure_skipsWhenCircuitBreakerDisabled() {
+        when(settingService.getBool(HealthService.CIRCUIT_BREAKER_ENABLED_KEY, true)).thenReturn(false);
+        doNothing().when(healthService).doRecordFailure(1L, 2);
+
+        healthService.recordFailure(1L, 502);
+
+        verify(healthService, never()).doRecordFailure(1L, 2);
+        verifyNoInteractions(mapper);
     }
 
     private Channel channel(Long id, int status, int failCount, int openCount, LocalDateTime lastCheckTime) {

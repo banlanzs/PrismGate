@@ -38,7 +38,10 @@ import java.util.List;
 @RequiredArgsConstructor
 public class HealthService {
 
+    public static final String CIRCUIT_BREAKER_ENABLED_KEY = "circuit_breaker_enabled";
+
     private final ChannelMapper channelMapper;
+    private final SettingService settingService;
 
     static final int FAIL_THRESHOLD = 5;
 
@@ -120,9 +123,14 @@ public class HealthService {
 
     /**
      * 业务失败: 渠道级则 fail_count++，达阈值或认证错误 -> OPEN.
+     * 全局熔断关闭时跳过（双关：不写 OPEN / 不计 fail）。
      */
     public void recordFailure(Long channelId, Integer httpStatus) {
         if (channelId == null) return;
+        if (!isCircuitBreakerEnabled()) {
+            log.debug("channel {} recordFailure skipped (circuit_breaker_enabled=false)", channelId);
+            return;
+        }
         if (isClientError(httpStatus)) {
             log.debug("channel {} client error ({}), not counting as channel failure", channelId, httpStatus);
             return;
@@ -131,6 +139,43 @@ public class HealthService {
         Mono.fromRunnable(() -> doRecordFailure(channelId, category))
                 .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(null, e -> log.error("recordFailure failed channelId={}: {}", channelId, e.toString()));
+    }
+
+    /** 全局熔断是否开启（默认 true）。 */
+    public boolean isCircuitBreakerEnabled() {
+        return settingService == null || settingService.getBool(CIRCUIT_BREAKER_ENABLED_KEY, true);
+    }
+
+    /**
+     * 清除单渠道熔断态：仅 status IN (-1, 2) → 1，清计数；不碰 status=0。
+     * @return 更新行数
+     */
+    public int resetCircuit(Long channelId) {
+        if (channelId == null) return 0;
+        int rows = channelMapper.update(null, new LambdaUpdateWrapper<Channel>()
+                .eq(Channel::getId, channelId)
+                .in(Channel::getStatus, -1, 2)
+                .set(Channel::getStatus, 1)
+                .set(Channel::getFailCount, 0)
+                .set(Channel::getOpenCount, 0)
+                .set(Channel::getLastCheckTime, null));
+        log.info("channel {} circuit reset, rows={}", channelId, rows);
+        return rows;
+    }
+
+    /**
+     * 全库清除渠道熔断态（仅 -1/2）。
+     * @return 更新行数
+     */
+    public int resetAllCircuits() {
+        int rows = channelMapper.update(null, new LambdaUpdateWrapper<Channel>()
+                .in(Channel::getStatus, -1, 2)
+                .set(Channel::getStatus, 1)
+                .set(Channel::getFailCount, 0)
+                .set(Channel::getOpenCount, 0)
+                .set(Channel::getLastCheckTime, null));
+        log.info("all channel circuits reset, rows={}", rows);
+        return rows;
     }
 
     // ============================================================
@@ -220,6 +265,7 @@ public class HealthService {
      */
     @Scheduled(fixedDelay = 30_000)
     public void halfOpenSweep() {
+        if (!isCircuitBreakerEnabled()) return;
         List<Channel> openChannels = channelMapper.selectList(new LambdaQueryWrapper<Channel>()
                 .eq(Channel::getStatus, -1)
                 .lt(Channel::getLastCheckTime, LocalDateTime.now()));

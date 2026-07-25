@@ -2,6 +2,8 @@ package com.banlan.prismgate.core.router;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.banlan.prismgate.gateway.resilience.HealthService;
+import com.banlan.prismgate.gateway.resilience.SettingService;
 import com.banlan.prismgate.infra.entity.ChannelKey;
 import com.banlan.prismgate.infra.mapper.ChannelKeyMapper;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -20,6 +22,7 @@ import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * ChannelKey 服务. 阶段 A 雏形: 只读 + 管理 CRUD; 熔断逻辑 (recordSuccess/recordFailure/halfOpenSweep) 留阶段 C.
@@ -34,8 +37,9 @@ import java.util.Optional;
 public class ChannelKeyService {
 
     private final ChannelKeyMapper keyMapper;
+    private final SettingService settingService;
 
-    /** 30s TTL 本地缓存, 避免每请求 SQL. */
+    /** 30s TTL 本地缓存, 避免每请求 SQL. 缓存 status!=0；读时再按熔断开关过滤 -1. */
     private final Cache<Long, List<ChannelKey>> enabledKeysCache = Caffeine.newBuilder()
             .maximumSize(500)
             .expireAfterWrite(Duration.ofSeconds(30))
@@ -43,7 +47,8 @@ public class ChannelKeyService {
             .build();
 
     /**
-     * 列出该渠道当前可用的 key (status=1 启用 或 status=2 HALF_OPEN 试探).
+     * 列出该渠道当前可用的 key.
+     * 熔断开: status=1 或 2；熔断关: 另含 status=-1；始终排除 status=0.
      * 走 Caffeine 缓存, keyMapper 仅在缓存 miss 时调一次.
      */
     public List<ChannelKey> listEnabled(Long channelId) {
@@ -55,10 +60,23 @@ public class ChannelKeyService {
                             .orderByAsc(ChannelKey::getKeyIndex));
                     if (all == null) return Collections.emptyList();
                     return all.stream()
-                            .filter(k -> k.getStatus() != null && (k.getStatus() == 1 || k.getStatus() == 2))
+                            .filter(k -> k.getStatus() != null && k.getStatus() != 0)
                             .toList();
                 });
-        return cached != null ? cached : Collections.emptyList();
+        if (cached == null || cached.isEmpty()) return Collections.emptyList();
+        boolean cb = isCircuitBreakerEnabled();
+        return cached.stream()
+                .filter(k -> {
+                    int s = k.getStatus() == null ? 0 : k.getStatus();
+                    if (s == 1 || s == 2) return true;
+                    return !cb && s == -1;
+                })
+                .collect(Collectors.toList());
+    }
+
+    private boolean isCircuitBreakerEnabled() {
+        return settingService == null
+                || settingService.getBool(HealthService.CIRCUIT_BREAKER_ENABLED_KEY, true);
     }
 
     /**
@@ -228,9 +246,14 @@ public class ChannelKeyService {
 
     /**
      * 业务失败: key 级则 fail_count++, 达阈值或认证错误 -> OPEN.
+     * 全局熔断关闭时跳过。
      */
     public void recordFailure(Long channelKeyId, Integer httpStatus) {
         if (channelKeyId == null) return;
+        if (!isCircuitBreakerEnabled()) {
+            log.debug("channelKey {} recordFailure skipped (circuit_breaker_enabled=false)", channelKeyId);
+            return;
+        }
         if (isClientError(httpStatus)) {
             log.debug("channelKey {} client error ({}), not counting", channelKeyId, httpStatus);
             return;
@@ -239,6 +262,50 @@ public class ChannelKeyService {
         Mono.fromRunnable(() -> doRecordFailure(channelKeyId, category))
                 .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(null, e -> log.error("recordFailure failed channelKeyId={}: {}", channelKeyId, e.toString()));
+    }
+
+    /**
+     * 清除某渠道下全部 Key 熔断态：仅 status IN (-1, 2) → 1；不碰 status=0。
+     * @return 更新行数
+     */
+    public int resetCircuitByChannel(Long channelId) {
+        if (channelId == null) return 0;
+        int rows = keyMapper.update(null, new LambdaUpdateWrapper<ChannelKey>()
+                .eq(ChannelKey::getChannelId, channelId)
+                .in(ChannelKey::getStatus, -1, 2)
+                .set(ChannelKey::getStatus, 1)
+                .set(ChannelKey::getFailCount, 0)
+                .set(ChannelKey::getOpenCount, 0)
+                .set(ChannelKey::getLastCheckTime, null)
+                .set(ChannelKey::getCooldownUntil, null)
+                .set(ChannelKey::getCooldownDurationMs, null)
+                .set(ChannelKey::getLastFailureAt, null));
+        invalidateCache(channelId);
+        log.info("channel {} keys circuit reset, rows={}", channelId, rows);
+        return rows;
+    }
+
+    /**
+     * 全库清除 Key 熔断态（仅 -1/2）。
+     * @return 更新行数
+     */
+    public int resetAllCircuits() {
+        List<ChannelKey> open = keyMapper.selectList(new LambdaQueryWrapper<ChannelKey>()
+                .in(ChannelKey::getStatus, -1, 2));
+        int rows = keyMapper.update(null, new LambdaUpdateWrapper<ChannelKey>()
+                .in(ChannelKey::getStatus, -1, 2)
+                .set(ChannelKey::getStatus, 1)
+                .set(ChannelKey::getFailCount, 0)
+                .set(ChannelKey::getOpenCount, 0)
+                .set(ChannelKey::getLastCheckTime, null)
+                .set(ChannelKey::getCooldownUntil, null)
+                .set(ChannelKey::getCooldownDurationMs, null)
+                .set(ChannelKey::getLastFailureAt, null));
+        if (open != null) {
+            open.stream().map(ChannelKey::getChannelId).distinct().forEach(this::invalidateCache);
+        }
+        log.info("all channelKey circuits reset, rows={}", rows);
+        return rows;
     }
 
     void doRecordSuccess(Long channelKeyId) {
@@ -318,6 +385,7 @@ public class ChannelKeyService {
      */
     @Scheduled(fixedDelay = 30_000)
     public void halfOpenSweep() {
+        if (!isCircuitBreakerEnabled()) return;
         List<ChannelKey> open = keyMapper.selectList(new LambdaQueryWrapper<ChannelKey>()
                 .eq(ChannelKey::getStatus, -1)
                 .lt(ChannelKey::getLastCheckTime, LocalDateTime.now()));

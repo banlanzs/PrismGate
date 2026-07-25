@@ -20,6 +20,14 @@
                 <div class="status-item"><strong style="color:var(--danger)" th:text="${channels.?[status == -1].size()}">0</strong> 熔断</div>
                 <div class="status-item"><strong style="color:var(--accent)" th:text="${channels.?[status == 2].size()}">0</strong> 试探</div>
                 <div class="status-item"><strong style="color:var(--muted)" th:text="${channels.?[status == 0].size()}">0</strong> 禁用</div>
+                <div class="status-item" style="margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px">
+                        <input type="checkbox" id="circuitBreakerToggle" style="width:16px;height:16px;accent-color:var(--accent)">
+                        熔断机制
+                    </label>
+                    <button type="button" class="btn btn-ghost btn-sm" id="resetAllCircuitsTop">一键清除全部熔断</button>
+                    <span id="circuitBarMsg" style="font-size:12px;color:var(--muted)"></span>
+                </div>
             </div>
 
             <div class="card">
@@ -138,8 +146,14 @@
                                     </td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${ch.failCount}">0</td>
                                     <td>
-                                        <div style="display:flex;gap:4px">
+                                        <div style="display:flex;gap:4px;flex-wrap:wrap">
                                             <button class="btn btn-ghost btn-sm" th:onclick="'testChannel(' + ${ch.id} + ')'">测试</button>
+                                            <button type="button" class="btn btn-ghost btn-sm reset-circuit-btn"
+                                                    th:data-channel-id="${ch.id}"
+                                                    th:with="keyCircuit=${ch.keys != null and !#lists.isEmpty(ch.keys.?[status == -1 or status == 2])}"
+                                                    th:disabled="${ch.status != -1 and ch.status != 2 and !keyCircuit}"
+                                                    th:style="${ch.status == -1 or ch.status == 2 or keyCircuit} ? '' : 'opacity:0.4;cursor:not-allowed'"
+                                                    title="清除该渠道及全部 Key 的熔断状态">清除熔断</button>
                                             <form th:action="@{/channels/{id}/status(id=${ch.id})}" method="post" style="display:inline">
                                                 <input type="hidden" name="status" th:value="${ch.status == 0 ? 1 : 0}">
                                                 <button class="btn btn-ghost btn-sm" type="submit"
@@ -1141,6 +1155,82 @@
         });
 
         apply();
+    })();
+
+    (function circuitControls() {
+        const toggle = document.getElementById('circuitBreakerToggle');
+        const msg = document.getElementById('circuitBarMsg');
+        const resetAll = document.getElementById('resetAllCircuitsTop');
+        if (!toggle) return;
+
+        async function loadCircuitSetting() {
+            try {
+                const resp = await fetch('/api/settings', { cache: 'no-store' });
+                if (!resp.ok) return;
+                const data = await resp.json();
+                toggle.checked = !data.circuit_breaker_enabled || data.circuit_breaker_enabled === 'true' || data.circuit_breaker_enabled === '1';
+            } catch (e) {}
+        }
+
+        toggle.addEventListener('change', async () => {
+            const enabled = toggle.checked;
+            msg.textContent = '保存中…';
+            msg.style.color = 'var(--muted)';
+            try {
+                const resp = await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ circuit_breaker_enabled: enabled ? 'true' : 'false' })
+                });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                msg.textContent = enabled ? '熔断已开启' : '熔断已关闭（双关）';
+                msg.style.color = 'var(--success)';
+            } catch (e) {
+                toggle.checked = !enabled;
+                msg.textContent = '保存失败: ' + e.message;
+                msg.style.color = 'var(--danger)';
+            }
+        });
+
+        if (resetAll) {
+            resetAll.addEventListener('click', async () => {
+                if (!confirm('确定清除全部渠道与 Key 的熔断状态？管理员禁用的不会被改动。')) return;
+                resetAll.disabled = true;
+                msg.textContent = '清除中…';
+                msg.style.color = 'var(--muted)';
+                try {
+                    const resp = await fetch('/api/circuit/reset-all', { method: 'POST' });
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    const data = await resp.json();
+                    msg.textContent = '已清除：渠道 ' + (data.channelRows || 0) + ' / Key ' + (data.keyRows || 0);
+                    msg.style.color = 'var(--success)';
+                    setTimeout(() => location.reload(), 600);
+                } catch (e) {
+                    msg.textContent = '失败: ' + e.message;
+                    msg.style.color = 'var(--danger)';
+                    resetAll.disabled = false;
+                }
+            });
+        }
+
+        document.addEventListener('click', async (ev) => {
+            const btn = ev.target.closest('.reset-circuit-btn');
+            if (!btn || btn.disabled) return;
+            const id = btn.getAttribute('data-channel-id');
+            if (!id) return;
+            if (!confirm('清除渠道 #' + id + ' 及其全部 Key 的熔断状态？')) return;
+            btn.disabled = true;
+            try {
+                const resp = await fetch('/api/channels/' + id + '/circuit/reset', { method: 'POST' });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                location.reload();
+            } catch (e) {
+                alert('清除失败: ' + e.message);
+                btn.disabled = false;
+            }
+        });
+
+        loadCircuitSetting();
     })();
 </script>
 </body>

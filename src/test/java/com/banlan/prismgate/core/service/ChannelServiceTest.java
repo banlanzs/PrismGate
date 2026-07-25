@@ -26,7 +26,8 @@ class ChannelServiceTest {
         ChannelMapper channelMapper = mock(ChannelMapper.class);
         AppUserMapper userMapper = mock(AppUserMapper.class);
         ChannelService service = new ChannelService(mappingMapper, channelMapper, userMapper,
-                mock(LoadBalanceStrategy.class), mock(ScoringEngine.class));
+                mock(LoadBalanceStrategy.class), mock(ScoringEngine.class),
+                mock(com.banlan.prismgate.gateway.resilience.SettingService.class));
         when(mappingMapper.selectList(any())).thenReturn(List.of());
 
         AppUser user = new AppUser();

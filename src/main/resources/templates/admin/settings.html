@@ -228,6 +228,31 @@
 
             <div class="card" style="max-width:640px;margin-top:20px">
                 <div class="card-header">
+                    <h3>调度熔断</h3>
+                    <span class="badge healthy" id="circuitBadge"><span class="dot"></span><span id="circuitBadgeText">加载中</span></span>
+                </div>
+                <div style="padding:20px">
+                    <div class="form-field" style="margin-bottom:16px">
+                        <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer">
+                            <input type="checkbox" id="circuitBreakerEnabled" style="width:18px;height:18px;accent-color:var(--accent);margin-top:2px">
+                            <div>
+                                <div style="font-weight:500">启用熔断机制</div>
+                                <div style="font-size:12px;color:var(--muted);margin-top:2px">
+                                    关闭后：不再因失败把渠道/Key 写入熔断，选路也不排除已熔断对象；管理员禁用（status=0）仍生效。
+                                    关闭不会自动清除库内熔断记录，重新开启后旧 OPEN 立即生效。需要持久恢复请用「一键清除全部熔断」或渠道行内清除。
+                                </div>
+                            </div>
+                        </label>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                        <button type="button" class="btn btn-ghost btn-sm" id="resetAllCircuitsBtn">一键清除全部熔断</button>
+                        <span id="resetAllCircuitsMsg" style="font-size:12px;color:var(--muted)"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="max-width:640px;margin-top:20px">
+                <div class="card-header">
                     <h3>数据导出</h3>
                     <span class="badge disabled"><span class="dot"></span>JSON</span>
                 </div>
@@ -287,6 +312,11 @@
     const proxyUrlField = document.getElementById('proxyUrlField');
     const saveBtn = document.getElementById('saveBtn');
     const saveMsg = document.getElementById('saveMsg');
+    const circuitBreakerEnabled = document.getElementById('circuitBreakerEnabled');
+    const circuitBadge = document.getElementById('circuitBadge');
+    const circuitBadgeText = document.getElementById('circuitBadgeText');
+    const resetAllCircuitsBtn = document.getElementById('resetAllCircuitsBtn');
+    const resetAllCircuitsMsg = document.getElementById('resetAllCircuitsMsg');
     const exportBtn = document.getElementById('exportBtn');
     const exportMsg = document.getElementById('exportMsg');
     const importFile = document.getElementById('importFile');
@@ -476,6 +506,10 @@
             concurrencyMax.value = Math.min(200, Math.max(1, parseInt(data.concurrency_max || '5', 10)));
             updateRateBadge(concurrencyBadge, concurrencyBadgeText, ccEnabled);
 
+            const cbEnabled = !data.circuit_breaker_enabled || data.circuit_breaker_enabled === 'true' || data.circuit_breaker_enabled === '1';
+            circuitBreakerEnabled.checked = cbEnabled;
+            updateRateBadge(circuitBadge, circuitBadgeText, cbEnabled);
+
             document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
             document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';
             document.getElementById('exportSettings').checked = data.backup_export_settings === 'true';
@@ -511,6 +545,7 @@
                 rate_limit_ip_window: String(Math.min(3600, Math.max(1, parseInt(rateLimitIpWindow.value, 10) || 60))),
                 concurrency_enabled: concurrencyEnabled.checked ? 'true' : 'false',
                 concurrency_max: String(Math.min(200, Math.max(1, parseInt(concurrencyMax.value, 10) || 5))),
+                circuit_breaker_enabled: circuitBreakerEnabled.checked ? 'true' : 'false',
                 backup_export_channels: String(document.getElementById('exportChannels').checked),
                 backup_export_logs: String(document.getElementById('exportLogs').checked),
                 backup_export_settings: String(document.getElementById('exportSettings').checked),
@@ -560,6 +595,10 @@
             concurrencyMax.value = Math.min(200, Math.max(1, parseInt(data.concurrency_max || '5', 10)));
             updateRateBadge(concurrencyBadge, concurrencyBadgeText, cc2);
 
+            const cb2 = !data.circuit_breaker_enabled || data.circuit_breaker_enabled === 'true' || data.circuit_breaker_enabled === '1';
+            circuitBreakerEnabled.checked = cb2;
+            updateRateBadge(circuitBadge, circuitBadgeText, cb2);
+
             document.getElementById('exportChannels').checked = data.backup_export_channels !== 'false';
             document.getElementById('exportLogs').checked = data.backup_export_logs === 'true';
             document.getElementById('exportSettings').checked = data.backup_export_settings === 'true';
@@ -572,6 +611,25 @@
             saveMsg.style.color = 'var(--danger)';
         } finally {
             saveBtn.disabled = false;
+        }
+    });
+
+    resetAllCircuitsBtn.addEventListener('click', async () => {
+        if (!confirm('确定清除全部渠道与 Key 的熔断状态？管理员禁用的不会被改动。')) return;
+        resetAllCircuitsBtn.disabled = true;
+        resetAllCircuitsMsg.textContent = '处理中…';
+        resetAllCircuitsMsg.style.color = 'var(--muted)';
+        try {
+            const resp = await fetch('/api/circuit/reset-all', { method: 'POST' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            resetAllCircuitsMsg.textContent = '已清除：渠道 ' + (data.channelRows || 0) + ' 行，Key ' + (data.keyRows || 0) + ' 行';
+            resetAllCircuitsMsg.style.color = 'var(--success)';
+        } catch (e) {
+            resetAllCircuitsMsg.textContent = '失败: ' + e.message;
+            resetAllCircuitsMsg.style.color = 'var(--danger)';
+        } finally {
+            resetAllCircuitsBtn.disabled = false;
         }
     });
 

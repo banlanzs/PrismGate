@@ -15,7 +15,8 @@ class GatewayMetricsBinderTest {
     @Test
     void bindsExistingCacheAndChannelStatisticsWithoutDatabaseAccess() {
         ResponseCache responseCache = new ResponseCache();
-        ChannelKeyService keyService = new ChannelKeyService(mock(ChannelKeyMapper.class));
+        ChannelKeyService keyService = new ChannelKeyService(mock(ChannelKeyMapper.class),
+                mock(com.banlan.prismgate.gateway.resilience.SettingService.class));
         ChannelMetricsService channelMetrics = new ChannelMetricsService();
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
 

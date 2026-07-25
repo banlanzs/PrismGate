@@ -1,6 +1,8 @@
 package com.banlan.prismgate.core.router;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.banlan.prismgate.gateway.resilience.HealthService;
+import com.banlan.prismgate.gateway.resilience.SettingService;
 import com.banlan.prismgate.infra.entity.ChannelKey;
 import com.banlan.prismgate.infra.mapper.ChannelKeyMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,12 +26,15 @@ import static org.mockito.Mockito.when;
 class ChannelKeyServiceTest {
 
     private ChannelKeyMapper keyMapper;
+    private SettingService settingService;
     private ChannelKeyService service;
 
     @BeforeEach
     void setUp() {
         keyMapper = mock(ChannelKeyMapper.class);
-        service = new ChannelKeyService(keyMapper);
+        settingService = mock(SettingService.class);
+        when(settingService.getBool(HealthService.CIRCUIT_BREAKER_ENABLED_KEY, true)).thenReturn(true);
+        service = new ChannelKeyService(keyMapper, settingService);
     }
 
     @Test
@@ -91,6 +96,23 @@ class ChannelKeyServiceTest {
     }
 
     @Test
+    void listEnabled_includesOpen_whenCircuitBreakerDisabled() {
+        ChannelKey enabled = makeKey(10L, 1L, "sk-active", 0, 1);
+        ChannelKey disabled = makeKey(11L, 1L, "sk-disabled", 1, 0);
+        ChannelKey open = makeKey(12L, 1L, "sk-open", 2, -1);
+        ChannelKey halfOpen = makeKey(13L, 1L, "sk-half", 3, 2);
+        when(settingService.getBool(HealthService.CIRCUIT_BREAKER_ENABLED_KEY, true)).thenReturn(false);
+        when(keyMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(enabled, disabled, open, halfOpen));
+
+        List<ChannelKey> result = service.listEnabled(1L);
+
+        assertThat(result)
+                .extracting(ChannelKey::getKeyValue)
+                .containsExactly("sk-active", "sk-open", "sk-half");
+    }
+
+    @Test
     void listEnabled_returnsEmpty_whenChannelIdIsNull() {
         assertThat(service.listEnabled(null)).isEmpty();
     }
@@ -148,7 +170,7 @@ class ChannelKeyServiceTest {
 
     @Test
     void categorizeError_returnsExpectedCategories() {
-        ChannelKeyService svc = new ChannelKeyService(keyMapper);
+        ChannelKeyService svc = new ChannelKeyService(keyMapper, settingService);
         assertThat(svc.categorizeError(null)).isZero();
         assertThat(svc.categorizeError(0)).isZero();
         assertThat(svc.categorizeError(429)).isEqualTo(1);
@@ -162,7 +184,7 @@ class ChannelKeyServiceTest {
 
     @Test
     void isClientError_distinguishesClientAndServerErrors() {
-        ChannelKeyService svc = new ChannelKeyService(keyMapper);
+        ChannelKeyService svc = new ChannelKeyService(keyMapper, settingService);
         assertThat(svc.isClientError(400)).isTrue();
         assertThat(svc.isClientError(404)).isTrue();
         assertThat(svc.isClientError(422)).isTrue();
@@ -174,7 +196,7 @@ class ChannelKeyServiceTest {
 
     @Test
     void isKeyLevelFailure_categories0Through3() {
-        ChannelKeyService svc = new ChannelKeyService(keyMapper);
+        ChannelKeyService svc = new ChannelKeyService(keyMapper, settingService);
         assertThat(svc.isKeyLevelFailure(null)).isTrue();   // 连接失败也算
         assertThat(svc.isKeyLevelFailure(500)).isTrue();
         assertThat(svc.isKeyLevelFailure(429)).isTrue();
