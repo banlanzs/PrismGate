@@ -6,7 +6,11 @@ WORKDIR /app
 ENV MAVEN_OPTS="-XX:ActiveProcessorCount=1 -Xmx1024m" \
     JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=1"
 
-COPY docker/maven-settings.xml /root/.m2/settings.xml
+# 默认用仓库里的通用 settings（直连 Maven Central，无代理无镜像）。
+# 本地需要走 Clash / 阿里云镜像时，由 docker-compose.override.yml 把这个 ARG
+# 指向 docker/maven-settings.local.xml（该文件不入库）。
+ARG MAVEN_SETTINGS=docker/maven-settings.xml
+COPY ${MAVEN_SETTINGS} /root/.m2/settings.xml
 
 COPY pom.xml .
 

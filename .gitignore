@@ -20,6 +20,10 @@ functions-list/
 .env
 .env.local
 
+# 本地网络环境特化（Clash 代理 / 国内镜像）：只提交 .example
+docker-compose.override.yml
+docker/maven-settings.local.xml
+
 # Maven / Java
 target/
 !.mvn/wrapper/maven-wrapper.jar

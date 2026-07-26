@@ -1,0 +1,38 @@
+<!--
+  本地构建期 Maven 配置模板（中国网络环境）。
+
+  用法：
+      cp docker/maven-settings.local.xml.example docker/maven-settings.local.xml
+  再配合 docker-compose.override.yml 生效（它把 MAVEN_SETTINGS 指向本文件）。
+  maven-settings.local.xml 已被 gitignore，改它不会污染服务器部署。
+
+  端口按自己的 Clash/代理软件调整；host.docker.internal 由 override 的
+  build.extra_hosts 提供，Linux 宿主同样适用。
+-->
+<settings>
+  <mirrors>
+    <mirror>
+      <id>aliyun</id>
+      <mirrorOf>central</mirrorOf>
+      <url>https://maven.aliyun.com/repository/public</url>
+    </mirror>
+  </mirrors>
+  <proxies>
+    <proxy>
+      <id>clash-http</id>
+      <active>true</active>
+      <protocol>http</protocol>
+      <host>host.docker.internal</host>
+      <port>7890</port>
+      <nonProxyHosts>localhost|127.*|host.docker.internal</nonProxyHosts>
+    </proxy>
+    <proxy>
+      <id>clash-https</id>
+      <active>true</active>
+      <protocol>https</protocol>
+      <host>host.docker.internal</host>
+      <port>7890</port>
+      <nonProxyHosts>localhost|127.*|host.docker.internal</nonProxyHosts>
+    </proxy>
+  </proxies>
+</settings>

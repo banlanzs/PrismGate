@@ -66,11 +66,10 @@ services:
       retries: 10
 
   gateway:
+    # 本地需要 Clash 代理 / 阿里云镜像时，用 docker-compose.override.yml 追加（compose 自动加载），
+    # 不要改本文件——它同时用于服务器部署
     build:
       context: .
-      extra_hosts:
-        # build 阶段解析宿主代理：Clash fake-ip 劫持容器 DNS，需走 host.docker.internal:7890 代理
-        - "host.docker.internal:host-gateway"
     container_name: prism-gate
     depends_on:
       mysql:
@@ -88,6 +87,8 @@ services:
       SPRING_THYMELEAF_CACHE: "true"
       MYBATIS_PLUS_CONFIGURATION_LOG_IMPL: org.apache.ibatis.logging.nologging.NoLoggingImpl
       LOGGING_LEVEL_COM_BANLAN_PRISMGATE: info
+      # 上游代理不在这里配：由管理端「系统设置」的 proxy_mode 决定
+      #   none(默认) 直连 / custom 用 proxy_url / system 才读 HTTPS_PROXY 等环境变量
       JAVA_TOOL_OPTIONS: >-
         -XX:MaxRAMPercentage=50.0
         -XX:InitialRAMPercentage=25.0
@@ -98,10 +99,6 @@ services:
         -XX:TieredStopAtLevel=1
         -XX:+UseG1GC
         -XX:MaxGCPauseMillis=100
-      # 容器调上游走宿主 Clash 代理（容器 DNS 被 fake-ip 劫持，需走代理才能连公网上游）
-      HTTPS_PROXY: http://host.docker.internal:7890
-      HTTP_PROXY: http://host.docker.internal:7890
-      NO_PROXY: localhost,127.0.0.1,mysql,redis,host.docker.internal
     ports:
       # 默认只绑回环，外部访问经 Nginx/Cloudflare Tunnel 反代（见 docker/nginx-prismgate.conf.example）。
       # 要直接暴露公网时在 .env 里设 GATEWAY_BIND=0.0.0.0，并在云防火墙限制来源。
