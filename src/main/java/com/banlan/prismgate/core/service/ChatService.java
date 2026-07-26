@@ -615,9 +615,9 @@ public class ChatService {
                 })
                 .filter(sse -> !"[DONE]".equals(sse.data()))
                 .concatMap(sse -> {
-                    String upstreamError = UpstreamStreamError.detect(sse, objectMapper);
+                    String upstreamError = UpstreamErrorPayload.detectInStreamEvent(sse, objectMapper);
                     if (upstreamError != null) {
-                        return Flux.error(upstreamStreamError(upstreamError));
+                        return Flux.error(upstreamErrorResponse(upstreamError));
                     }
                     emitted.set(true);
                     return Flux.just(sse);
@@ -703,9 +703,9 @@ public class ChatService {
                     if (snapshot != null) {
                         appendDebugSse(debugResponse, sse, snapshot.bodyLimit);
                     }
-                    String upstreamError = UpstreamStreamError.detect(sse, objectMapper);
+                    String upstreamError = UpstreamErrorPayload.detectInStreamEvent(sse, objectMapper);
                     if (upstreamError != null) {
-                        return Flux.error(upstreamStreamError(upstreamError));
+                        return Flux.error(upstreamErrorResponse(upstreamError));
                     }
                     emitted.set(true);
                     return Flux.just(sse);
@@ -996,7 +996,8 @@ public class ChatService {
                                 if (debugExchange != null) {
                                     debugExchange.respBody = body;
                                 }
-                            });
+                            })
+                            .flatMap(this::rejectUpstreamErrorBody);
                 });
     }
 
@@ -1086,7 +1087,8 @@ public class ChatService {
                                 if (debugExchange != null) {
                                     debugExchange.respBody = body;
                                 }
-                            });
+                            })
+                            .flatMap(this::rejectUpstreamErrorBody);
                 })
                 .map(raw -> {
                     UnifiedChatResponse irResp;
@@ -1259,13 +1261,19 @@ public class ChatService {
     }
 
     /**
-     * 上游 HTTP 200 但流内吐 error 事件（如 xAI 高负载）：按 502 上游错误处理，
-     * 走既有失败链路（fail 日志 + 渠道/Key 熔断计数 + failover），而不是当成成功空流。
+     * 上游 HTTP 200 但内容是错误（流内 error 事件 / 错误 body，如 xAI 高负载）：按 502 上游错误处理，
+     * 走既有失败链路（fail 日志 + 渠道/Key 熔断计数 + failover），而不是当成成功响应。
      */
-    private GatewayException upstreamStreamError(String summary) {
-        log.warn("upstream stream returned error event: {}", summary);
-        return new GatewayException(502, "upstream_error", "upstream_stream_error",
-                ClientSafeErrors.publicUpstream(502), "upstream stream error: " + summary);
+    private GatewayException upstreamErrorResponse(String summary) {
+        log.warn("upstream returned error payload with 2xx: {}", summary);
+        return new GatewayException(502, "upstream_error", "upstream_error_payload",
+                ClientSafeErrors.publicUpstream(502), "upstream error payload: " + summary);
+    }
+
+    /** 非流式：上游 2xx 但 body 是错误结构时转成失败，供两条非流式链路共用。 */
+    private Mono<String> rejectUpstreamErrorBody(String body) {
+        String upstreamError = UpstreamErrorPayload.detectInBody(body, objectMapper);
+        return upstreamError != null ? Mono.error(upstreamErrorResponse(upstreamError)) : Mono.just(body);
     }
 
     /**

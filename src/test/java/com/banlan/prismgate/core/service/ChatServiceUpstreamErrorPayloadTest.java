@@ -42,12 +42,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 上游 HTTP 200 + SSE 流内 error 事件（xAI 高负载等）必须记失败，不能当成功。
+ * 上游 HTTP 200 但内容是错误（流内 error 事件 / 错误 body）必须记失败，不能当成功。
  */
-class ChatServiceStreamErrorEventTest {
+class ChatServiceUpstreamErrorPayloadTest {
 
     private static final String CAPACITY_ERROR =
             "The model is currently at capacity due to high demand. Please try again in a few minutes.";
+    private static final String ERROR_BODY =
+            "{\"error\":{\"message\":\"" + CAPACITY_ERROR + "\",\"type\":\"server_error\",\"code\":null}}";
 
     private DisposableServer upstream;
     private final HealthService healthService = mock(HealthService.class);
@@ -60,13 +62,15 @@ class ChatServiceStreamErrorEventTest {
         }
     }
 
+    // ==================== 流式 ====================
+
     @Test
     void crossProtocolStream_marksFailureWhenUpstreamReturnsErrorEventWith200() {
         // 复现线上日志 31887：OPENAI_CHAT -> OPENAI_RESPONSES，上游 200 但只吐一个 error 事件
         String body = "event: error\n"
                 + "data: {\"code\":null,\"message\":\"" + CAPACITY_ERROR
                 + "\",\"param\":null,\"sequence_number\":0,\"type\":\"error\"}\n\n";
-        upstream = startUpstream("/v1/responses", Mono.just(body));
+        upstream = startUpstream("/v1/responses", MediaType.TEXT_EVENT_STREAM_VALUE, Mono.just(body));
 
         ChatService chatService = newChatService(OpenAIResponsesCodec.PROTOCOL);
 
@@ -78,18 +82,13 @@ class ChatServiceStreamErrorEventTest {
                 .block())
                 .isInstanceOf(RuntimeException.class);
 
-        UsageLog completed = lastCompletedLog();
-        assertThat(completed.getStatus()).isZero();
-        assertThat(completed.getStatusCode()).isEqualTo(502);
-        verify(healthService).recordFailure(1L, 502);
-        verify(healthService, never()).recordSuccess(any(Channel.class));
+        assertUpstreamFailureRecorded();
     }
 
     @Test
     void passthroughStream_marksFailureWhenUpstreamReturnsErrorPayloadWith200() {
-        String body = "data: {\"error\":{\"message\":\"" + CAPACITY_ERROR
-                + "\",\"type\":\"server_error\",\"code\":null}}\n\n";
-        upstream = startUpstream("/v1/chat/completions", Mono.just(body));
+        upstream = startUpstream("/v1/chat/completions", MediaType.TEXT_EVENT_STREAM_VALUE,
+                Mono.just("data: " + ERROR_BODY + "\n\n"));
 
         ChatService chatService = newChatService(OpenAIChatCodec.PROTOCOL);
 
@@ -101,11 +100,7 @@ class ChatServiceStreamErrorEventTest {
                 .block())
                 .isInstanceOf(RuntimeException.class);
 
-        UsageLog completed = lastCompletedLog();
-        assertThat(completed.getStatus()).isZero();
-        assertThat(completed.getStatusCode()).isEqualTo(502);
-        verify(healthService).recordFailure(1L, 502);
-        verify(healthService, never()).recordSuccess(any(Channel.class));
+        assertUpstreamFailureRecorded();
     }
 
     @Test
@@ -115,7 +110,8 @@ class ChatServiceStreamErrorEventTest {
                 + "{\"content\":\"handle the \\\"error\\\" case\"},\"index\":0}]}\n\n";
         String chunk2 = "data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\","
                 + "\"index\":0}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":3,\"total_tokens\":5}}\n\n";
-        upstream = startUpstream("/v1/chat/completions", Flux.just(chunk1, chunk2));
+        upstream = startUpstream("/v1/chat/completions", MediaType.TEXT_EVENT_STREAM_VALUE,
+                Flux.just(chunk1, chunk2));
 
         ChatService chatService = newChatService(OpenAIChatCodec.PROTOCOL);
 
@@ -136,12 +132,81 @@ class ChatServiceStreamErrorEventTest {
         verify(healthService, atLeastOnce()).recordSuccess(any(Channel.class));
     }
 
-    private DisposableServer startUpstream(String path, org.reactivestreams.Publisher<String> body) {
+    // ==================== 非流式 ====================
+
+    @Test
+    void passthroughNonStream_marksFailureWhenUpstreamReturnsErrorBodyWith200() {
+        upstream = startUpstream("/v1/chat/completions", MediaType.APPLICATION_JSON_VALUE, Mono.just(ERROR_BODY));
+
+        ChatService chatService = newChatService(OpenAIChatCodec.PROTOCOL);
+
+        assertThatThrownBy(() -> chatService.chatNonStream(
+                        OpenAIChatCodec.PROTOCOL,
+                        "{\"model\":\"gateway-model\"}",
+                        1L, "opencode", "127.0.0.1")
+                .block())
+                .isInstanceOf(RuntimeException.class);
+
+        assertUpstreamFailureRecorded();
+    }
+
+    @Test
+    void crossProtocolNonStream_marksFailureWhenUpstreamReturnsErrorBodyWith200() {
+        upstream = startUpstream("/v1/responses", MediaType.APPLICATION_JSON_VALUE, Mono.just(ERROR_BODY));
+
+        ChatService chatService = newChatService(OpenAIResponsesCodec.PROTOCOL);
+
+        assertThatThrownBy(() -> chatService.chatNonStream(
+                        OpenAIChatCodec.PROTOCOL,
+                        "{\"model\":\"gateway-model\"}",
+                        1L, "opencode", "127.0.0.1")
+                .block())
+                .isInstanceOf(RuntimeException.class);
+
+        assertUpstreamFailureRecorded();
+    }
+
+    @Test
+    void passthroughNonStream_keepsSuccessWhenModelTextMentionsError() {
+        String body = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,"
+                + "\"message\":{\"role\":\"assistant\",\"content\":\"handle the \\\"error\\\" case\"},"
+                + "\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":3,\"total_tokens\":5}}";
+        upstream = startUpstream("/v1/chat/completions", MediaType.APPLICATION_JSON_VALUE, Mono.just(body));
+
+        ChatService chatService = newChatService(OpenAIChatCodec.PROTOCOL);
+
+        String response = chatService.chatNonStream(
+                        OpenAIChatCodec.PROTOCOL,
+                        "{\"model\":\"gateway-model\"}",
+                        1L, "opencode", "127.0.0.1")
+                .block();
+
+        assertThat(response).contains("handle the");
+
+        UsageLog completed = lastCompletedLog();
+        assertThat(completed.getStatus()).isEqualTo(1);
+        assertThat(completed.getTotalTokens()).isEqualTo(5);
+        verify(healthService, atLeastOnce()).recordSuccess(any(Channel.class));
+    }
+
+    // ==================== helpers ====================
+
+    private void assertUpstreamFailureRecorded() {
+        UsageLog completed = lastCompletedLog();
+        assertThat(completed.getStatus()).isZero();
+        assertThat(completed.getStatusCode()).isEqualTo(502);
+        verify(healthService).recordFailure(1L, 502);
+        verify(healthService, never()).recordSuccess(any(Channel.class));
+    }
+
+    private DisposableServer startUpstream(String path, String contentType,
+                                           org.reactivestreams.Publisher<String> body) {
         return HttpServer.create()
                 .port(0)
                 .route(routes -> routes.post(path, (request, response) -> response
                         .status(200)
-                        .header("Content-Type", MediaType.TEXT_EVENT_STREAM_VALUE)
+                        .header("Content-Type", contentType)
                         .sendString(Flux.from(body))))
                 .bindNow();
     }
