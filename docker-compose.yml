@@ -34,7 +34,8 @@ services:
     pids_limit: 128
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      # 密码必须跟 MYSQL_ROOT_PASSWORD 同源，否则改密码后健康检查永远失败，gateway 起不来
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root}"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -43,7 +44,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: prism-gate-redis
-    command: redis-server --save "" --appendonly no --maxmemory 64mb --maxmemory-policy volatile-lru
+    command: redis-server --save "" --appendonly no --maxmemory 64mb --maxmemory-policy volatile-lru --requirepass ${REDIS_PASSWORD:-devpass}
     # 宿主 6380 避免与本地 redis 冲突
     ports:
       - "127.0.0.1:6380:6379"
@@ -59,7 +60,7 @@ services:
     pids_limit: 64
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-devpass}", "--no-auth-warning", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -83,6 +84,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-devpass}
       SPRING_THYMELEAF_CACHE: "true"
       MYBATIS_PLUS_CONFIGURATION_LOG_IMPL: org.apache.ibatis.logging.nologging.NoLoggingImpl
       LOGGING_LEVEL_COM_BANLAN_PRISMGATE: info
@@ -100,11 +102,10 @@ services:
       HTTPS_PROXY: http://host.docker.internal:7890
       HTTP_PROXY: http://host.docker.internal:7890
       NO_PROXY: localhost,127.0.0.1,mysql,redis,host.docker.internal
-      # Admin UI Basic Auth（未设则 UI 无保护，仅本地演示用）
-      ADMIN_UI_USER: ${ADMIN_UI_USER:-admin}
-      ADMIN_UI_PASSWORD: ${ADMIN_UI_PASSWORD:-changeme}
     ports:
-      - "8899:8080"
+      # 默认只绑回环，外部访问经 Nginx/Cloudflare Tunnel 反代（见 docker/nginx-prismgate.conf.example）。
+      # 要直接暴露公网时在 .env 里设 GATEWAY_BIND=0.0.0.0，并在云防火墙限制来源。
+      - "${GATEWAY_BIND:-127.0.0.1}:8899:8080"
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777,exec

@@ -16,6 +16,10 @@ icon2.png
 design-schedule.md
 functions-list/
 
+# 部署密钥：只提交 .env.example，实际值不入库
+.env
+.env.local
+
 # Maven / Java
 target/
 !.mvn/wrapper/maven-wrapper.jar

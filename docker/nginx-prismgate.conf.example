@@ -1,0 +1,66 @@
+# PrismGate 反向代理示例（Nginx）
+#
+# 用途：compose 默认把网关绑在 127.0.0.1:8899，外部流量由本文件反代进去。
+# 部署：复制到 /etc/nginx/sites-available/prismgate.conf，改掉 server_name 和证书路径，
+#       ln -s 到 sites-enabled/，nginx -t 通过后 systemctl reload nginx。
+#
+# ⚠️ 本网关是流式（SSE）服务，proxy_buffering 必须关闭，否则 Nginx 会把整个 SSE 流
+#    缓冲到结束才吐给客户端 —— 表现为「客户端一直转圈，最后一次性收到全部内容」。
+
+upstream prismgate {
+    server 127.0.0.1:8899;
+    keepalive 32;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name your-domain.example.com;   # 改成你的域名
+
+    ssl_certificate     /etc/letsencrypt/live/your-domain.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/your-domain.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # 大请求体：带长上下文/多模态的请求可能上百 KB
+    client_max_body_size 32m;
+
+    location / {
+        proxy_pass http://prismgate;
+        proxy_http_version 1.1;
+
+        # ---- 流式（SSE）必需 ----
+        proxy_buffering off;            # 不缓冲响应，chunk 实时下发
+        proxy_cache off;
+        proxy_set_header Connection '';  # 配合 upstream keepalive
+        chunked_transfer_encoding on;
+
+        # ---- 超时：LLM 长响应可能几分钟 ----
+        proxy_connect_timeout 60s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+
+        # ---- 真实客户端 IP ----
+        # 直接暴露时用 $remote_addr；套 Cloudflare 时改用 $http_cf_connecting_ip，
+        # 并按官方文档配好 set_real_ip_from（否则 usage_log 里记的全是 CF 节点 IP）
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+# HTTP 跳 HTTPS
+server {
+    listen 80;
+    server_name your-domain.example.com;
+    return 301 https://$host$request_uri;
+}
+
+# ---------------------------------------------------------------------------
+# 套 Cloudflare 时补上，让 usage_log 记录真实访客 IP 而非 CF 节点 IP：
+#   set_real_ip_from 173.245.48.0/20;   （完整段见 https://www.cloudflare.com/ips/）
+#   ...
+#   real_ip_header CF-Connecting-IP;
+#
+# 另外 CF 代理不阻止别人直连源站 IP:8899。GATEWAY_BIND 保持 127.0.0.1 即可根除，
+# 若改成 0.0.0.0，务必在云防火墙只放行 Cloudflare 的 IP 段。
+# ---------------------------------------------------------------------------

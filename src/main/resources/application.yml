@@ -34,6 +34,8 @@ spring:
     redis:
       host: localhost
       port: 6379
+      # 容器部署由 compose 注入 SPRING_DATA_REDIS_PASSWORD；本地裸跑 redis 无密码时留空
+      password: ${REDIS_PASSWORD:}
       timeout: 2000ms
   thymeleaf:
     prefix: classpath:/templates/
@@ -49,13 +51,6 @@ ratelimit:
   ip-window-seconds: 60
   # 并发限制（区别于 RPM）：每 IP 同时允许多少请求在处理中
   concurrency-max: 5
-
-# Admin UI Basic Auth：两者均设置时启用，留空则本地演示放行
-# 生产部署请注入环境变量 ADMIN_USER / ADMIN_PASSWORD
-admin:
-  ui:
-    user: ${ADMIN_USER:}
-    password: ${ADMIN_PASSWORD:}
 
 # MyBatis-Plus
 mybatis-plus:
