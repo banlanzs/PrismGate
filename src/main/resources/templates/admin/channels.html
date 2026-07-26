@@ -138,7 +138,7 @@
                                               th:text="${ch.keys != null ? #lists.size(ch.keys) : 0}">0</span>
                                     </td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${ch.weight}">1</td>
-                                    <td>
+                                    <td class="channel-status-cell">
                                         <span class="badge healthy" th:if="${ch.status == 1}"><span class="dot"></span>在线</span>
                                         <span class="badge circuit-open" th:if="${ch.status == -1}"><span class="dot"></span>熔断</span>
                                         <span class="badge degraded" th:if="${ch.status == 2}"><span class="dot"></span>试探</span>
@@ -154,17 +154,16 @@
                                                     th:disabled="${ch.status != -1 and ch.status != 2 and !keyCircuit}"
                                                     th:style="${ch.status == -1 or ch.status == 2 or keyCircuit} ? '' : 'opacity:0.4;cursor:not-allowed'"
                                                     title="清除该渠道及全部 Key 的熔断状态">清除熔断</button>
-                                            <form th:action="@{/channels/{id}/status(id=${ch.id})}" method="post" style="display:inline">
-                                                <input type="hidden" name="status" th:value="${ch.status == 0 ? 1 : 0}">
-                                                <button class="btn btn-ghost btn-sm" type="submit"
-                                                        th:text="${ch.status == 0 ? '启用' : '禁用'}">禁用</button>
-                                            </form>
+                                            <button type="button" class="btn btn-ghost btn-sm channel-status-btn"
+                                                    th:data-channel-id="${ch.id}"
+                                                    th:data-next-status="${ch.status == 0 ? 1 : 0}"
+                                                    th:text="${ch.status == 0 ? '启用' : '禁用'}">禁用</button>
                                             <button class="btn btn-ghost btn-sm" th:onclick="'editChannel(' + ${ch.id} + ')'">编辑</button>
                                             <button type="button" class="btn btn-ghost btn-sm" th:onclick="'copyChannel(' + ${ch.id} + ')'">复制</button>
-                                            <form th:action="@{/channels/{id}/delete(id=${ch.id})}" method="get" style="display:inline"
-                                                  onsubmit="return confirm('确定删除此渠道？')">
-                                                <button class="btn btn-ghost btn-sm" style="color:var(--danger)" type="submit">删除</button>
-                                            </form>
+                                            <button type="button" class="btn btn-ghost btn-sm channel-delete-btn"
+                                                    style="color:var(--danger)"
+                                                    th:data-channel-id="${ch.id}"
+                                                    th:data-channel-name="${ch.name}">删除</button>
                                         </div>
                                     </td>
                                 </tr>
@@ -1154,7 +1153,78 @@
             apply();
         });
 
+        // 行内操作（状态切换/删除）需要同步这里的行缓存与计数，否则筛选分页会错乱
+        window.GWChannelRows = {
+            refresh: apply,
+            drop(row) {
+                const i = rows.indexOf(row);
+                if (i >= 0) rows.splice(i, 1);
+                row.remove();
+                document.getElementById('filter-total').textContent = rows.length;
+                if (rows.length === 0) {
+                    document.querySelector('#channels-tbl tbody').insertAdjacentHTML('beforeend',
+                        '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:32px">暂无渠道</td></tr>');
+                }
+                apply();
+            }
+        };
+
         apply();
+    })();
+
+    /* ===== 行内操作：启用/禁用、删除（局部更新，不整页刷新） ===== */
+    (function channelRowActions() {
+        const BADGE = {
+            1: '<span class="badge healthy"><span class="dot"></span>在线</span>',
+            0: '<span class="badge disabled"><span class="dot"></span>禁用</span>'
+        };
+
+        async function toggleStatus(btn) {
+            const id = btn.getAttribute('data-channel-id');
+            const next = Number(btn.getAttribute('data-next-status'));
+            btn.disabled = true;
+            try {
+                const resp = await fetch('/api/channels/' + id + '/status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: next })
+                });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const cur = Number((await resp.json()).status);
+                const row = btn.closest('tr');
+                row.setAttribute('data-status', String(cur));
+                row.querySelector('.channel-status-cell').innerHTML = BADGE[cur] || '';
+                btn.textContent = cur === 0 ? '启用' : '禁用';
+                btn.setAttribute('data-next-status', cur === 0 ? '1' : '0');
+                window.GWChannelRows.refresh();
+            } catch (e) {
+                alert('操作失败: ' + e.message);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function removeChannel(btn) {
+            const id = btn.getAttribute('data-channel-id');
+            const name = btn.getAttribute('data-channel-name') || ('#' + id);
+            if (!confirm('确定删除渠道「' + name + '」？此操作不可恢复。')) return;
+            btn.disabled = true;
+            try {
+                const resp = await fetch('/api/channels/' + id, { method: 'DELETE' });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                window.GWChannelRows.drop(btn.closest('tr'));
+            } catch (e) {
+                alert('删除失败: ' + e.message);
+                btn.disabled = false;
+            }
+        }
+
+        document.addEventListener('click', (ev) => {
+            const statusBtn = ev.target.closest('.channel-status-btn');
+            if (statusBtn && !statusBtn.disabled) return void toggleStatus(statusBtn);
+            const delBtn = ev.target.closest('.channel-delete-btn');
+            if (delBtn && !delBtn.disabled) return void removeChannel(delBtn);
+        });
     })();
 
     (function circuitControls() {

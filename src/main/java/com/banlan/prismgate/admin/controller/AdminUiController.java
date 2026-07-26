@@ -559,6 +559,32 @@ public class AdminUiController {
     }
 
     /**
+     * 渠道启用/禁用 (JSON). POST /api/channels/{id}/status body: {"status":1}
+     * 与表单版 /channels/{id}/status 等价，但返回 JSON 供列表页局部刷新该行，免整页重渲染。
+     */
+    @PostMapping(value = "/api/channels/{id}/status", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> apiUpdateChannelStatus(@PathVariable("id") Long id,
+                                                            @RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("status");
+        Integer status = raw instanceof Number n ? n.intValue() : null;
+        return adminService.updateChannelStatus(id, status)
+                .map(ch -> Map.<String, Object>of("ok", true, "status", ch.getStatus()));
+    }
+
+    /**
+     * 删除渠道 (JSON). DELETE /api/channels/{id}
+     * 与表单版 /channels/{id}/delete 等价，返回 JSON 供列表页直接移除该行。
+     */
+    @org.springframework.web.bind.annotation.DeleteMapping(
+            value = "/api/channels/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public Mono<Map<String, Object>> apiDeleteChannel(@PathVariable("id") Long id) {
+        return adminService.deleteChannel(id)
+                .thenReturn(Map.<String, Object>of("ok", true));
+    }
+
+    /**
      * 获取渠道的未脱敏 API Key（供前端复制按钮使用）.
      * GET /admin/ui/api/channels/{id}/key
      */
