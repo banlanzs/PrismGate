@@ -371,6 +371,9 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
             JsonNode choice = root.path("choices").path(0);
             JsonNode delta = choice.path("delta");
             String text = delta.path("content").asText("");
+            // 推理字段各家命名不一：DeepSeek/Qwen 用 reasoning_content，另有 reasoning / thinking
+            String reasoning = firstNonBlank(delta.path("reasoning_content").asText(""),
+                    delta.path("reasoning").asText(""), delta.path("thinking").asText(""));
             String finishReason = choice.has("finish_reason") && !choice.path("finish_reason").isNull()
                     ? mapFinishReasonFromOpenAi(choice.path("finish_reason").asText(null)) : null;
 
@@ -393,6 +396,9 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
             }
 
             java.util.List<UnifiedStreamChunk> out = new java.util.ArrayList<>();
+            if (reasoning != null && !reasoning.isEmpty()) {
+                out.add(UnifiedStreamChunk.builder().deltaReasoning(reasoning).build());
+            }
             if (text != null && !text.isEmpty()) {
                 out.add(UnifiedStreamChunk.builder().deltaText(text).build());
             }
@@ -449,6 +455,10 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
                     Map<String, Object> delta = new LinkedHashMap<>();
                     if (c.getDeltaText() != null) {
                         delta.put("content", c.getDeltaText());
+                    }
+                    // 推理内容用 reasoning_content（DeepSeek/Qwen 等事实标准），不并进 content
+                    if (c.getDeltaReasoning() != null) {
+                        delta.put("reasoning_content", c.getDeltaReasoning());
                     }
                     if (c.getToolUseDelta() != null) {
                         UnifiedContent tu = c.getToolUseDelta();
@@ -532,6 +542,16 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
 
     private static Map<String, Object> emptyObjectSchema() {
         return Map.of("type", "object", "properties", Map.of());
+    }
+
+    /** 取首个非空串；用于兼容各家推理字段命名。 */
+    private static String firstNonBlank(String... values) {
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                return v;
+            }
+        }
+        return null;
     }
 
     /** 对象 -> OpenAI arguments JSON 字符串 (二次序列化). null/空 -> "{}". */

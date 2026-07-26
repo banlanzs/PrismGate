@@ -36,6 +36,39 @@ class OpenAIStreamCodecTest {
     }
 
     @Test
+    void decodeUpstreamStream_mapsReasoningContentToReasoningNotText() {
+        Flux<ServerSentEvent<String>> upstream = Flux.just(
+                sse("{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"想一下\"},\"finish_reason\":null}]}"),
+                // 别名字段：部分中转站用 reasoning
+                sse("{\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"再想想\"},\"finish_reason\":null}]}"),
+                sse("{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"答案\"},\"finish_reason\":null}]}"));
+
+        StepVerifier.create(codec.decodeUpstreamStream(upstream))
+                .assertNext(c -> {
+                    assertThat(c.getDeltaReasoning()).isEqualTo("想一下");
+                    assertThat(c.getDeltaText()).isNull();
+                })
+                .assertNext(c -> assertThat(c.getDeltaReasoning()).isEqualTo("再想想"))
+                .assertNext(c -> {
+                    assertThat(c.getDeltaText()).isEqualTo("答案");
+                    assertThat(c.getDeltaReasoning()).isNull();
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void encodeClientStream_writesReasoningContentField() throws Exception {
+        List<ServerSentEvent<String>> events = codec.encodeClientStream(
+                        Flux.just(UnifiedStreamChunk.builder().deltaReasoning("推理").build()))
+                .collectList().block();
+
+        assertThat(events).isNotNull();
+        var delta = objectMapper.readTree(events.get(0).data()).path("choices").path(0).path("delta");
+        assertThat(delta.path("reasoning_content").asText()).isEqualTo("推理");
+        assertThat(delta.has("content")).isFalse();
+    }
+
+    @Test
     void decodeUpstreamStream_skipsEmptyChunk() {
         // role 声明 chunk (无 content/finish_reason) 跳过
         Flux<ServerSentEvent<String>> upstream = Flux.just(

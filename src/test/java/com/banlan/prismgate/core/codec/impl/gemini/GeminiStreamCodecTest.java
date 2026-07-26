@@ -35,6 +35,38 @@ class GeminiStreamCodecTest {
     }
 
     @Test
+    void decodeUpstreamStream_keepsThoughtPartsOutOfText() {
+        // 思考模型：thought=true 的 part 是推理，混进正文会把思考过程当答案返回
+        Flux<ServerSentEvent<String>> upstream = Flux.just(
+                sse("{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":["
+                        + "{\"text\":\"先算一下\",\"thought\":true},{\"text\":\"答案是 42\"}]}}]}"));
+
+        StepVerifier.create(codec.decodeUpstreamStream(upstream))
+                .assertNext(c -> {
+                    assertThat(c.getDeltaReasoning()).isEqualTo("先算一下");
+                    assertThat(c.getDeltaText()).isNull();
+                })
+                .assertNext(c -> {
+                    assertThat(c.getDeltaText()).isEqualTo("答案是 42");
+                    assertThat(c.getDeltaReasoning()).isNull();
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void encodeClientStream_marksReasoningPartAsThought() throws Exception {
+        List<ServerSentEvent<String>> events = codec.encodeClientStream(
+                        Flux.just(UnifiedStreamChunk.builder().deltaReasoning("推理").build()))
+                .collectList().block();
+
+        assertThat(events).isNotNull();
+        var part = objectMapper.readTree(events.get(0).data())
+                .path("candidates").path(0).path("content").path("parts").path(0);
+        assertThat(part.path("text").asText()).isEqualTo("推理");
+        assertThat(part.path("thought").asBoolean()).isTrue();
+    }
+
+    @Test
     void encodeClientStream_chunks() throws Exception {
         Flux<UnifiedStreamChunk> chunks = Flux.just(
                 UnifiedStreamChunk.builder().deltaText("hel").build(),

@@ -322,6 +322,12 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                         String text = delta.path("text").asText("");
                         return text.isEmpty() ? null : UnifiedStreamChunk.builder().deltaText(text).build();
                     }
+                    // 扩展思考：thinking_delta 走独立通道，不能并进正文
+                    if ("thinking_delta".equals(delta.path("type").asText())) {
+                        String thinking = delta.path("thinking").asText("");
+                        return thinking.isEmpty() ? null
+                                : UnifiedStreamChunk.builder().deltaReasoning(thinking).build();
+                    }
                     if ("input_json_delta".equals(delta.path("type").asText())) {
                         ToolStreamState state = tools.get(root.path("index").asInt());
                         if (state != null) {
@@ -417,13 +423,25 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
         String messageId = "msg_" + Long.toHexString(System.nanoTime());
         AtomicInteger nextIndex = new AtomicInteger(0);
         AtomicReference<Integer> openTextIndex = new AtomicReference<>();
+        AtomicReference<Integer> openThinkingIndex = new AtomicReference<>();
         AtomicReference<String> finishReason = new AtomicReference<>("stop");
         AtomicReference<UnifiedUsage> usage = new AtomicReference<>();
 
         Flux<ServerSentEvent<String>> prefix = Flux.just(sse("message_start", messageStart(messageId)));
         Flux<ServerSentEvent<String>> body = chunks.concatMap(chunk -> {
             List<ServerSentEvent<String>> events = new ArrayList<>();
+            // thinking 块必须排在 text 之前；不带 signature_delta（跨协议无法伪造官方签名）
+            if (chunk.getDeltaReasoning() != null && !chunk.getDeltaReasoning().isEmpty()) {
+                Integer index = openThinkingIndex.get();
+                if (index == null) {
+                    index = nextIndex.getAndIncrement();
+                    openThinkingIndex.set(index);
+                    events.add(sse("content_block_start", thinkingBlockStart(index)));
+                }
+                events.add(sse("content_block_delta", thinkingBlockDelta(index, chunk.getDeltaReasoning())));
+            }
             if (chunk.getDeltaText() != null && !chunk.getDeltaText().isEmpty()) {
+                closeTextBlock(events, openThinkingIndex);
                 Integer index = openTextIndex.get();
                 if (index == null) {
                     index = nextIndex.getAndIncrement();
@@ -433,6 +451,7 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                 events.add(sse("content_block_delta", textBlockDelta(index, chunk.getDeltaText())));
             }
             if (chunk.getToolUseDelta() != null) {
+                closeTextBlock(events, openThinkingIndex);
                 closeTextBlock(events, openTextIndex);
                 int index = nextIndex.getAndIncrement();
                 UnifiedContent tool = chunk.getToolUseDelta();
@@ -450,6 +469,7 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
         });
         Flux<ServerSentEvent<String>> suffix = Flux.defer(() -> {
             List<ServerSentEvent<String>> events = new ArrayList<>();
+            closeTextBlock(events, openThinkingIndex);
             closeTextBlock(events, openTextIndex);
             events.add(sse("message_delta", messageDelta(finishReason.get(), usage.get())));
             events.add(sse("message_stop", Map.of("type", "message_stop")));
@@ -490,6 +510,16 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
     private Map<String, Object> textBlockDelta(int index, String text) {
         return Map.of("type", "content_block_delta", "index", index,
                 "delta", Map.of("type", "text_delta", "text", text));
+    }
+
+    private Map<String, Object> thinkingBlockStart(int index) {
+        return Map.of("type", "content_block_start", "index", index,
+                "content_block", Map.of("type", "thinking", "thinking", ""));
+    }
+
+    private Map<String, Object> thinkingBlockDelta(int index, String thinking) {
+        return Map.of("type", "content_block_delta", "index", index,
+                "delta", Map.of("type", "thinking_delta", "thinking", thinking));
     }
 
     private Map<String, Object> toolBlockStart(int index, UnifiedContent tool) {

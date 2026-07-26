@@ -16,6 +16,8 @@ import lombok.NoArgsConstructor;
 public class UnifiedStreamChunk {
     private String deltaRole;
     private String deltaText;                 // 增量文本
+    /** 增量推理内容（Anthropic thinking / OpenAI reasoning_content）；与 deltaText 分开，避免混进正文。 */
+    private String deltaReasoning;
     private UnifiedContent toolUseDelta;      // 工具调用增量
     private String finishReason;
     private UnifiedUsage usage;

@@ -100,6 +100,56 @@ class AnthropicStreamCodecTest {
     }
 
     @Test
+    void decodeUpstreamStream_mapsThinkingDeltaToReasoningNotText() {
+        // 扩展思考：thinking_delta 必须进 deltaReasoning，混进正文会污染回答
+        Flux<ServerSentEvent<String>> upstream = Flux.just(
+                sse("content_block_delta", """
+                        {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"先拆解题目"}}
+                        """),
+                sse("content_block_delta", """
+                        {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"答案是 42"}}
+                        """));
+
+        StepVerifier.create(codec.decodeUpstreamStream(upstream))
+                .assertNext(chunk -> {
+                    assertThat(chunk.getDeltaReasoning()).isEqualTo("先拆解题目");
+                    assertThat(chunk.getDeltaText()).isNull();
+                })
+                .assertNext(chunk -> {
+                    assertThat(chunk.getDeltaText()).isEqualTo("答案是 42");
+                    assertThat(chunk.getDeltaReasoning()).isNull();
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void encodeClientStream_emitsThinkingBlockBeforeText() throws Exception {
+        Flux<UnifiedStreamChunk> chunks = Flux.just(
+                UnifiedStreamChunk.builder().deltaReasoning("推理中").build(),
+                UnifiedStreamChunk.builder().deltaText("结论").build(),
+                UnifiedStreamChunk.builder().finishReason("stop").build());
+
+        List<ServerSentEvent<String>> events = codec.encodeClientStream(chunks).collectList().block();
+
+        assertThat(events).isNotNull();
+        // thinking 块先开先关，再开 text 块
+        assertThat(events).extracting(ServerSentEvent::event).containsExactly(
+                "message_start",
+                "content_block_start", "content_block_delta",
+                "content_block_stop",
+                "content_block_start", "content_block_delta",
+                "content_block_stop",
+                "message_delta", "message_stop");
+        JsonNode thinkingStart = objectMapper.readTree(events.get(1).data());
+        assertThat(thinkingStart.path("content_block").path("type").asText()).isEqualTo("thinking");
+        JsonNode thinkingDelta = objectMapper.readTree(events.get(2).data());
+        assertThat(thinkingDelta.path("delta").path("type").asText()).isEqualTo("thinking_delta");
+        assertThat(thinkingDelta.path("delta").path("thinking").asText()).isEqualTo("推理中");
+        JsonNode textDelta = objectMapper.readTree(events.get(5).data());
+        assertThat(textDelta.path("delta").path("text").asText()).isEqualTo("结论");
+    }
+
+    @Test
     void decodeUpstreamStream_readsInputTokensFromMessageDeltaWhenStartUsageEmpty() {
         // LongCat 等中转站：message_start.usage={}，input/output 都在 message_delta.usage
         Flux<ServerSentEvent<String>> upstream = Flux.just(

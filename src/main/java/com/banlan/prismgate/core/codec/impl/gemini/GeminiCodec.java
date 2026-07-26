@@ -322,7 +322,19 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
             JsonNode root = readTree(data);
             JsonNode candidate = root.path("candidates").path(0);
             JsonNode parts = candidate.path("content").path("parts");
-            List<UnifiedContent> parsed = parseGeminiParts(parts);
+            // 思考模型的 parts[].thought=true 是推理内容，必须先摘出去，否则会混进正文
+            StringBuilder thinking = new StringBuilder();
+            com.fasterxml.jackson.databind.node.ArrayNode plainParts = objectMapper.createArrayNode();
+            if (parts.isArray()) {
+                for (JsonNode p : parts) {
+                    if (p.path("thought").asBoolean(false)) {
+                        thinking.append(p.path("text").asText(""));
+                    } else {
+                        plainParts.add(p);
+                    }
+                }
+            }
+            List<UnifiedContent> parsed = parseGeminiParts(plainParts);
             String text = null;
             List<UnifiedStreamChunk> out = new ArrayList<>();
             boolean hasTool = false;
@@ -340,6 +352,10 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
             }
             if (text != null && !text.isEmpty()) {
                 out.add(0, UnifiedStreamChunk.builder().deltaText(text).build());
+            }
+            // 推理排在正文之前，与模型实际产出顺序一致
+            if (thinking.length() > 0) {
+                out.add(0, UnifiedStreamChunk.builder().deltaReasoning(thinking.toString()).build());
             }
             String rawFinish = candidate.path("finishReason").asText(null);
             String finishReason = rawFinish == null ? null
@@ -377,6 +393,10 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                     Map<String, Object> content = new LinkedHashMap<>();
                     content.put("role", "model");
                     List<Map<String, Object>> parts = new ArrayList<>();
+                    // 推理内容用官方 thought 标记，客户端可据此与正文区分
+                    if (c.getDeltaReasoning() != null) {
+                        parts.add(Map.of("text", c.getDeltaReasoning(), "thought", true));
+                    }
                     if (c.getDeltaText() != null) {
                         parts.add(Map.of("text", c.getDeltaText()));
                     }
