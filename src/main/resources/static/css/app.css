@@ -477,6 +477,17 @@ input, select, textarea { font: inherit; color: inherit; }
 @keyframes pulse-live {
   0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.85); }
 }
+/* 骨架占位：首屏先出结构，数据到位后由 JS 摘掉此类 */
+.is-skeleton {
+  color: transparent;
+  background: color-mix(in oklab, var(--fg), transparent 88%);
+  border-radius: 6px;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+  user-select: none;
+}
+@keyframes skeleton-pulse {
+  0%,100% { opacity: 1; } 50% { opacity: .45; }
+}
 .content-body {
   padding: 28px;
   max-width: 1440px;

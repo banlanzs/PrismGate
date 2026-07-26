@@ -24,22 +24,22 @@
                 <div class="kpi-card">
                     <div class="kpi-icon accent">⇢</div>
                     <div class="kpi-label">总请求数</div>
-                    <div class="kpi-value" th:text="${#numbers.formatInteger(totalRequests, 0, 'COMMA')}">0</div>
+                    <div class="kpi-value is-skeleton" id="usage-total-requests">—</div>
                 </div>
                 <div class="kpi-card">
                     <div class="kpi-icon warn">⤳</div>
                     <div class="kpi-label">总 Token</div>
-                    <div class="kpi-value" id="usage-total-tokens" th:text="${totalTokens}" style="font-variant-numeric:tabular-nums">0</div>
+                    <div class="kpi-value is-skeleton" id="usage-total-tokens" style="font-variant-numeric:tabular-nums">—</div>
                 </div>
                 <div class="kpi-card">
                     <div class="kpi-icon warn">$</div>
                     <div class="kpi-label">消费额度</div>
-                    <div class="kpi-value" th:text="${'$' + #numbers.formatDecimal(totalCost, 1, 6)}">$0.000000</div>
+                    <div class="kpi-value is-skeleton" id="usage-total-cost">—</div>
                 </div>
                 <div class="kpi-card">
                     <div class="kpi-icon success">✓</div>
                     <div class="kpi-label">成功率</div>
-                    <div class="kpi-value" th:text="${successRate}">0%</div>
+                    <div class="kpi-value is-skeleton" id="usage-success-rate">—</div>
                 </div>
             </section>
 
@@ -80,7 +80,7 @@
                             <table class="data-table" id="modelAggTable">
                                 <thead><tr><th>模型</th><th>请求</th><th>Token</th><th>成功率</th><th>平均延迟</th></tr></thead>
                                 <tbody id="modelAggBody">
-                                    <!-- JS render -->
+                                    <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">加载中…</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -94,7 +94,7 @@
                             <table class="data-table" id="channelAggTable">
                                 <thead><tr><th>渠道</th><th>请求</th><th>Token</th><th>成功率</th><th>平均延迟</th></tr></thead>
                                 <tbody id="channelAggBody">
-                                    <!-- JS render -->
+                                    <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">加载中…</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -113,13 +113,10 @@
 </style>
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
-    /* ===== 服务端数据（全局） ===== */
-    var byDay = /*[[${byDay}]]*/ [];
-    var byHour = /*[[${byHour}]]*/ [];
-    var byQuarter = /*[[${byQuarter}]]*/ [];
-    var byModel = /*[[${byModel}]]*/ [];
-    var byChannel = /*[[${byChannel}]]*/ [];
-    var channelNameMap = /*[[${channelNameByGroupKey}]]*/ {};
+    /* ===== 数据（首屏为空，由 /api/usage-dashboard 异步填充） ===== */
+    var usageRange = /*[[${range}]]*/ 'today';
+    var byDay = [], byHour = [], byQuarter = [], byModel = [], byChannel = [];
+    var channelNameMap = {};
 
     /* ===== 客户端排序 ===== */
     function fmtShortTokens(n) {
@@ -209,12 +206,51 @@
         'latency': { get: function(a) { return a.avgLatencyMs != null ? a.avgLatencyMs : -1; }, numeric: true }
     };
 
-    document.addEventListener('app:ready', function() {
-        // KPI token 用 K/M/E
-        var tokenEl = document.getElementById('usage-total-tokens');
-        if (tokenEl) tokenEl.textContent = GW.fmtTokens(Number(tokenEl.textContent) || 0);
+    function setUsageKpi(id, text) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text;
+        el.classList.remove('is-skeleton');
+    }
 
-        // 渲染聚合表格 (全局 byModel/byChannel/channelNameMap 已由 Thymeleaf 注入)
+    /** 拉取本页全部指标；失败时把骨架换成错误提示，不留空白。 */
+    async function loadUsage() {
+        try {
+            var resp = await fetch('/api/usage-dashboard?range=' + encodeURIComponent(usageRange),
+                    { cache: 'no-store' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            var d = await resp.json();
+
+            byDay = d.byDay || [];
+            byHour = d.byHour || [];
+            byQuarter = d.byQuarter || [];
+            byModel = d.byModel || [];
+            byChannel = d.byChannel || [];
+            channelNameMap = d.channelNameByGroupKey || {};
+
+            setUsageKpi('usage-total-requests', Number(d.totalRequests || 0).toLocaleString('zh-CN'));
+            setUsageKpi('usage-total-tokens', GW.fmtTokens(Number(d.totalTokens || 0)));
+            setUsageKpi('usage-total-cost', '$' + Number(d.totalCost || 0).toFixed(6));
+            setUsageKpi('usage-success-rate', ((d.successRate || 0) * 100).toFixed(1) + '%');
+            return true;
+        } catch (e) {
+            ['usage-total-requests', 'usage-total-tokens', 'usage-total-cost', 'usage-success-rate']
+                .forEach(function(id) { setUsageKpi(id, '!'); });
+            ['modelAggBody', 'channelAggBody'].forEach(function(id) {
+                var body = document.getElementById(id);
+                if (body) {
+                    body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--danger);padding:24px">'
+                        + '加载失败：' + esc(e.message) + '</td></tr>';
+                }
+            });
+            return false;
+        }
+    }
+
+    document.addEventListener('app:ready', async function() {
+        if (!await loadUsage()) return;
+
+        // 渲染聚合表格（数据已由 loadUsage 填入全局）
         var modelBody = document.getElementById('modelAggBody');
         var channelBody = document.getElementById('channelAggBody');
         // 列映射：模型表 name=模型名, 渠道表 name=渠道名

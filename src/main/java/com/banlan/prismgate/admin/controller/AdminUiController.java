@@ -29,6 +29,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -190,51 +191,15 @@ public class AdminUiController {
         return "redirect:/dashboard";
     }
 
+    /**
+     * 概览页：只渲染外壳与骨架，不等聚合查询。
+     * 指标数据由前端调 /api/usage-dashboard?range= 异步取回，首屏不被 SQL 阻塞。
+     */
     @GetMapping("/dashboard")
-    public Mono<String> dashboard(Model model, @RequestParam(defaultValue = "today") String range) {
-        return Mono.zip(
-                adminService.aggregateByModel(range),
-                adminService.aggregateByChannel(range),
-                adminService.aggregateByDay(range),
-                adminService.aggregateByHour(range),
-                adminService.aggregateByQuarterHour(range),
-                adminService.listChannels(),
-                adminService.totalCost(range)
-        ).doOnNext(tuple -> {
-            List<UsageAggregate> byModel = tuple.getT1();
-            List<UsageAggregate> byChannel = tuple.getT2();
-            List<UsageAggregate> byDay = tuple.getT3();
-            List<UsageAggregate> byHour = tuple.getT4();
-            List<UsageAggregate> byQuarter = tuple.getT5();
-            List<Channel> channels = tuple.getT6();
-            java.math.BigDecimal totalCost = tuple.getT7();
-
-            Map<Long, String> channelNameMap = channels.stream()
-                    .collect(Collectors.toMap(Channel::getId, Channel::getName));
-            // String-keyed map for Thymeleaf (groupKey is CAST(channel_id AS CHAR))
-            Map<String, String> channelNameByGroupKey = channels.stream()
-                    .collect(Collectors.toMap(ch -> String.valueOf(ch.getId()), Channel::getName));
-
-            long totalRequests = byModel.stream().mapToLong(UsageAggregate::getRequestCount).sum();
-            long totalTokens = byModel.stream().mapToLong(a -> a.getTotalTokens() == null ? 0 : a.getTotalTokens()).sum();
-            long totalSuccess = byModel.stream().mapToLong(a -> a.getSuccessCount() == null ? 0 : a.getSuccessCount()).sum();
-            double overallRate = totalRequests == 0 ? 0.0 : (double) totalSuccess / totalRequests;
-
-            model.addAttribute("byModel", byModel);
-            model.addAttribute("byChannel", byChannel);
-            model.addAttribute("byDay", byDay);
-            model.addAttribute("byHour", byHour);
-            model.addAttribute("byQuarter", byQuarter);
-            model.addAttribute("channelNameMap", channelNameMap);
-            model.addAttribute("channelNameByGroupKey", channelNameByGroupKey);
-            model.addAttribute("channels", channels);
-            model.addAttribute("totalRequests", totalRequests);
-            model.addAttribute("totalTokens", totalTokens);
-            model.addAttribute("totalCost", totalCost);
-            model.addAttribute("range", range);
-            model.addAttribute("successRate", overallRate);
-            model.addAttribute("active", "dashboard");
-        }).thenReturn("admin/dashboard");
+    public String dashboard(Model model, @RequestParam(defaultValue = "today") String range) {
+        model.addAttribute("range", range);
+        model.addAttribute("active", "dashboard");
+        return "admin/dashboard";
     }
 
     @GetMapping("/channels")
@@ -329,49 +294,14 @@ public class AdminUiController {
                     model.addAttribute("active", "users");
                 }).thenReturn("admin/users");
     }
+    /**
+     * 调用统计页：与概览页一样只渲染外壳，数据走 /api/usage-dashboard 异步取。
+     */
     @GetMapping("/usage")
-    public Mono<String> usage(Model model, @RequestParam(defaultValue = "today") String range) {
-        return Mono.zip(
-                adminService.aggregateByModel(range),
-                adminService.aggregateByChannel(range),
-                adminService.aggregateByDay(range),
-                adminService.aggregateByHour(range),
-                adminService.aggregateByQuarterHour(range),
-                adminService.listChannels(),
-                adminService.totalCost(range)
-        ).doOnNext(tuple -> {
-            List<UsageAggregate> byModel = tuple.getT1();
-            List<UsageAggregate> byChannel = tuple.getT2();
-            List<UsageAggregate> byDay = tuple.getT3();
-            List<UsageAggregate> byHour = tuple.getT4();
-            List<UsageAggregate> byQuarter = tuple.getT5();
-            List<Channel> channels = tuple.getT6();
-            java.math.BigDecimal totalCost = tuple.getT7();
-
-            Map<Long, String> channelNameMap = channels.stream()
-                    .collect(Collectors.toMap(Channel::getId, Channel::getName));
-            Map<String, String> channelNameByGroupKey = channels.stream()
-                    .collect(Collectors.toMap(ch -> String.valueOf(ch.getId()), Channel::getName));
-
-            long totalRequests = byModel.stream().mapToLong(UsageAggregate::getRequestCount).sum();
-            long totalTokens = byModel.stream().mapToLong(a -> a.getTotalTokens() == null ? 0 : a.getTotalTokens()).sum();
-            long totalSuccess = byModel.stream().mapToLong(a -> a.getSuccessCount() == null ? 0 : a.getSuccessCount()).sum();
-            double overallRate = totalRequests == 0 ? 0.0 : (double) totalSuccess / totalRequests;
-
-            model.addAttribute("byModel", byModel);
-            model.addAttribute("byChannel", byChannel);
-            model.addAttribute("byDay", byDay);
-            model.addAttribute("byHour", byHour);
-            model.addAttribute("byQuarter", byQuarter);
-            model.addAttribute("channelNameMap", channelNameMap);
-            model.addAttribute("channelNameByGroupKey", channelNameByGroupKey);
-            model.addAttribute("totalRequests", totalRequests);
-            model.addAttribute("totalTokens", totalTokens);
-            model.addAttribute("totalCost", totalCost);
-            model.addAttribute("successRate", String.format("%.1f%%", overallRate * 100));
-            model.addAttribute("range", range);
-            model.addAttribute("active", "usage");
-        }).thenReturn("admin/usage");
+    public String usage(Model model, @RequestParam(defaultValue = "today") String range) {
+        model.addAttribute("range", range);
+        model.addAttribute("active", "usage");
+        return "admin/usage";
     }
 
     @GetMapping("/logs")
@@ -684,8 +614,8 @@ public class AdminUiController {
     }
 
     /**
-     * 用量仪表盘数据 (JSON). GET /admin/ui/api/usage-dashboard
-     * 供前端轮询实现实时刷新.
+     * 概览页 / 调用统计页数据 (JSON). GET /admin/ui/api/usage-dashboard?range=today
+     * 两页首屏都只渲染骨架，指标由此接口异步取回，避免聚合查询阻塞首次绘制。
      */
     @GetMapping(value = "/api/usage-dashboard", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
@@ -694,31 +624,46 @@ public class AdminUiController {
                 adminService.aggregateByModel(range),
                 adminService.aggregateByChannel(range),
                 adminService.aggregateByDay(range),
-                adminService.listChannels()
+                adminService.aggregateByHour(range),
+                adminService.aggregateByQuarterHour(range),
+                adminService.listChannels(),
+                adminService.totalCost(range)
         ).map(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();
             List<UsageAggregate> byChannel = tuple.getT2();
-            List<UsageAggregate> byDay = tuple.getT3();
-            List<Channel> channels = tuple.getT4();
-
-            Map<Long, String> channelNameMap = channels.stream()
-                    .collect(Collectors.toMap(Channel::getId, Channel::getName));
+            List<Channel> channels = tuple.getT6();
 
             long totalRequests = byModel.stream().mapToLong(UsageAggregate::getRequestCount).sum();
             long totalTokens = byModel.stream().mapToLong(a -> a.getTotalTokens() == null ? 0 : a.getTotalTokens()).sum();
             long totalSuccess = byModel.stream().mapToLong(a -> a.getSuccessCount() == null ? 0 : a.getSuccessCount()).sum();
-            double overallRate = totalRequests == 0 ? 0.0 : (double) totalSuccess / totalRequests;
 
-            return Map.<String, Object>of(
-                    "totalRequests", totalRequests,
-                    "totalTokens", totalTokens,
-                    "successRate", String.format("%.1f%%", overallRate * 100),
-                    "byModel", byModel,
-                    "byChannel", byChannel,
-                    "byDay", byDay,
-                    "channelNameMap", channelNameMap
-            );
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("totalRequests", totalRequests);
+            out.put("totalTokens", totalTokens);
+            out.put("totalCost", tuple.getT7());
+            out.put("successRate", totalRequests == 0 ? 0.0 : (double) totalSuccess / totalRequests);
+            out.put("byModel", byModel);
+            out.put("byChannel", byChannel);
+            out.put("byDay", tuple.getT3());
+            out.put("byHour", tuple.getT4());
+            out.put("byQuarter", tuple.getT5());
+            // groupKey 是 CAST(channel_id AS CHAR)，用字符串键便于前端直接查
+            out.put("channelNameByGroupKey", channels.stream()
+                    .collect(Collectors.toMap(ch -> String.valueOf(ch.getId()), Channel::getName)));
+            out.put("channelCount", channels.size());
+            out.put("channelStatus", Map.of(
+                    "online", countByStatus(channels, 1),
+                    "circuit", countByStatus(channels, -1),
+                    "probing", countByStatus(channels, 2),
+                    "disabled", countByStatus(channels, 0)));
+            return out;
         });
+    }
+
+    private static long countByStatus(List<Channel> channels, int status) {
+        return channels.stream()
+                .filter(ch -> ch.getStatus() != null && ch.getStatus() == status)
+                .count();
     }
 
     @GetMapping(value = "/api/logs", produces = MediaType.APPLICATION_JSON_VALUE)

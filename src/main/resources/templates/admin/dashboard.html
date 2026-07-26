@@ -26,27 +26,27 @@
                     <div class="kpi-card">
                         <div class="kpi-icon accent">⇢</div>
                         <div class="kpi-label">总请求数</div>
-                        <div class="kpi-value" id="kpi-requests" th:text="${#numbers.formatInteger(totalRequests, 0, 'COMMA')}">0</div>
+                        <div class="kpi-value is-skeleton" id="kpi-requests">—</div>
                     </div>
                     <div class="kpi-card">
                         <div class="kpi-icon success">✓</div>
                         <div class="kpi-label">成功率</div>
-                        <div class="kpi-value" id="kpi-success" th:text="${#numbers.formatDecimal(successRate * 100, 1, 1)} + '%'">0%</div>
+                        <div class="kpi-value is-skeleton" id="kpi-success">—</div>
                     </div>
                     <div class="kpi-card">
                         <div class="kpi-icon warn">⤳</div>
                         <div class="kpi-label">Token 消费</div>
-                        <div class="kpi-value" id="kpi-tokens" th:text="${totalTokens}" style="font-variant-numeric:tabular-nums">0</div>
+                        <div class="kpi-value is-skeleton" id="kpi-tokens" style="font-variant-numeric:tabular-nums">—</div>
                     </div>
                     <div class="kpi-card">
                         <div class="kpi-icon warn">$</div>
                         <div class="kpi-label">消费额度</div>
-                        <div class="kpi-value" th:text="${'$' + #numbers.formatDecimal(totalCost, 1, 6)}">$0.000000</div>
+                        <div class="kpi-value is-skeleton" id="kpi-cost">—</div>
                     </div>
                     <div class="kpi-card">
                         <div class="kpi-icon accent">⟳</div>
                         <div class="kpi-label">活跃渠道</div>
-                        <div class="kpi-value" th:text="${#lists.size(channels)}">0</div>
+                        <div class="kpi-value is-skeleton" id="kpi-channels">—</div>
                     </div>
                 </div>
             </section>
@@ -86,19 +86,19 @@
                             <div style="display:flex;flex-direction:column;gap:10px">
                                 <div style="display:flex;justify-content:space-between;font-size:13px">
                                     <span>在线</span>
-                                    <strong style="color:var(--success)" th:text="${channels.?[status == 1].size()}">0</strong>
+                                    <strong style="color:var(--success)" id="ch-online">—</strong>
                                 </div>
                                 <div style="display:flex;justify-content:space-between;font-size:13px">
                                     <span>熔断</span>
-                                    <strong style="color:var(--danger)" th:text="${channels.?[status == -1].size()}">0</strong>
+                                    <strong style="color:var(--danger)" id="ch-circuit">—</strong>
                                 </div>
                                 <div style="display:flex;justify-content:space-between;font-size:13px">
                                     <span>试探</span>
-                                    <strong style="color:var(--warn)" th:text="${channels.?[status == 2].size()}">0</strong>
+                                    <strong style="color:var(--warn)" id="ch-probing">—</strong>
                                 </div>
                                 <div style="display:flex;justify-content:space-between;font-size:13px">
                                     <span>禁用</span>
-                                    <strong style="color:var(--muted)" th:text="${channels.?[status == 0].size()}">0</strong>
+                                    <strong style="color:var(--muted)" id="ch-disabled">—</strong>
                                 </div>
                             </div>
                         </div>
@@ -121,27 +121,7 @@
                                 <th class="sort-th" data-sort="rate" style="cursor:pointer">成功率 <span class="sort-arrow">▴</span></th>
                             </tr></thead>
                             <tbody>
-                                <tr th:each="a : ${byChannel}"
-                                    data-sortable
-                                    th:attr="data-channel=${channelNameByGroupKey.get(a.groupKey) ?: '已删除渠道#' + a.groupKey},data-requests=${a.requestCount},data-tokens=${a.totalTokens ?: 0},data-rate=${a.requestCount > 0 && a.successCount != null ? 1.0 * a.successCount / a.requestCount : -1}">
-                                    <td><strong th:text="${channelNameByGroupKey.get(a.groupKey) ?: ('已删除渠道#' + a.groupKey)}">channel</strong></td>
-                                    <td th:text="${#numbers.formatInteger(a.requestCount, 0, 'COMMA')}">0</td>
-                                    <td class="token-col" th:attr="data-raw=${a.totalTokens}" th:text="${a.totalTokens != null ? #numbers.formatInteger(a.totalTokens, 0, 'COMMA') : '-'}">0</td>
-                                    <td class="rate-col" th:attr="data-raw=${a.requestCount > 0 and a.successCount != null ? a.successCount * 1.0 / a.requestCount : '-1'}">
-                                        <span class="badge healthy" th:if="${a.requestCount > 0 and a.successCount != null and (a.successCount * 1.0 / a.requestCount) >= 0.95}">
-                                            <span class="dot"></span>
-                                            <span th:text="${#numbers.formatDecimal(a.successCount * 100.0 / a.requestCount, 1, 1)} + '%'">99%</span>
-                                        </span>
-                                        <span class="badge warning" th:if="${a.requestCount > 0 and a.successCount != null and (a.successCount * 1.0 / a.requestCount) < 0.95}">
-                                            <span class="dot"></span>
-                                            <span th:text="${#numbers.formatDecimal(a.successCount * 100.0 / a.requestCount, 1, 1)} + '%'">90%</span>
-                                        </span>
-                                        <span class="badge disabled" th:if="${a.requestCount == 0 or a.successCount == null}"><span class="dot"></span>—</span>
-                                    </td>
-                                </tr>
-                                <tr th:if="${#lists.isEmpty(byChannel)}">
-                                    <td colspan="4" style="text-align:center;color:var(--muted);padding:24px">暂无数据</td>
-                                </tr>
+                                <tr><td colspan="4" style="text-align:center;color:var(--muted);padding:24px">加载中…</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -163,10 +143,9 @@
 </div>
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
-    const byDay = /*[[${byDay}]]*/ [];
-    const byHour = /*[[${byHour}]]*/ [];
-    const byQuarter = /*[[${byQuarter}]]*/ [];
-    const successRate = /*[[${successRate}]]*/ 0;
+    const dashboardRange = /*[[${range}]]*/ 'today';
+    // 首屏不带数据，全部由 /api/usage-dashboard 异步填充
+    let byDay = [], byHour = [], byQuarter = [], successRate = 0;
 
     /* ===== 渠道用量排行排序 ===== */
     function fmtShortTokens(n) {
@@ -177,19 +156,40 @@
         if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
         return String(v);
     }
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g,
+            c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    /** 渠道排行表：服务端不再预渲染，改由此处按接口数据生成。 */
+    function renderChannelRank(byChannel, nameByKey) {
+        var tbody = document.querySelector('#channelRankTable tbody');
+        if (!tbody) return;
+        if (!byChannel || !byChannel.length) {
+            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:24px">暂无数据</td></tr>';
+            return;
+        }
+        tbody.innerHTML = byChannel.map(function (a) {
+            var name = nameByKey[a.groupKey] || ('已删除渠道#' + a.groupKey);
+            var reqs = a.requestCount || 0;
+            var rate = (reqs > 0 && a.successCount != null) ? a.successCount / reqs : -1;
+            var badge = rate < 0
+                ? '<span class="badge disabled"><span class="dot"></span>—</span>'
+                : '<span class="badge ' + (rate >= 0.95 ? 'healthy' : 'warning') + '"><span class="dot"></span>'
+                    + (rate * 100).toFixed(1) + '%</span>';
+            return '<tr data-sortable data-channel="' + esc(name) + '" data-requests="' + reqs
+                + '" data-tokens="' + (a.totalTokens || 0) + '" data-rate="' + rate + '">'
+                + '<td><strong>' + esc(name) + '</strong></td>'
+                + '<td>' + reqs.toLocaleString() + '</td>'
+                + '<td>' + fmtShortTokens(a.totalTokens) + '</td>'
+                + '<td>' + badge + '</td></tr>';
+        }).join('');
+    }
+
     (function() {
         var tbody = document.querySelector('#channelRankTable tbody');
         if (!tbody) return;
-        // Token 数字格式化
-        tbody.querySelectorAll('td.token-col').forEach(function(td) {
-            var raw = td.getAttribute('data-raw');
-            if (raw) td.textContent = fmtShortTokens(raw);
-        });
-        // 成功率列预格式化
-        tbody.querySelectorAll('td.rate-col').forEach(function(td) {
-            var raw = td.getAttribute('data-raw');
-            if (raw && parseFloat(raw) >= 0) td.textContent = (parseFloat(raw) * 100).toFixed(1) + '%';
-        });
         // 排序
         var headers = document.querySelectorAll('#channelRankTable .sort-th');
         headers.forEach(function(th) {
@@ -218,16 +218,17 @@
         });
     })();
 
-    document.addEventListener('app:ready', () => {
-        // 优先用 15 分钟粒度（实时），无则回退小时，再回退天
+    function shortLabel(key) {
+        if (!key) return '?';
+        if (key.includes(' ')) return key.slice(11, 16); // HH:MM
+        return key.slice(5); // MM-DD
+    }
+
+    /** 趋势图：优先 15 分钟粒度（实时），无则回退小时，再回退天。 */
+    function renderTrendChart() {
         const hasQuarter = byQuarter && byQuarter.length > 0;
         const hasHour = byHour && byHour.length > 0;
         const series = hasQuarter ? byQuarter : (hasHour ? byHour : byDay);
-        function shortLabel(key) {
-            if (!key) return '?';
-            if (key.includes(' ')) return key.slice(11, 16); // HH:MM
-            return key.slice(5); // MM-DD
-        }
         const labels = series.map(d => shortLabel(d.groupKey));
         const counts = series.map(d => d.requestCount || 0);
         const tokens = series.map(d => d.totalTokens || 0);
@@ -236,7 +237,7 @@
 
         const trendTarget = document.querySelector('[data-chart=trend]');
         const trendTitle = document.querySelector('[data-tab-group=trend]').previousElementSibling;
-        function renderTrend(mode) {
+        function draw(mode) {
             const isToken = mode === 'tokens';
             trendTitle.textContent = isToken ? ('Token 消耗 · ' + gran) : ('请求趋势 · ' + gran);
             document.getElementById('trend-secondary-legend').hidden = isToken;
@@ -245,10 +246,15 @@
                 : [{ name: '请求', color: GW.tok('--accent'), points: counts }, { name: '成功', color: GW.tok('--success'), points: successes }],
                 xLabels: labels, area: true, fmtY: GW.fmt });
         }
-        if (labels.length > 0) renderTrend('count');
-        document.querySelectorAll('[data-tab-group=trend] .tab').forEach(tab => tab.addEventListener('click', () => renderTrend(tab.dataset.tab)));
-        document.getElementById('kpi-tokens').textContent = GW.fmtTokens(Number(document.getElementById('kpi-tokens').textContent.replace(/,/g, '')) || 0);
+        if (labels.length > 0) draw('count');
+        document.querySelectorAll('[data-tab-group=trend] .tab').forEach(tab => {
+            if (tab._bound) return;          // 数据刷新时避免重复绑定
+            tab._bound = true;
+            tab.addEventListener('click', () => draw(tab.dataset.tab));
+        });
+    }
 
+    function renderSuccessRing() {
         const rate = (successRate || 0) * 100;
         GW.renderDonut(document.querySelector('[data-chart=success-ring]'), {
             segments: [
@@ -256,7 +262,56 @@
                 { value: Math.max(100 - rate, 0.01), color: GW.tok('--danger') },
             ], centerValue: rate.toFixed(1) + '%', centerLabel: '成功率'
         });
+    }
 
+    function setKpi(id, text) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text;
+        el.classList.remove('is-skeleton');
+    }
+
+    /** 首屏数据：概览页所有指标一次取回。 */
+    async function loadDashboard() {
+        try {
+            const resp = await fetch('/api/usage-dashboard?range=' + encodeURIComponent(dashboardRange),
+                    { cache: 'no-store' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const d = await resp.json();
+
+            byDay = d.byDay || [];
+            byHour = d.byHour || [];
+            byQuarter = d.byQuarter || [];
+            successRate = d.successRate || 0;
+
+            setKpi('kpi-requests', Number(d.totalRequests || 0).toLocaleString());
+            setKpi('kpi-success', ((d.successRate || 0) * 100).toFixed(1) + '%');
+            setKpi('kpi-tokens', GW.fmtTokens(Number(d.totalTokens || 0)));
+            setKpi('kpi-cost', '$' + Number(d.totalCost || 0).toFixed(6));
+            setKpi('kpi-channels', String(d.channelCount || 0));
+
+            const st = d.channelStatus || {};
+            document.getElementById('ch-online').textContent = st.online ?? 0;
+            document.getElementById('ch-circuit').textContent = st.circuit ?? 0;
+            document.getElementById('ch-probing').textContent = st.probing ?? 0;
+            document.getElementById('ch-disabled').textContent = st.disabled ?? 0;
+
+            renderChannelRank(d.byChannel, d.channelNameByGroupKey || {});
+            renderTrendChart();
+            renderSuccessRing();
+        } catch (e) {
+            ['kpi-requests', 'kpi-success', 'kpi-tokens', 'kpi-cost', 'kpi-channels']
+                .forEach(id => setKpi(id, '!'));
+            const tbody = document.querySelector('#channelRankTable tbody');
+            if (tbody) {
+                tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--danger);padding:24px">'
+                    + '加载失败：' + esc(e.message) + '</td></tr>';
+            }
+        }
+    }
+
+    document.addEventListener('app:ready', () => {
+        loadDashboard();
         loadLiveStream();
         GW.poll(loadLiveStream, 10000);
     });
