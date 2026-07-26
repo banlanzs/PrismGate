@@ -35,6 +35,7 @@
                     <button type="button" class="btn btn-ghost btn-sm" onclick="batchSetStatus(1)" style="color:var(--success)">批量启用</button>
                     <button type="button" class="btn btn-ghost btn-sm" onclick="batchSetStatus(0)" style="color:var(--danger)">批量禁用</button>
                     <button type="button" class="btn btn-ghost btn-sm" onclick="batchSetQuota()">批量改配额</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="batchSetRequestQuota()">批量改请求配额</button>
                     <button type="button" class="btn btn-ghost btn-sm" onclick="batchDelete()" style="color:var(--danger)">批量删除</button>
                 </div>
                 <div class="no-pad">
@@ -47,6 +48,8 @@
                                     <th>API Key</th>
                                     <th>配额</th>
                                     <th>已用</th>
+                                    <th>请求配额</th>
+                                    <th>已用请求</th>
                                     <th>已消费</th>
                                     <th>状态</th>
                                     <th></th>
@@ -69,6 +72,13 @@
                                     <td style="font-family:var(--font-mono);font-size:13px" class="token-num"
                                         th:attr="data-raw=${u.usedToken != null ? u.usedToken : 0}"
                                         th:text="${u.usedToken != null ? u.usedToken : 0}">0</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px"
+                                        th:classappend="${u.quotaRequests != null and u.quotaRequests > 0} ? ' token-num' : ''"
+                                        th:attr="data-raw=${u.quotaRequests != null and u.quotaRequests > 0 ? u.quotaRequests : null}"
+                                        th:text="${u.quotaRequests == null or u.quotaRequests <= 0 ? '无限' : u.quotaRequests}">0</td>
+                                    <td style="font-family:var(--font-mono);font-size:13px" class="token-num"
+                                        th:attr="data-raw=${u.usedRequests != null ? u.usedRequests : 0}"
+                                        th:text="${u.usedRequests != null ? u.usedRequests : 0}">0</td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${'$' + #numbers.formatDecimal(userCostMap.get(u.id) ?: 0, 1, 6)}">$0.000000</td>
                                     <td>
                                         <span class="badge healthy" th:if="${u.status == 1}"><span class="dot"></span>启用</span>
@@ -84,6 +94,7 @@
                                         <button type="button" class="btn btn-ghost btn-sm"
                                                 th:data-id="${u.id}" th:data-username="${u.username}"
                                                 th:data-quota="${u.quotaToken}" th:data-status="${u.status}" th:data-channel-ids="${u.allowedChannelIds}" th:data-models="${u.allowedModels}"
+                                                th:data-quota-requests="${u.quotaRequests}" th:data-used-requests="${u.usedRequests}"
                                                 onclick="openEditUser(this)">编辑</button>
                                         <form th:action="@{/users/{id}/delete(id=${u.id})}" method="get" style="display:inline"
                                               onsubmit="return confirm('确定删除此用户？')">
@@ -92,7 +103,7 @@
                                     </td>
                                 </tr>
                                 <tr th:if="${#lists.isEmpty(users)}">
-                                    <td colspan="8" style="text-align:center;color:var(--muted);padding:32px">暂无用户</td>
+                                    <td colspan="10" style="text-align:center;color:var(--muted);padding:32px">暂无用户</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -158,9 +169,23 @@
                                         <input type="checkbox" id="createUnlimitedQuota"
                                                onchange="toggleUnlimitedQuota('create')"
                                                style="width:16px;height:16px;accent-color:var(--accent)">
-                                        无限额度
+                                        无限 Token
                                     </label>
                                 </div>
+                                <div class="form-field">
+                                    <label>请求配额 (次)</label>
+                                    <input type="number" name="quotaRequests" id="createQuotaRequests"
+                                           value="0" min="1" max="1000000000">
+                                    <div class="help">0 = 不限次数；1 ~ 1,000,000,000 次</div>
+                                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500">
+                                        <input type="checkbox" id="createUnlimitedRequests"
+                                               onchange="toggleUnlimitedRequests('create')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        无限次数
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="grid-2">
                                 <div class="form-field">
                                     <label>状态</label>
                                     <select name="status">
@@ -213,9 +238,23 @@
                                         <input type="checkbox" id="editUnlimitedQuota"
                                                onchange="toggleUnlimitedQuota('edit')"
                                                style="width:16px;height:16px;accent-color:var(--accent)">
-                                        无限额度
+                                        无限 Token
                                     </label>
                                 </div>
+                                <div class="form-field">
+                                    <label>请求配额 (次)</label>
+                                    <input type="number" name="quotaRequests" id="editQuotaRequests"
+                                           min="1" max="1000000000">
+                                    <div class="help">0 = 不限次数；1 ~ 1,000,000,000 次</div>
+                                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500">
+                                        <input type="checkbox" id="editUnlimitedRequests"
+                                               onchange="toggleUnlimitedRequests('edit')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        无限次数
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="grid-2">
                                 <div class="form-field">
                                     <label>状态</label>
                                     <select name="status" id="editUserStatus">
@@ -223,7 +262,6 @@
                                         <option value="0">禁用</option>
                                     </select>
                                 </div>
-                            </div>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-ghost" data-toggle="close">取消</button>
@@ -253,9 +291,27 @@
         }
     }
 
+    function toggleUnlimitedRequests(mode) {
+        const input = document.getElementById(mode + 'QuotaRequests');
+        const unlimited = document.getElementById(mode + 'UnlimitedRequests').checked;
+        if (unlimited) {
+            input.dataset.previousValue = input.value || '1000';
+            input.value = '0';
+            input.readOnly = true;
+            input.removeAttribute('min');
+        } else {
+            input.value = input.dataset.previousValue || '1000';
+            input.readOnly = false;
+            input.min = '1';
+        }
+    }
+
     function prepareQuota(mode) {
         if (document.getElementById(mode + 'UnlimitedQuota').checked) {
             document.getElementById(mode + 'QuotaToken').value = '0';
+        }
+        if (document.getElementById(mode + 'UnlimitedRequests').checked) {
+            document.getElementById(mode + 'QuotaRequests').value = '0';
         }
     }
 
@@ -307,12 +363,13 @@
         document.querySelectorAll('.user-check').forEach(cb => { cb.checked = checked; });
         updateBatchBar();
     }
-    async function batchOp(action, statusValue, quotaValue) {
+    async function batchOp(action, statusValue, quotaValue, quotaRequestsValue) {
         const ids = checkedIds();
         if (!ids.length) return;
         const body = { action, ids };
         if (statusValue != null) body.statusValue = statusValue;
         if (quotaValue != null) body.quotaValue = quotaValue;
+        if (quotaRequestsValue != null) body.quotaRequestsValue = quotaRequestsValue;
         const resp = await fetch('/api/users/batch', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
@@ -334,8 +391,16 @@
         if (v == null || v === '') return;
         const num = Number(v);
         if (!Number.isFinite(num) || num < 0) { alert('请输入有效数字'); return; }
-        if (!confirm('确定将 ' + checkedIds().length + ' 个用户的配额设为 ' + num.toLocaleString() + '？')) return;
+        if (!confirm('确定将 ' + checkedIds().length + ' 个用户的 Token 配额设为 ' + num.toLocaleString() + '？')) return;
         batchOp('setQuota', null, num);
+    }
+    function batchSetRequestQuota() {
+        const v = prompt('请输入新请求配额（次数）：');
+        if (v == null || v === '') return;
+        const num = Number(v);
+        if (!Number.isFinite(num) || num < 0) { alert('请输入有效数字'); return; }
+        if (!confirm('确定将 ' + checkedIds().length + ' 个用户的请求配额设为 ' + num.toLocaleString() + '？')) return;
+        batchOp('setRequestQuota', null, null, num);
     }
 
     /* ===== 分页 ===== */
@@ -367,6 +432,7 @@
 
     function openEditUser(button) {
         const quota = Number(button.dataset.quota || 0);
+        const qr = Number(button.dataset.quotaRequests || 0);
         // 仅保留当前仍存在渠道 / 模型上的勾选，避免已删渠道残留显示为已选
         const liveChannelIds = new Set((scopeChannels || []).map(item => String(typeof item === 'object' ? item.id : item)));
         const liveModels = new Set((scopeModels || []).map(item => String(typeof item === 'object' ? (item.id || item.name || item) : item)));
@@ -385,6 +451,14 @@
         quotaInput.readOnly = quota <= 0;
         if (quota <= 0) quotaInput.removeAttribute('min');
         else quotaInput.min = '1';
+        const qrInput = document.getElementById('editQuotaRequests');
+        const qrUnlimited = document.getElementById('editUnlimitedRequests');
+        qrUnlimited.checked = qr <= 0;
+        qrInput.value = qr <= 0 ? '0' : String(qr);
+        qrInput.dataset.previousValue = qr > 0 ? String(qr) : '1000';
+        qrInput.readOnly = qr <= 0;
+        if (qr <= 0) qrInput.removeAttribute('min');
+        else qrInput.min = '1';
         GW.openOverlay('#edit-user-modal');
     }
 </script>

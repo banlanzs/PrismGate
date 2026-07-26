@@ -145,7 +145,7 @@ public class ChatService {
         if (!concurrencyGuard.tryAcquire(clientIp)) return concurrencyGuard.exceeded();
         long startNano = System.nanoTime();
         beginRouteMetrics();
-        return checkRateAndQuota(userId, clientIp).then(
+        return checkRateAndQuota(userId, clientIp).doOnSuccess(v -> recordRequestQuotaUsage(userId)).then(
                 parseModelAndList(request, userId, false)
                         .flatMap(candidates -> buildCtx(candidates.get(0), request)
                                 .flatMap(seedCtx -> {
@@ -190,7 +190,7 @@ public class ChatService {
                                                     String logSource) {
         long startNano = System.nanoTime();
         beginRouteMetrics();
-        return checkRateAndQuota(userId, clientIp).then(
+        return checkRateAndQuota(userId, clientIp).doOnSuccess(v -> recordRequestQuotaUsage(userId)).then(
                 channelService.selectByChannel(channelId, request.gatewayModel())
                         .flatMap(selected -> buildCtx(selected, request)
                                 .flatMap(seedCtx -> {
@@ -357,7 +357,7 @@ public class ChatService {
         if (!concurrencyGuard.tryAcquire(clientIp)) return Flux.error(concurrencyGuard.exceededException());
         long startNano = System.nanoTime();
         beginRouteMetrics();
-        return checkRateAndQuota(userId, clientIp).thenMany(
+        return checkRateAndQuota(userId, clientIp).doOnSuccess(v -> recordRequestQuotaUsage(userId)).thenMany(
                 parseModelAndList(request, userId, true)
                         .flatMapMany(candidates -> buildCtx(candidates.get(0), request)
                                 .flatMapMany(seedCtx -> {
@@ -402,7 +402,7 @@ public class ChatService {
                                                                   Long channelId, String logSource) {
         long startNano = System.nanoTime();
         beginRouteMetrics();
-        return checkRateAndQuota(userId, clientIp).thenMany(
+        return checkRateAndQuota(userId, clientIp).doOnSuccess(v -> recordRequestQuotaUsage(userId)).thenMany(
                 channelService.selectByChannel(channelId, request.gatewayModel())
                         .flatMapMany(selected -> buildCtx(selected, request)
                                 .flatMapMany(seedCtx -> {
@@ -808,7 +808,7 @@ public class ChatService {
         return "unknown";
     }
 
-    /** 前置校验: 用户限流 + IP 限流 + 配额, 任一不过抛 GatewayException (429). */
+    /** 前置校验: 用户限流 + IP 限流 + Token 配额 + 请求次数配额, 任一不过抛 GatewayException (429). */
     private Mono<Void> checkRateAndQuota(Long userId, String clientIp) {
         return rateLimiter.allow(userId)
                 .flatMap(allowed -> allowed
@@ -820,9 +820,13 @@ public class ChatService {
                         : Mono.error(new GatewayException(429, "invalid_request_error",
                                 "ip_rate_limit_exceeded", "IP rate limit exceeded, retry later")))
                 .flatMap(within -> within
+                        ? quotaService.hasRequestQuota(userId)
+                        : Mono.error(new GatewayException(429, "insufficient_quota",
+                                "insufficient_quota", "token quota exceeded")))
+                .flatMap(within -> within
                         ? Mono.<Void>empty()
                         : Mono.error(new GatewayException(429, "insufficient_quota",
-                                "insufficient_quota", "token quota exceeded")));
+                                "insufficient_quota", "request quota exceeded")));
     }
 
     /** 计费成功后累加用户已用 token (扣配额). usage 为空或无 token 时跳过. */
@@ -830,6 +834,11 @@ public class ChatService {
         if (usage != null && usage.getTotalTokens() != null && usage.getTotalTokens() > 0) {
             quotaService.addUsedTokens(userId, usage.getTotalTokens());
         }
+    }
+
+    /** 请求计数 +1（fire-and-forget，不计入 token 用量）。 */
+    private void recordRequestQuotaUsage(Long userId) {
+        quotaService.addUsedRequest(userId);
     }
 
     /**

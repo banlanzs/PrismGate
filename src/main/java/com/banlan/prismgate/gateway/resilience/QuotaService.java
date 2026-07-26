@@ -57,4 +57,33 @@ public class QuotaService {
                 .onErrorComplete()
                 .subscribe();
     }
+
+    /** 是否仍有请求次数配额。quota&lt;=0 不限额。 */
+    public Mono<Boolean> hasRequestQuota(Long userId) {
+        if (userId == null) {
+            return Mono.just(true);
+        }
+        return Mono.fromCallable(() -> {
+                    AppUser user = appUserMapper.selectById(userId);
+                    if (user == null || user.getQuotaRequests() == null || user.getQuotaRequests() <= 0) {
+                        return true; // 不限额 / 无此用户
+                    }
+                    long used = user.getUsedRequests() == null ? 0 : user.getUsedRequests();
+                    return used < user.getQuotaRequests();
+                })
+                .subscribeOn(Schedulers.boundedElastic())
+                .onErrorReturn(true);
+    }
+
+    /** 累加请求计数（原子 SQL，每次 +1，fire-and-forget）。 */
+    public void addUsedRequest(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        Mono.fromRunnable(() -> appUserMapper.addUsedRequest(userId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .doOnError(e -> log.warn("addUsedRequest failed for userId={}: {}", userId, e.toString()))
+                .onErrorComplete()
+                .subscribe();
+    }
 }

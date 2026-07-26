@@ -95,6 +95,7 @@ class ChatServiceStreamTest {
 
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
@@ -163,6 +164,7 @@ class ChatServiceStreamTest {
 
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
@@ -251,6 +253,7 @@ class ChatServiceStreamTest {
 
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
@@ -319,6 +322,7 @@ class ChatServiceStreamTest {
 
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         CountingObjectMapper mapper = new CountingObjectMapper();
         ChatService chatService = new ChatService(
                 channelService,
@@ -387,6 +391,7 @@ class ChatServiceStreamTest {
 
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         WebClient defaultClient = WebClient.builder()
                 .clientConnector((method, uri, callback) -> Mono.error(
                         new IllegalStateException("default webClient should not be used for streaming")))
@@ -453,6 +458,7 @@ class ChatServiceStreamTest {
 
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
@@ -515,6 +521,7 @@ class ChatServiceStreamTest {
 
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder().build(),
@@ -591,6 +598,7 @@ class ChatServiceStreamTest {
 
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         ChatService chatService = new ChatService(
                 channelService,
                 WebClient.builder()

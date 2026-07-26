@@ -71,7 +71,7 @@ public class ImageService {
         } catch (GatewayException e) {
             return Mono.error(e);
         }
-        return checkRateAndQuota(userId, clientIp)
+        return checkRateAndQuota(userId, clientIp).doOnSuccess(v -> recordRequestQuotaUsage(userId))
                 .then(channelService.listImageCandidates(req.gatewayModel(), userId))
                 .flatMap(candidates -> tryCandidates(candidates, req, userId, userAgent, clientIp,
                         clientHeaders, "proxy", false));
@@ -300,9 +300,18 @@ public class ImageService {
                         : Mono.error(new GatewayException(429, "invalid_request_error",
                                 "ip_rate_limit_exceeded", "IP rate limit exceeded, retry later")))
                 .flatMap(within -> within
+                        ? quotaService.hasRequestQuota(userId)
+                        : Mono.error(new GatewayException(429, "insufficient_quota",
+                                "insufficient_quota", "token quota exceeded")))
+                .flatMap(within -> within
                         ? Mono.<Void>empty()
                         : Mono.error(new GatewayException(429, "insufficient_quota",
-                                "insufficient_quota", "token quota exceeded")));
+                                "insufficient_quota", "request quota exceeded")));
+    }
+
+    /** 请求计数 +1（fire-and-forget）。 */
+    private void recordRequestQuotaUsage(Long userId) {
+        quotaService.addUsedRequest(userId);
     }
 
     private UsageLog buildSeedLog(Long userId, Channel channel, ChannelKey key,

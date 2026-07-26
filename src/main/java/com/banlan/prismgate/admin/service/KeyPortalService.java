@@ -80,6 +80,11 @@ public class KeyPortalService {
         boolean unlimited = quota <= 0;
         long remaining = unlimited ? -1L : Math.max(0L, quota - used);
 
+        long requestQuota = user.getQuotaRequests() == null ? 0L : user.getQuotaRequests();
+        long requestUsed = user.getUsedRequests() == null ? 0L : user.getUsedRequests();
+        boolean requestUnlimited = requestQuota <= 0;
+        long requestRemaining = requestUnlimited ? -1L : Math.max(0L, requestQuota - requestUsed);
+
         String hint = null;
         if (requestCount == 0 && used > 0) {
             if (allLogCount == 0) {
@@ -111,6 +116,10 @@ public class KeyPortalService {
         body.put("usedToken", used);
         body.put("remainingToken", remaining);
         body.put("unlimited", unlimited);
+        body.put("quotaRequests", requestUnlimited ? 0L : requestQuota);
+        body.put("usedRequests", requestUsed);
+        body.put("remainingRequests", requestRemaining);
+        body.put("unlimitedRequests", requestUnlimited);
         body.put("allLogCount", allLogCount);
         body.put("statsSource", "usage_log");
         body.put("balanceSource", "app_user.used_token");

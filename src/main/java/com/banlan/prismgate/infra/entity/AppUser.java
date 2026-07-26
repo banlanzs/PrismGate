@@ -19,6 +19,8 @@ public class AppUser {
     private String apiKey;
     private Long quotaToken;
     private Long usedToken;
+    private Long quotaRequests;
+    private Long usedRequests;
     private Integer status;        // 1=启用 0=禁用
     /** JSON arrays; blank means unrestricted. */
     private String allowedChannelIds;

@@ -86,6 +86,7 @@
           <div class="portal-stat"><div class="label">近 1 分钟 TPM</div><div class="value" id="stat-tpm">-</div></div>
           <div class="portal-stat"><div class="label">区间平均 RPM / TPM</div><div class="value" id="stat-avg">-</div></div>
           <div class="portal-stat wide"><div class="label">Key 余额（累计）</div><div class="value" id="stat-balance">-</div><div class="sub" id="stat-balance-sub"></div></div>
+          <div class="portal-stat wide"><div class="label">请求次数余额（累计）</div><div class="value" id="stat-request-balance">-</div><div class="sub" id="stat-request-balance-sub"></div></div>
         </div>
       </div>
 
@@ -239,6 +240,22 @@
       }
       document.getElementById('stat-balance-sub').textContent =
         '累计字段 app_user.used_token；与上方区间日志 Token 可能不一致';
+
+      if (data.unlimitedRequests) {
+        document.getElementById('stat-request-balance').textContent =
+          '不限次数 · 已用 ' + compact(data.usedRequests) + ' 次';
+        document.getElementById('stat-request-balance').title =
+          '已用 ' + full(data.usedRequests) + ' 次';
+      } else {
+        document.getElementById('stat-request-balance').textContent =
+          '剩余 ' + compact(data.remainingRequests) + ' / 总额 ' + compact(data.quotaRequests) +
+          ' · 已用 ' + compact(data.usedRequests);
+        document.getElementById('stat-request-balance').title =
+          '剩余 ' + full(data.remainingRequests) + ' / 总额 ' + full(data.quotaRequests) +
+          ' · 已用 ' + full(data.usedRequests);
+      }
+      document.getElementById('stat-request-balance-sub').textContent =
+        '累计字段 app_user.used_requests；请求配额独立于 Token 配额';
 
       resultEl.classList.add('show');
     } catch (err) {

@@ -176,6 +176,7 @@ class ChatServiceRequestParsingTest {
         when(rateLimiter.allowIp(anyString())).thenReturn(Mono.just(true));
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(42L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -240,6 +241,7 @@ class ChatServiceRequestParsingTest {
         when(rateLimiter.allowIp(anyString())).thenReturn(Mono.just(true));
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(1L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());

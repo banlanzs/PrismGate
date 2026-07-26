@@ -114,6 +114,7 @@ class ChatServiceCancellationTest {
         when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
+        when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
         chatServiceLogService = mock(LogService.class);
         when(chatServiceLogService.logStart(any(UsageLog.class))).thenReturn(Mono.just(logId));
         when(chatServiceLogService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
