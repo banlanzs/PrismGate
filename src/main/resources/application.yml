@@ -1,5 +1,11 @@
 server:
   port: 8080
+  # WebFlux 响应式会话：正确前缀是 server.reactive.session（不是 spring.webflux.session，后者会被静默忽略回落 30m 默认）
+  reactive:
+    session:
+      timeout: 24h        # 服务端会话空闲超时（默认 30m）；内存态 session，容器重启会全部失效需重新登录
+      cookie:
+        max-age: 24h      # SESSION cookie 存活时间，与 timeout 对齐；否则关闭浏览器即丢失
 
 spring:
   application:
@@ -29,12 +35,6 @@ spring:
       host: localhost
       port: 6379
       timeout: 2000ms
-  # Thymeleaf（原本错缩进为 springdoc 子键导致未生效，已提回 spring 顶层）
-  webflux:
-    session:
-      timeout: 24h        # 服务端会话空闲超时（默认 30m）
-      cookie:
-        max-age: 24h       # SESSION cookie 存活时间，与 timeout 对齐；否则浏览器关闭即丢失
   thymeleaf:
     prefix: classpath:/templates/
     suffix: .html
