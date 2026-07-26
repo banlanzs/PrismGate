@@ -32,7 +32,9 @@ spring:
   # Thymeleaf（原本错缩进为 springdoc 子键导致未生效，已提回 spring 顶层）
   webflux:
     session:
-      timeout: 24h        # 控制台登录会话空闲超时（默认 30m，改为 24h）
+      timeout: 24h        # 服务端会话空闲超时（默认 30m）
+      cookie:
+        max-age: 24h       # SESSION cookie 存活时间，与 timeout 对齐；否则浏览器关闭即丢失
   thymeleaf:
     prefix: classpath:/templates/
     suffix: .html
