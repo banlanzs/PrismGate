@@ -548,19 +548,95 @@
     }
     row.append(content);
 
-    if (message.role === 'assistant' && !message.pending && messageIndex != null) {
+    if (!message.pending && messageIndex != null
+        && (message.role === 'user' || message.role === 'assistant')) {
       const actions = document.createElement('div');
       actions.className = 'playground-message-actions';
-      const retryBtn = document.createElement('button');
-      retryBtn.type = 'button';
-      retryBtn.className = 'btn btn-ghost btn-sm playground-msg-retry';
-      retryBtn.textContent = '重试';
-      retryBtn.disabled = state.pending;
-      retryBtn.dataset.messageIndex = String(messageIndex);
-      actions.appendChild(retryBtn);
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn btn-ghost btn-sm playground-msg-copy';
+      copyBtn.textContent = '复制';
+      copyBtn.title = '复制 Markdown';
+      copyBtn.dataset.messageIndex = String(messageIndex);
+      actions.appendChild(copyBtn);
+      if (message.role === 'assistant') {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-ghost btn-sm playground-msg-retry';
+        retryBtn.textContent = '重试';
+        retryBtn.disabled = state.pending;
+        retryBtn.dataset.messageIndex = String(messageIndex);
+        actions.appendChild(retryBtn);
+      }
       row.append(actions);
     }
     return row;
+  }
+
+  function markdownFromMessage(message) {
+    if (!message) return '';
+    const parts = [];
+    if (typeof message.content === 'string' && message.content) {
+      parts.push(message.content);
+    }
+    if (Array.isArray(message.images) && message.images.length) {
+      message.images.forEach(img => {
+        if (img.url) {
+          parts.push('![](' + img.url + ')');
+        } else if (img.b64_json) {
+          parts.push('![image](data:image/png;base64,' + img.b64_json + ')');
+        }
+        if (img.revised_prompt) parts.push(img.revised_prompt);
+      });
+    }
+    return parts.join('\n\n');
+  }
+
+  function copyMessageMarkdown(messageIndex, btn) {
+    const message = state.messages[messageIndex];
+    const text = markdownFromMessage(message);
+    if (!text) {
+      if (window.GW && typeof window.GW.toast === 'function') window.GW.toast('无可复制内容');
+      return;
+    }
+    const done = () => {
+      if (btn) {
+        const prev = btn.textContent;
+        btn.textContent = '已复制';
+        btn.classList.add('is-copied');
+        setTimeout(() => {
+          btn.textContent = prev;
+          btn.classList.remove('is-copied');
+        }, 1200);
+      }
+      if (window.GW && typeof window.GW.toast === 'function') window.GW.toast('已复制 Markdown');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+
+  function fallbackCopy(text, onOk) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) {
+        if (onOk) onOk();
+      } else if (window.GW && typeof window.GW.toast === 'function') {
+        window.GW.toast('复制失败');
+      }
+    } catch (_) {
+      if (window.GW && typeof window.GW.toast === 'function') window.GW.toast('复制失败');
+    }
   }
 
   function render() {
@@ -909,6 +985,12 @@
   messages.addEventListener('click', event => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    const copyBtn = target.closest('.playground-msg-copy');
+    if (copyBtn) {
+      const idx = Number(copyBtn.dataset.messageIndex);
+      if (!Number.isNaN(idx)) copyMessageMarkdown(idx, copyBtn);
+      return;
+    }
     const msgBtn = target.closest('.playground-msg-retry');
     if (msgBtn) {
       const idx = Number(msgBtn.dataset.messageIndex);

@@ -64,6 +64,12 @@
             </form>
         </div>
     </div>
+    <button class="sidebar-toggle" id="sidebarToggleBtn" type="button" title="折叠侧边栏" aria-label="折叠侧边栏" aria-expanded="true">
+        <span id="sidebarToggleIcon" aria-hidden="true">
+            <svg data-sidebar-icon="collapse" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            <svg data-sidebar-icon="expand" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M9 18l6-6-6-6"/></svg>
+        </span>
+    </button>
 </aside>
 
 <!-- ═══ Topbar fragment ═══ -->
@@ -75,12 +81,6 @@
         <span>网关控制台</span><span class="bc-sep">/</span><span th:text="${breadcrumb}">页面</span>
     </div>
     <div class="topbar-actions">
-        <button class="sidebar-toggle" id="sidebarToggleBtn" title="折叠侧边栏" aria-label="折叠侧边栏" aria-expanded="true">
-            <span id="sidebarToggleIcon" aria-hidden="true">
-                <svg data-sidebar-icon="collapse" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
-                <svg data-sidebar-icon="expand" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M9 18l6-6-6-6"/></svg>
-            </span>
-        </button>
         <span class="badge healthy"><span class="dot"></span>实时</span>
         <button class="btn btn-ghost btn-sm" data-toggle="theme" title="切换主题" aria-label="切换主题">
             <span id="theme-icon" aria-hidden="true">

@@ -189,8 +189,14 @@ input, select, textarea { font: inherit; color: inherit; }
   border-right: 1px solid var(--border);
   display: flex; flex-direction: column;
   z-index: 200;
-  overflow-y: auto;
+  /* 折叠按钮半压在右缘外侧，侧栏本身不能裁剪 overflow */
+  overflow: visible;
   transition: width var(--motion-base) var(--ease-standard);
+}
+.sidebar nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 .sidebar-brand {
   margin: 8px 8px 0;
@@ -384,18 +390,27 @@ input, select, textarea { font: inherit; color: inherit; }
   z-index: 999;
   pointer-events: none;
 }
-/* sidebar toggle button */
+/* sidebar toggle: docked to sidebar's right edge */
 .sidebar-toggle {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translate(50%, -50%);
+  z-index: 220;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px; height: 32px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: transparent;
+  border-radius: 999px;
+  background: var(--surface);
   color: var(--muted);
   cursor: pointer;
-  font-size: 13px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  /* 盖过侧栏右边框与主区内容，避免三角被分隔线裁切 */
+  isolation: isolate;
   transition: background var(--motion-fast) var(--ease-standard),
               color var(--motion-fast) var(--ease-standard),
               border-color var(--motion-fast) var(--ease-standard),
@@ -1917,6 +1932,10 @@ body.sidebar-mobile-open { overflow: hidden; }
   gap: 10px;
   color: var(--muted);
 }
+/* display:grid 会盖掉 UA 的 [hidden]{display:none}，有消息时必须强制隐藏 */
+.playground-empty[hidden] {
+  display: none !important;
+}
 .playground-empty strong {
   color: var(--fg);
   font-size: var(--text-sm);
@@ -2093,17 +2112,23 @@ body.sidebar-mobile-open { overflow: hidden; }
   display: flex;
   gap: 6px;
   margin-top: 4px;
-}
-.playground-message.assistant .playground-message-actions {
   opacity: 0.55;
   transition: opacity var(--motion-fast) var(--ease-standard);
 }
-.playground-message.assistant:hover .playground-message-actions {
+.playground-message.user .playground-message-actions {
+  justify-content: flex-end;
+}
+.playground-message:hover .playground-message-actions,
+.playground-message:focus-within .playground-message-actions {
   opacity: 1;
 }
-.playground-msg-retry {
+.playground-msg-retry,
+.playground-msg-copy {
   font-size: 12px;
   padding: 2px 8px;
+}
+.playground-msg-copy.is-copied {
+  color: var(--success);
 }
 .playground-image-gallery {
   display: flex;
