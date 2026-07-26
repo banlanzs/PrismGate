@@ -27,6 +27,10 @@ public class LogCleanupScheduler {
     private static final int MAX_REQUEST_LOG_RETENTION_DAYS = 30;
     private static final String CLEAR_INTERVAL_KEY = "request_log_clear_interval_days";
     private static final String LAST_CLEARED_AT_KEY = "request_log_last_cleared_at";
+    /** 单条 DELETE 的行数上限：避免积压时一次删掉百万行造成长事务锁表、撑爆 undo/binlog。 */
+    private static final int DELETE_BATCH_SIZE = 2000;
+    /** 单轮最多删几批；没删完留给下一次调度（60s 后），保证清理任务本身不长时间占用连接。 */
+    private static final int MAX_BATCHES_PER_RUN = 50;
 
     private final UsageLogMapper usageLogMapper;
     private final DebugLogMapper debugLogMapper;
@@ -72,18 +76,11 @@ public class LogCleanupScheduler {
     /** 启动时清理僵尸日志: 网关重启/崩溃时未完成的 status=2 记录标记为失败. */
     void cleanupZombieUsageLogs() {
         LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5);
-        var zombies = usageLogMapper.selectList(
-                new LambdaQueryWrapper<UsageLog>()
-                        .eq(UsageLog::getStatus, 2)
-                        .lt(UsageLog::getCreatedAt, cutoff));
-        if (zombies.isEmpty()) return;
-        for (UsageLog z : zombies) {
-            z.setStatus(0);
-            z.setStatusCode(503);
-            z.setMessage("gateway restart: request was not completed");
-            usageLogMapper.updateById(z);
+        int updated = usageLogMapper.markZombiesFailed(
+                cutoff, "gateway restart: request was not completed");
+        if (updated > 0) {
+            log.info("启动时清理僵尸处理中日志 {} 条 (status=2 → 503)", updated);
         }
-        log.info("启动时清理僵尸处理中日志 {} 条 (status=2 → 503)", zombies.size());
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
@@ -98,11 +95,26 @@ public class LogCleanupScheduler {
     private void cleanupExpiredUsageLogs() {
         LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC)
                 .minusDays(MAX_REQUEST_LOG_RETENTION_DAYS);
-        int deleted = usageLogMapper.delete(
-                new LambdaQueryWrapper<UsageLog>().lt(UsageLog::getCreatedAt, cutoff));
+        int deleted = deleteInBatches(() -> new LambdaQueryWrapper<UsageLog>()
+                .lt(UsageLog::getCreatedAt, cutoff)
+                .last("LIMIT " + DELETE_BATCH_SIZE));
         if (deleted > 0) {
             log.info("清理 30 天前过期请求日志 {} 条", deleted);
         }
+    }
+
+    /**
+     * 分批删除直到删不动或达到单轮上限。剩余部分交给下一次调度，
+     * 用多个短事务替代一个大事务，避免锁表与复制延迟。
+     */
+    private int deleteInBatches(java.util.function.Supplier<LambdaQueryWrapper<UsageLog>> wrapper) {
+        int total = 0;
+        for (int i = 0; i < MAX_BATCHES_PER_RUN; i++) {
+            int deleted = usageLogMapper.delete(wrapper.get());
+            total += deleted;
+            if (deleted < DELETE_BATCH_SIZE) break;
+        }
+        return total;
     }
 
     private void cleanupUsageLogsByInterval() {
@@ -124,7 +136,9 @@ public class LogCleanupScheduler {
         }
         if (lastCleared.plusDays(intervalDays).isAfter(now)) return;
 
-        int deleted = usageLogMapper.delete(null);
+        // 同样分批：全表清空若一次提交，表大时会长时间锁住写入
+        int deleted = deleteInBatches(() -> new LambdaQueryWrapper<UsageLog>()
+                .last("LIMIT " + DELETE_BATCH_SIZE));
         markUsageLogsCleared(now);
         log.info("按 {} 天周期清理全部请求日志 {} 条", intervalDays, deleted);
     }
@@ -139,8 +153,15 @@ public class LogCleanupScheduler {
                 com.banlan.prismgate.core.service.DebugLogPolicy.RETENTION_MINUTES_KEY, 30);
         if (minutes <= 0) return;
         LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(minutes);
-        int deleted = debugLogMapper.delete(
-                new LambdaQueryWrapper<DebugLog>().lt(DebugLog::getCreatedAt, cutoff));
+        // debug_log 单条体积大（含完整请求/响应体），更要避免一次删太多撑爆 undo
+        int deleted = 0;
+        for (int i = 0; i < MAX_BATCHES_PER_RUN; i++) {
+            int n = debugLogMapper.delete(new LambdaQueryWrapper<DebugLog>()
+                    .lt(DebugLog::getCreatedAt, cutoff)
+                    .last("LIMIT " + DELETE_BATCH_SIZE));
+            deleted += n;
+            if (n < DELETE_BATCH_SIZE) break;
+        }
         if (deleted > 0) {
             log.info("清理 {} 分钟前过期调试日志 {} 条", minutes, deleted);
         }

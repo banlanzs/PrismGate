@@ -23,6 +23,22 @@ import static org.mockito.Mockito.when;
 class LogCleanupSchedulerTest {
 
     @Test
+    void zombieCleanup_usesSingleUpdateInsteadOfPerRowWrites() {
+        UsageLogMapper usageLogMapper = mock(UsageLogMapper.class);
+        when(usageLogMapper.markZombiesFailed(any(), anyString())).thenReturn(3);
+        LogCleanupScheduler scheduler = new LogCleanupScheduler(
+                usageLogMapper, mock(DebugLogMapper.class), mock(SettingService.class));
+
+        scheduler.cleanupZombieUsageLogs();
+
+        // 一条 UPDATE 搞定；不得再 selectList 出来逐条 updateById（崩溃后残留多时会 N+1）
+        verify(usageLogMapper, times(1)).markZombiesFailed(any(), anyString());
+        verify(usageLogMapper, never()).selectList(any());
+        verify(usageLogMapper, never())
+                .updateById(any(com.banlan.prismgate.infra.entity.UsageLog.class));
+    }
+
+    @Test
     void startup_removesExpiredDebugLogsWhenCollectionIsEnabled() {
         DebugLogMapper debugLogMapper = mock(DebugLogMapper.class);
         SettingService settingService = mock(SettingService.class);
@@ -93,7 +109,9 @@ class LogCleanupSchedulerTest {
 
         scheduler.cleanupOldLogs();
 
-        verify(usageLogMapper).delete(isNull());
+        // 周期到期：过期清理 + 全量清空各一批（删除已改为分批 LIMIT，不再传 null wrapper）
+        verify(usageLogMapper, times(2)).delete(any());
+        verify(usageLogMapper, never()).delete(isNull());
         verify(settingService).set(eq("request_log_last_cleared_at"), anyString());
     }
 
@@ -108,7 +126,8 @@ class LogCleanupSchedulerTest {
 
         scheduler.cleanupOldLogs();
 
-        verify(usageLogMapper, never()).delete(isNull());
+        // 首次初始化周期：只做过期清理，不全量清空
+        verify(usageLogMapper, times(1)).delete(any());
         verify(settingService).set(eq("request_log_last_cleared_at"), anyString());
     }
 

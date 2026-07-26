@@ -8,6 +8,7 @@ import com.banlan.prismgate.infra.entity.UsageLog;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -225,4 +226,12 @@ public interface UsageLogMapper extends BaseMapper<UsageLog> {
             "<if test='since != null'> AND created_at &gt;= #{since}</if>" +
             "</script>")
     UsageLogSummary summarizeForUser(@Param("userId") Long userId, @Param("since") LocalDateTime since);
+
+    /**
+     * 僵尸日志（网关重启时残留的 status=2）一次性标记为失败。
+     * 原先是 select 全部再逐条 updateById，崩溃后残留多时会退化成 N+1。
+     */
+    @Update("UPDATE usage_log SET status = 0, status_code = 503, message = #{message} "
+            + "WHERE status = 2 AND created_at < #{cutoff}")
+    int markZombiesFailed(@Param("cutoff") LocalDateTime cutoff, @Param("message") String message);
 }
