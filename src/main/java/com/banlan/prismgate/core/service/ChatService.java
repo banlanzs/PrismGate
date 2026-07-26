@@ -614,7 +614,14 @@ public class ChatService {
                     return response.bodyToFlux(SSE_TYPE);
                 })
                 .filter(sse -> !"[DONE]".equals(sse.data()))
-                .doOnNext(e -> emitted.set(true))
+                .concatMap(sse -> {
+                    String upstreamError = UpstreamStreamError.detect(sse, objectMapper);
+                    if (upstreamError != null) {
+                        return Flux.error(upstreamStreamError(upstreamError));
+                    }
+                    emitted.set(true);
+                    return Flux.just(sse);
+                })
                 .onErrorResume(e -> {
                     if (emitted.get()) {
                         log.warn("stream interrupted after emit: {}", e.toString());
@@ -692,11 +699,16 @@ public class ChatService {
                     }
                     return response.bodyToFlux(SSE_TYPE);
                 })
-                .doOnNext(e -> {
-                    emitted.set(true);
+                .concatMap(sse -> {
                     if (snapshot != null) {
-                        appendDebugSse(debugResponse, e, snapshot.bodyLimit);
+                        appendDebugSse(debugResponse, sse, snapshot.bodyLimit);
                     }
+                    String upstreamError = UpstreamStreamError.detect(sse, objectMapper);
+                    if (upstreamError != null) {
+                        return Flux.error(upstreamStreamError(upstreamError));
+                    }
+                    emitted.set(true);
+                    return Flux.just(sse);
                 })
                 .doOnError(e -> {
                     if (snapshot != null) {
@@ -1247,10 +1259,24 @@ public class ChatService {
     }
 
     /**
+     * 上游 HTTP 200 但流内吐 error 事件（如 xAI 高负载）：按 502 上游错误处理，
+     * 走既有失败链路（fail 日志 + 渠道/Key 熔断计数 + failover），而不是当成成功空流。
+     */
+    private GatewayException upstreamStreamError(String summary) {
+        log.warn("upstream stream returned error event: {}", summary);
+        return new GatewayException(502, "upstream_error", "upstream_stream_error",
+                ClientSafeErrors.publicUpstream(502), "upstream stream error: " + summary);
+    }
+
+    /**
      * 构造对客户端安全的 GatewayException。
      * requestUrl / channel 仅用于服务端 log，不进入 exception.message。
      */
     private GatewayException toGatewayException(Throwable e, Channel channel, String requestUrl) {
+        if (e instanceof GatewayException ge) {
+            // 已是网关异常（如流内错误事件）：保留原状态码与 internalDetail，不二次包装成 unreachable
+            return ge;
+        }
         if (e instanceof WebClientResponseException wce) {
             int upstreamStatus = wce.getStatusCode().value();
             // HTTP 状态可透传（便于 429 退避）；message 仅安全文案
@@ -1466,7 +1492,9 @@ public class ChatService {
             return;
         }
         appendDebugText(target, "[stream error] ", bodyLimit);
-        appendDebugText(target, errSummary(error), bodyLimit);
+        // GatewayException 的对外 message 是固定安全文案，排障要看 internalDetail
+        appendDebugText(target, error instanceof GatewayException ge ? ge.logMessage() : errSummary(error),
+                bodyLimit);
     }
 
     private static String errorResponseBody(Throwable error) {
