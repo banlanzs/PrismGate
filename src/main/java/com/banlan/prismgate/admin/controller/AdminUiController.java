@@ -464,7 +464,7 @@ public class AdminUiController {
         return exchange.getFormData().flatMap(formData -> {
             String value = formData.getFirst("status");
             Integer status = "1".equals(value) ? 1 : "0".equals(value) ? 0 : null;
-            return adminService.batchUserOperation("setStatus", List.of(id), status, null)
+            return adminService.batchUserOperation("setStatus", List.of(id), status, null, null)
                     .thenReturn("redirect:/tokens");
         });
     }
@@ -479,7 +479,8 @@ public class AdminUiController {
         List<Long> ids = rawIds.stream().map(Long::valueOf).toList();
         Integer statusValue = body.get("statusValue") != null ? ((Number) body.get("statusValue")).intValue() : null;
         Long quotaValue = body.get("quotaValue") != null ? ((Number) body.get("quotaValue")).longValue() : null;
-        return adminService.batchUserOperation(action, ids, statusValue, quotaValue);
+        Long quotaRequestsValue = body.get("quotaRequestsValue") != null ? ((Number) body.get("quotaRequestsValue")).longValue() : null;
+        return adminService.batchUserOperation(action, ids, statusValue, quotaValue, quotaRequestsValue);
     }
 
     /**
@@ -662,11 +663,11 @@ public class AdminUiController {
      */
     @GetMapping(value = "/api/usage-dashboard", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
-    public Mono<Map<String, Object>> usageDashboard() {
+    public Mono<Map<String, Object>> usageDashboard(@RequestParam(defaultValue = "today") String range) {
         return Mono.zip(
-                adminService.aggregateByModel(),
-                adminService.aggregateByChannel(),
-                adminService.aggregateByDay(),
+                adminService.aggregateByModel(range),
+                adminService.aggregateByChannel(range),
+                adminService.aggregateByDay(range),
                 adminService.listChannels()
         ).map(tuple -> {
             List<UsageAggregate> byModel = tuple.getT1();

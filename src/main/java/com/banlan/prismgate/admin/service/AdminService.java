@@ -64,6 +64,7 @@ public class AdminService {
 
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
     public static final long MAX_QUOTA_TOKEN = 1_000_000_000_000L;
+    public static final long MAX_QUOTA_REQUESTS = 1_000_000_000L;
 
     private final ChannelMapper channelMapper;
     private final ModelMappingMapper modelMappingMapper;
@@ -620,7 +621,7 @@ public class AdminService {
             if (user.getQuotaToken() == null) {
                 user.setQuotaToken(1_000_000L);
             }
-            validateQuota(user.getQuotaToken());
+            validateQuota(user.getQuotaToken(), user.getQuotaRequests());
             if (user.getStatus() == null) {
                 user.setStatus(1);
             }
@@ -637,7 +638,7 @@ public class AdminService {
             if (user.getApiKey() != null && user.getApiKey().isBlank()) {
                 user.setApiKey(null);
             }
-            validateQuota(user.getQuotaToken());
+            validateQuota(user.getQuotaToken(), user.getQuotaRequests());
             appUserMapper.updateById(user);
             // 更新可能改了 api_key/状态：立即失效 AuthFilter 缓存（Codex P1 修复）
             invalidateAuthCache();
@@ -645,11 +646,16 @@ public class AdminService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private static void validateQuota(Long quotaToken) {
+    private static void validateQuota(Long quotaToken, Long quotaRequests) {
         if (quotaToken != null && (quotaToken < 0 || quotaToken > MAX_QUOTA_TOKEN)) {
             throw new GatewayException(
                     400, "invalid_request_error", "invalid_quota",
                     "quotaToken must be between 0 and " + MAX_QUOTA_TOKEN);
+        }
+        if (quotaRequests != null && (quotaRequests < 0 || quotaRequests > MAX_QUOTA_REQUESTS)) {
+            throw new GatewayException(
+                    400, "invalid_request_error", "invalid_quota",
+                    "quotaRequests must be between 0 and " + MAX_QUOTA_REQUESTS);
         }
     }
 
@@ -660,8 +666,8 @@ public class AdminService {
                 .then();
     }
 
-    /** 批量用户操作：delete / setStatus / setQuota */
-    public Mono<Map<String, Object>> batchUserOperation(String action, List<Long> ids, Integer statusValue, Long quotaValue) {
+    /** 批量用户操作：delete / setStatus / setQuota / setRequestQuota */
+    public Mono<Map<String, Object>> batchUserOperation(String action, List<Long> ids, Integer statusValue, Long quotaValue, Long quotaRequestsValue) {
         return Mono.fromCallable(() -> {
             int count = 0;
             switch (action) {
@@ -676,11 +682,21 @@ public class AdminService {
                     }
                 }
                 case "setQuota" -> {
-                    validateQuota(quotaValue);
+                    validateQuota(quotaValue, null);
                     for (Long id : ids) {
                         AppUser u = new AppUser();
                         u.setId(id);
                         u.setQuotaToken(quotaValue);
+                        appUserMapper.updateById(u);
+                        count++;
+                    }
+                }
+                case "setRequestQuota" -> {
+                    validateQuota(null, quotaRequestsValue);
+                    for (Long id : ids) {
+                        AppUser u = new AppUser();
+                        u.setId(id);
+                        u.setQuotaRequests(quotaRequestsValue);
                         appUserMapper.updateById(u);
                         count++;
                     }
@@ -738,9 +754,9 @@ public class AdminService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    /** 按令牌用户汇总全部已定价请求的官方费用。 */
+    /** 按令牌用户汇总全部已定价请求的官方费用（15s 缓存，避免令牌页反复全表聚合）。 */
     public Mono<Map<Long, BigDecimal>> totalCostByUser() {
-        return Mono.fromCallable(() -> {
+        return cachedStats("costByUser", () -> Mono.fromCallable(() -> {
             List<UserCostAggregate> rows = usageLogMapper.sumCostByUser();
             Map<Long, BigDecimal> map = new HashMap<>();
             if (rows != null) {
@@ -752,7 +768,7 @@ public class AdminService {
                 }
             }
             return map;
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).subscribeOn(Schedulers.boundedElastic()));
     }
 
     public Mono<List<UsageAggregate>> aggregateByModel(String range) {
@@ -788,10 +804,6 @@ public class AdminService {
             }
         }
         return list;
-    }
-    public Mono<List<UsageAggregate>> aggregateByModel() {
-        return Mono.fromCallable(usageLogMapper::aggregateByModel)
-                .subscribeOn(Schedulers.boundedElastic());
     }
 
     /**
@@ -924,21 +936,6 @@ public class AdminService {
         return since.atOffset(ZoneOffset.ofHours(8))
                 .withOffsetSameInstant(ZoneOffset.UTC)
                 .toLocalDateTime();
-    }
-
-    public Mono<List<UsageAggregate>> aggregateByChannel() {
-        return Mono.fromCallable(usageLogMapper::aggregateByChannel)
-                .subscribeOn(Schedulers.boundedElastic());
-    }
-
-    public Mono<List<UsageAggregate>> aggregateByDay() {
-        return Mono.fromCallable(usageLogMapper::aggregateByDay)
-                .subscribeOn(Schedulers.boundedElastic());
-    }
-
-    public Mono<List<UsageAggregate>> aggregateByHour() {
-        return Mono.fromCallable(usageLogMapper::aggregateByHour)
-                .subscribeOn(Schedulers.boundedElastic());
     }
 
     /** 按 15 分钟聚合（SQL，支持 range 过滤）。 */
