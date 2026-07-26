@@ -639,7 +639,37 @@
     }
   }
 
+  let renderFrame = 0;
+
+  /**
+   * 流式增量渲染：只改当前这条消息的 DOM，不重建整个对话。
+   * 全量 render() 会对每条历史消息重跑 marked/KaTeX/Mermaid，按分片调用即 O(n²)；
+   * KaTeX/Mermaid 留到结束时由 finally 里的 render() 一次性补齐（中途的半截语法本也渲染不出）。
+   */
+  function scheduleStreamRender(message) {
+    if (renderFrame) return;
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = 0;
+      const row = messages.querySelector('.playground-message.is-streaming');
+      const body = row && row.querySelector('.playground-message-content');
+      if (!body) { render(); return; }  // 结构还没建起来：退回全量
+      if (message.content) {
+        body.innerHTML = renderMarkdown(message.content);
+      }
+      const think = row.querySelector('.playground-thinking');
+      if (think && message.reasoning) {
+        think.querySelector('.playground-thinking-summary').textContent =
+          '思考中 · ' + thinkingPreview(message.reasoning);
+        think.querySelector('.playground-thinking-body').textContent = message.reasoning;
+        think.open = true;
+      }
+      messages.scrollTop = messages.scrollHeight;
+    });
+  }
+
   function render() {
+    // 全量渲染优先于排队中的增量帧，避免结束后多跑一次旧状态
+    if (renderFrame) { cancelAnimationFrame(renderFrame); renderFrame = 0; }
     empty.hidden = state.messages.length > 0;
     messages.querySelectorAll('.playground-message, .playground-error').forEach(node => node.remove());
     state.messages.forEach((message, index) => messages.appendChild(createMessageNode(message, index)));
@@ -825,7 +855,7 @@
       if (contentType.includes('text/event-stream') && response.body) {
         await consumeSse(response, chunk => {
           applyDelta(assistant, chunk);
-          render();
+          scheduleStreamRender(assistant);
         });
       } else {
         const body = await response.json().catch(() => ({}));
