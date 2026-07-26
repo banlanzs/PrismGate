@@ -80,26 +80,24 @@
                                         th:attr="data-raw=${u.usedRequests != null ? u.usedRequests : 0}"
                                         th:text="${u.usedRequests != null ? u.usedRequests : 0}">0</td>
                                     <td style="font-family:var(--font-mono);font-size:13px" th:text="${'$' + #numbers.formatDecimal(userCostMap.get(u.id) ?: 0, 1, 6)}">$0.000000</td>
-                                    <td>
+                                    <td class="user-status-cell">
                                         <span class="badge healthy" th:if="${u.status == 1}"><span class="dot"></span>启用</span>
                                         <span class="badge disabled" th:if="${u.status != 1}"><span class="dot"></span>禁用</span>
                                     </td>
                                     <td>
-                                        <form th:action="@{/users/{id}/status(id=${u.id})}" method="post" style="display:inline">
-                                            <input type="hidden" name="status" th:value="${u.status == 1 ? 0 : 1}">
-                                            <button class="btn btn-ghost btn-sm" type="submit"
-                                                    th:text="${u.status == 1 ? '禁用' : '启用'}"
-                                                    th:style="${u.status == 1 ? '' : 'color:var(--success)'}">禁用</button>
-                                        </form>
-                                        <button type="button" class="btn btn-ghost btn-sm"
+                                        <button type="button" class="btn btn-ghost btn-sm user-status-btn"
+                                                th:data-id="${u.id}"
+                                                th:data-next-status="${u.status == 1 ? 0 : 1}"
+                                                th:text="${u.status == 1 ? '禁用' : '启用'}"
+                                                th:style="${u.status == 1 ? '' : 'color:var(--success)'}">禁用</button>
+                                        <button type="button" class="btn btn-ghost btn-sm user-edit-btn"
                                                 th:data-id="${u.id}" th:data-username="${u.username}"
                                                 th:data-quota="${u.quotaToken}" th:data-status="${u.status}" th:data-channel-ids="${u.allowedChannelIds}" th:data-models="${u.allowedModels}"
                                                 th:data-quota-requests="${u.quotaRequests}" th:data-used-requests="${u.usedRequests}"
                                                 onclick="openEditUser(this)">编辑</button>
-                                        <form th:action="@{/users/{id}/delete(id=${u.id})}" method="get" style="display:inline"
-                                              onsubmit="return confirm('确定删除此用户？')">
-                                            <button class="btn btn-ghost btn-sm" style="color:var(--danger)" type="submit">删除</button>
-                                        </form>
+                                        <button type="button" class="btn btn-ghost btn-sm user-delete-btn"
+                                                style="color:var(--danger)"
+                                                th:data-id="${u.id}" th:data-username="${u.username}">删除</button>
                                     </td>
                                 </tr>
                                 <tr th:if="${#lists.isEmpty(users)}">
@@ -136,7 +134,7 @@
                         <h3>新建令牌</h3>
                         <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
                     </div>
-                    <form method="post" action="/users" onsubmit="prepareQuota('create'); persistScope('create')">
+                    <form method="post" action="/users" onsubmit="persistScope('create')">
                         <div class="modal-body">
                             <div class="form-field">
                                 <label>用户名 <span style="color:var(--danger)">*</span></label>
@@ -159,30 +157,42 @@
                                 <div id="createModelScope" style="max-height:120px;overflow:auto;border:1px solid var(--border);padding:8px;border-radius:6px"></div>
                                 <div class="help">不勾选表示不限制模型</div>
                             </div>
+                            <div class="form-field">
+                                <label>配额方式</label>
+                                <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:4px">
+                                    <label style="display:flex;align-items:center;gap:6px;font-weight:500">
+                                        <input type="radio" name="createQuotaMode" value="token" checked
+                                               onchange="setQuotaMode('create','token')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        按 Token
+                                    </label>
+                                    <label style="display:flex;align-items:center;gap:6px;font-weight:500">
+                                        <input type="radio" name="createQuotaMode" value="requests"
+                                               onchange="setQuotaMode('create','requests')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        按次数
+                                    </label>
+                                    <label style="display:flex;align-items:center;gap:6px;font-weight:500">
+                                        <input type="radio" name="createQuotaMode" value="none"
+                                               onchange="setQuotaMode('create','none')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        不限
+                                    </label>
+                                </div>
+                                <div class="help">两种计量方式二选一；未选中的维度不做限制</div>
+                            </div>
                             <div class="grid-2">
-                                <div class="form-field">
+                                <div class="form-field" id="createQuotaTokenField">
                                     <label>配额 (Token)</label>
                                     <input type="number" name="quotaToken" id="createQuotaToken"
                                            value="1000000" min="1" max="1000000000000" required>
                                     <div class="help">可分配范围：1 ~ 1,000,000,000,000 Token</div>
-                                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500">
-                                        <input type="checkbox" id="createUnlimitedQuota"
-                                               onchange="toggleUnlimitedQuota('create')"
-                                               style="width:16px;height:16px;accent-color:var(--accent)">
-                                        无限 Token
-                                    </label>
                                 </div>
-                                <div class="form-field">
+                                <div class="form-field" id="createQuotaRequestsField" style="display:none">
                                     <label>请求配额 (次)</label>
                                     <input type="number" name="quotaRequests" id="createQuotaRequests"
                                            value="0" min="1" max="1000000000">
-                                    <div class="help">0 = 不限次数；1 ~ 1,000,000,000 次</div>
-                                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500">
-                                        <input type="checkbox" id="createUnlimitedRequests"
-                                               onchange="toggleUnlimitedRequests('create')"
-                                               style="width:16px;height:16px;accent-color:var(--accent)">
-                                        无限次数
-                                    </label>
+                                    <div class="help">可分配范围：1 ~ 1,000,000,000 次</div>
                                 </div>
                             </div>
                             <div class="grid-2">
@@ -210,7 +220,7 @@
                         <h3>编辑令牌</h3>
                         <button class="close-btn" data-toggle="close" aria-label="关闭">×</button>
                     </div>
-                    <form method="post" id="editUserForm" onsubmit="prepareQuota('edit'); persistScope('edit')">
+                    <form method="post" id="editUserForm" onsubmit="persistScope('edit')">
                         <div class="modal-body">
                             <div class="form-field">
                                 <label>用户名 <span style="color:var(--danger)">*</span></label>
@@ -228,30 +238,42 @@
                                 <div id="editModelScope" style="max-height:120px;overflow:auto;border:1px solid var(--border);padding:8px;border-radius:6px"></div>
                                 <div class="help">不勾选表示不限制模型</div>
                             </div>
+                            <div class="form-field">
+                                <label>配额方式</label>
+                                <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:4px">
+                                    <label style="display:flex;align-items:center;gap:6px;font-weight:500">
+                                        <input type="radio" name="editQuotaMode" value="token"
+                                               onchange="setQuotaMode('edit','token')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        按 Token
+                                    </label>
+                                    <label style="display:flex;align-items:center;gap:6px;font-weight:500">
+                                        <input type="radio" name="editQuotaMode" value="requests"
+                                               onchange="setQuotaMode('edit','requests')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        按次数
+                                    </label>
+                                    <label style="display:flex;align-items:center;gap:6px;font-weight:500">
+                                        <input type="radio" name="editQuotaMode" value="none"
+                                               onchange="setQuotaMode('edit','none')"
+                                               style="width:16px;height:16px;accent-color:var(--accent)">
+                                        不限
+                                    </label>
+                                </div>
+                                <div class="help">两种计量方式二选一；未选中的维度不做限制</div>
+                            </div>
                             <div class="grid-2">
-                                <div class="form-field">
+                                <div class="form-field" id="editQuotaTokenField">
                                     <label>配额 (Token)</label>
                                     <input type="number" name="quotaToken" id="editQuotaToken"
                                            min="1" max="1000000000000" required>
                                     <div class="help">可分配范围：1 ~ 1,000,000,000,000 Token</div>
-                                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500">
-                                        <input type="checkbox" id="editUnlimitedQuota"
-                                               onchange="toggleUnlimitedQuota('edit')"
-                                               style="width:16px;height:16px;accent-color:var(--accent)">
-                                        无限 Token
-                                    </label>
                                 </div>
-                                <div class="form-field">
+                                <div class="form-field" id="editQuotaRequestsField" style="display:none">
                                     <label>请求配额 (次)</label>
                                     <input type="number" name="quotaRequests" id="editQuotaRequests"
                                            min="1" max="1000000000">
-                                    <div class="help">0 = 不限次数；1 ~ 1,000,000,000 次</div>
-                                    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500">
-                                        <input type="checkbox" id="editUnlimitedRequests"
-                                               onchange="toggleUnlimitedRequests('edit')"
-                                               style="width:16px;height:16px;accent-color:var(--accent)">
-                                        无限次数
-                                    </label>
+                                    <div class="help">可分配范围：1 ~ 1,000,000,000 次</div>
                                 </div>
                             </div>
                             <div class="grid-2">
@@ -276,43 +298,35 @@
 </div>
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
-    function toggleUnlimitedQuota(mode) {
-        const input = document.getElementById(mode + 'QuotaToken');
-        const unlimited = document.getElementById(mode + 'UnlimitedQuota').checked;
-        if (unlimited) {
-            input.dataset.previousValue = input.value || '1000000';
-            input.value = '0';
-            input.readOnly = true;
-            input.removeAttribute('min');
-        } else {
-            input.value = input.dataset.previousValue || '1000000';
-            input.readOnly = false;
+    /**
+     * 配额二选一：只保留选中维度的值，另一维度写 0（后端 <=0 即不限）。
+     * 隐藏的 input 必须去掉 required/min，否则浏览器校验会卡住无法聚焦的控件。
+     */
+    function setQuotaMode(mode, kind) {
+        applyQuotaField(document.getElementById(mode + 'QuotaTokenField'),
+                document.getElementById(mode + 'QuotaToken'), kind === 'token', '1000000');
+        applyQuotaField(document.getElementById(mode + 'QuotaRequestsField'),
+                document.getElementById(mode + 'QuotaRequests'), kind === 'requests', '1000');
+    }
+
+    function applyQuotaField(wrap, input, active, fallback) {
+        wrap.style.display = active ? '' : 'none';
+        if (active) {
+            input.value = input.dataset.previousValue || fallback;
             input.min = '1';
+            input.required = true;
+        } else {
+            if (input.value && input.value !== '0') input.dataset.previousValue = input.value;
+            input.value = '0';
+            input.removeAttribute('min');
+            input.required = false;
         }
     }
 
-    function toggleUnlimitedRequests(mode) {
-        const input = document.getElementById(mode + 'QuotaRequests');
-        const unlimited = document.getElementById(mode + 'UnlimitedRequests').checked;
-        if (unlimited) {
-            input.dataset.previousValue = input.value || '1000';
-            input.value = '0';
-            input.readOnly = true;
-            input.removeAttribute('min');
-        } else {
-            input.value = input.dataset.previousValue || '1000';
-            input.readOnly = false;
-            input.min = '1';
-        }
-    }
-
-    function prepareQuota(mode) {
-        if (document.getElementById(mode + 'UnlimitedQuota').checked) {
-            document.getElementById(mode + 'QuotaToken').value = '0';
-        }
-        if (document.getElementById(mode + 'UnlimitedRequests').checked) {
-            document.getElementById(mode + 'QuotaRequests').value = '0';
-        }
+    /** 由已有配额反推模式：两者都设过的老数据按次数优先。 */
+    function quotaModeOf(quotaToken, quotaRequests) {
+        if (quotaRequests > 0) return 'requests';
+        return quotaToken > 0 ? 'token' : 'none';
     }
 
     const scopeChannels = /*[[${channels}]]*/ [];
@@ -363,19 +377,30 @@
         document.querySelectorAll('.user-check').forEach(cb => { cb.checked = checked; });
         updateBatchBar();
     }
-    async function batchOp(action, statusValue, quotaValue, quotaRequestsValue) {
-        const ids = checkedIds();
-        if (!ids.length) return;
-        const body = { action, ids };
-        if (statusValue != null) body.statusValue = statusValue;
-        if (quotaValue != null) body.quotaValue = quotaValue;
-        if (quotaRequestsValue != null) body.quotaRequestsValue = quotaRequestsValue;
+    /** 调 /api/users/batch；失败抛错。批量操作与单行操作共用。 */
+    async function usersBatchRequest(action, ids, extra) {
+        const body = Object.assign({ action, ids }, extra || {});
         const resp = await fetch('/api/users/batch', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
         });
-        if (resp.ok) window.location.reload();
-        else alert('操作失败: ' + (await resp.text()));
+        if (!resp.ok) throw new Error(await resp.text());
+        return resp.json();
+    }
+
+    async function batchOp(action, statusValue, quotaValue, quotaRequestsValue) {
+        const ids = checkedIds();
+        if (!ids.length) return;
+        const extra = {};
+        if (statusValue != null) extra.statusValue = statusValue;
+        if (quotaValue != null) extra.quotaValue = quotaValue;
+        if (quotaRequestsValue != null) extra.quotaRequestsValue = quotaRequestsValue;
+        try {
+            await usersBatchRequest(action, ids, extra);
+            window.location.reload();
+        } catch (e) {
+            alert('操作失败: ' + e.message);
+        }
     }
     function batchSetStatus(status) {
         const label = status === 1 ? '启用' : '禁用';
@@ -430,6 +455,61 @@
     document.getElementById('user-last').addEventListener('click', function() { userPage = Infinity; applyUserPage(); });
     applyUserPage();
 
+    /* ===== 行内操作：启用/禁用、删除（局部更新，不整页刷新） ===== */
+    const USER_BADGE = {
+        1: '<span class="badge healthy"><span class="dot"></span>启用</span>',
+        0: '<span class="badge disabled"><span class="dot"></span>禁用</span>'
+    };
+
+    async function toggleUserStatus(btn) {
+        const next = Number(btn.getAttribute('data-next-status'));
+        btn.disabled = true;
+        try {
+            await usersBatchRequest('setStatus', [Number(btn.getAttribute('data-id'))], { statusValue: next });
+            const row = btn.closest('tr');
+            row.querySelector('.user-status-cell').innerHTML = USER_BADGE[next];
+            btn.textContent = next === 1 ? '禁用' : '启用';
+            btn.setAttribute('data-next-status', next === 1 ? '0' : '1');
+            btn.style.color = next === 1 ? '' : 'var(--success)';
+            // 编辑弹窗从按钮读 data-status，不同步会显示旧状态
+            const editBtn = row.querySelector('.user-edit-btn');
+            if (editBtn) editBtn.setAttribute('data-status', String(next));
+        } catch (e) {
+            alert('操作失败: ' + e.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function removeUser(btn) {
+        const name = btn.getAttribute('data-username') || '';
+        if (!confirm('确定删除令牌「' + name + '」？此操作不可撤销。')) return;
+        btn.disabled = true;
+        try {
+            await usersBatchRequest('delete', [Number(btn.getAttribute('data-id'))]);
+            const row = btn.closest('tr');
+            const i = userRows.indexOf(row);
+            if (i >= 0) userRows.splice(i, 1);
+            row.remove();
+            if (userRows.length === 0) {
+                document.querySelector('#users-tbl tbody').insertAdjacentHTML('beforeend',
+                    '<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:32px">暂无用户</td></tr>');
+            }
+            updateBatchBar();
+            applyUserPage();
+        } catch (e) {
+            alert('删除失败: ' + e.message);
+            btn.disabled = false;
+        }
+    }
+
+    document.addEventListener('click', function (ev) {
+        const statusBtn = ev.target.closest('.user-status-btn');
+        if (statusBtn && !statusBtn.disabled) return void toggleUserStatus(statusBtn);
+        const delBtn = ev.target.closest('.user-delete-btn');
+        if (delBtn && !delBtn.disabled) return void removeUser(delBtn);
+    });
+
     function openEditUser(button) {
         const quota = Number(button.dataset.quota || 0);
         const qr = Number(button.dataset.quotaRequests || 0);
@@ -443,22 +523,12 @@
         form.action = '/users/' + button.dataset.id;
         document.getElementById('editUsername').value = button.dataset.username || '';
         document.getElementById('editUserStatus').value = button.dataset.status || '1';
-        const quotaInput = document.getElementById('editQuotaToken');
-        const unlimited = document.getElementById('editUnlimitedQuota');
-        unlimited.checked = quota <= 0;
-        quotaInput.value = quota <= 0 ? '0' : String(quota);
-        quotaInput.dataset.previousValue = quota > 0 ? String(quota) : '1000000';
-        quotaInput.readOnly = quota <= 0;
-        if (quota <= 0) quotaInput.removeAttribute('min');
-        else quotaInput.min = '1';
-        const qrInput = document.getElementById('editQuotaRequests');
-        const qrUnlimited = document.getElementById('editUnlimitedRequests');
-        qrUnlimited.checked = qr <= 0;
-        qrInput.value = qr <= 0 ? '0' : String(qr);
-        qrInput.dataset.previousValue = qr > 0 ? String(qr) : '1000';
-        qrInput.readOnly = qr <= 0;
-        if (qr <= 0) qrInput.removeAttribute('min');
-        else qrInput.min = '1';
+        // 先把真实值放进 previousValue，setQuotaMode 才能回填当前配额而非默认值
+        document.getElementById('editQuotaToken').dataset.previousValue = quota > 0 ? String(quota) : '1000000';
+        document.getElementById('editQuotaRequests').dataset.previousValue = qr > 0 ? String(qr) : '1000';
+        const kind = quotaModeOf(quota, qr);
+        document.querySelector('input[name="editQuotaMode"][value="' + kind + '"]').checked = true;
+        setQuotaMode('edit', kind);
         GW.openOverlay('#edit-user-modal');
     }
 </script>

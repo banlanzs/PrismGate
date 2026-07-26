@@ -121,7 +121,10 @@ class AdminTemplateStructureTest {
         String html = readTemplate("/templates/admin/users.html");
 
         assertThat(html).contains("max=\"1000000000000\"");
-        assertThat(html).contains("id=\"createUnlimitedQuota\"");
+        // 配额二选一：Token / 次数 / 不限 单选，取代原先两个独立的「无限」勾选框
+        assertThat(html).contains("name=\"createQuotaMode\"");
+        assertThat(html).contains("id=\"createQuotaTokenField\"");
+        assertThat(html).contains("id=\"createQuotaRequestsField\"");
         assertThat(html).contains("id=\"edit-user-modal\"");
         assertThat(html).contains("id=\"createChannelScope\"");
         assertThat(html).contains("id=\"createModelScope\"");
