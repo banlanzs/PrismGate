@@ -41,6 +41,30 @@ class ClientSafeErrorsTest {
     }
 
     @Test
+    void sanitizeForClient_keepsBaseUrlValidationMessagesIntact() {
+        // 这些文案字面含 baseUrl（TARGET_HINT 命中），但无动态内容，必须原样送达；
+        // 否则管理员填错渠道地址只会看到「upstream request failed」，无从排查
+        for (String msg : new String[]{
+                ClientSafeErrors.BASE_URL_REQUIRED,
+                ClientSafeErrors.BASE_URL_INVALID,
+                ClientSafeErrors.BASE_URL_SCHEME,
+                ClientSafeErrors.BASE_URL_HOST_MISSING,
+                ClientSafeErrors.BASE_URL_UNRESOLVABLE,
+                ClientSafeErrors.BASE_URL_FORBIDDEN}) {
+            assertThat(ClientSafeErrors.sanitizeForClient(msg)).isEqualTo(msg);
+        }
+    }
+
+    @Test
+    void sanitizeForClient_stillConvergesBaseUrlMessagesCarryingRealTarget() {
+        // 白名单只认精确字面量：一旦拼进真实地址就不再放行
+        String leaked = ClientSafeErrors.BASE_URL_FORBIDDEN + ": http://169.254.169.254/latest";
+        String safe = ClientSafeErrors.sanitizeForClient(leaked);
+        assertThat(safe).doesNotContain("169.254.169.254");
+        assertThat(safe).isNotEqualTo(leaked);
+    }
+
+    @Test
     void sanitizeForClient_preservesKnownSafeMessages() {
         assertThat(ClientSafeErrors.sanitizeForClient(ClientSafeErrors.publicUnreachable()))
                 .isEqualTo(ClientSafeErrors.publicUnreachable());

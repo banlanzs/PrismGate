@@ -33,6 +33,23 @@ public final class ClientSafeErrors {
                     + "\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b|"
                     + "channel[^\\n]{0,40}\\d+|for channel|channel not found");
 
+    /**
+     * baseUrl 校验文案。这些是编译期常量、不含任何动态内容，天然对客户端安全，
+     * 但字面含 "baseUrl" 会被 TARGET_HINT 误判为泄漏 target，故走精确匹配豁免。
+     * 管理员填错渠道地址时必须看到具体原因，不能统一收敛成「上游请求失败」。
+     */
+    public static final String BASE_URL_REQUIRED = "baseUrl is required";
+    public static final String BASE_URL_INVALID = "invalid baseUrl";
+    public static final String BASE_URL_SCHEME = "baseUrl scheme must be http or https";
+    public static final String BASE_URL_HOST_MISSING = "baseUrl host is missing";
+    public static final String BASE_URL_UNRESOLVABLE = "baseUrl host cannot be resolved";
+    public static final String BASE_URL_FORBIDDEN = "baseUrl resolves to a forbidden internal address";
+
+    /** 精确匹配即放行；只放固定字面量，任何拼接过的文案都不在此列。 */
+    private static final java.util.Set<String> LITERAL_SAFE = java.util.Set.of(
+            BASE_URL_REQUIRED, BASE_URL_INVALID, BASE_URL_SCHEME,
+            BASE_URL_HOST_MISSING, BASE_URL_UNRESOLVABLE, BASE_URL_FORBIDDEN);
+
     private ClientSafeErrors() {
     }
 
@@ -119,6 +136,10 @@ public final class ClientSafeErrors {
             return "request failed";
         }
         String m = message.trim();
+        // 固定字面量优先：必须早于 TARGET_HINT 守卫，否则含 baseUrl 的校验文案会被误伤
+        if (LITERAL_SAFE.contains(m)) {
+            return m;
+        }
         // 已是固定安全文案
         if (isKnownSafe(m)) {
             return m;

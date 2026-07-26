@@ -1,5 +1,6 @@
 package com.banlan.prismgate.gateway.security;
 
+import com.banlan.prismgate.gateway.exception.ClientSafeErrors;
 import com.banlan.prismgate.gateway.exception.GatewayException;
 
 import java.net.InetAddress;
@@ -29,32 +30,32 @@ public final class UrlSafetyValidator {
     /** 校验 URL 安全；不安全时抛 {@link GatewayException}(400)。含 DNS 解析，请在 boundedElastic 调用。 */
     public static void validate(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) {
-            throw badRequest("baseUrl is required");
+            throw badRequest(ClientSafeErrors.BASE_URL_REQUIRED);
         }
         URI uri;
         try {
             uri = URI.create(rawUrl.trim());
         } catch (IllegalArgumentException e) {
-            throw badRequest("invalid baseUrl");
+            throw badRequest(ClientSafeErrors.BASE_URL_INVALID);
         }
         String scheme = uri.getScheme();
         if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
-            throw badRequest("baseUrl scheme must be http or https");
+            throw badRequest(ClientSafeErrors.BASE_URL_SCHEME);
         }
         String host = uri.getHost();
         if (host == null || host.isBlank()) {
-            throw badRequest("baseUrl host is missing");
+            throw badRequest(ClientSafeErrors.BASE_URL_HOST_MISSING);
         }
 
         InetAddress[] addresses;
         try {
             addresses = InetAddress.getAllByName(host);
         } catch (UnknownHostException e) {
-            throw badRequest("baseUrl host cannot be resolved");
+            throw badRequest(ClientSafeErrors.BASE_URL_UNRESOLVABLE);
         }
         for (InetAddress addr : addresses) {
             if (isForbidden(addr)) {
-                throw badRequest("baseUrl resolves to a forbidden internal address");
+                throw badRequest(ClientSafeErrors.BASE_URL_FORBIDDEN);
             }
         }
     }
