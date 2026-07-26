@@ -124,12 +124,16 @@ public class PlaygroundController {
         String size = text(input, "size");
         String responseFormat = text(input, "response_format");
         if (responseFormat == null) responseFormat = text(input, "responseFormat");
+        String aspectRatio = text(input, "aspect_ratio");
+        if (aspectRatio == null) aspectRatio = text(input, "aspectRatio");
+        String resolution = text(input, "resolution");
         Integer n = input.path("n").isIntegralNumber() ? input.path("n").asInt() : null;
         HttpHeaders headers = exchange.getRequest().getHeaders();
         String userAgent = headers.getFirst(HttpHeaders.USER_AGENT);
         String clientIp = exchange.getRequest().getRemoteAddress() == null
                 ? null : exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
-        return imageService.generate(channelId, model, prompt, size, n, responseFormat, userAgent, clientIp);
+        return imageService.generate(channelId, model, prompt, size, n, responseFormat,
+                aspectRatio, resolution, userAgent, clientIp);
     }
 
     private ObjectNode buildRequest(JsonNode input) {

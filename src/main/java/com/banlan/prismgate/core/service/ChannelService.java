@@ -104,8 +104,106 @@ public class ChannelService {
         }).subscribeOn(Schedulers.boundedElastic())
                 .flatMap(selected -> selected == null
                         ? Mono.error(new GatewayException(404, "invalid_request_error", "channel_model_not_found",
-                                "No available model mapping for channel: " + channelId))
+                                "No available model mapping for the requested channel",
+                                "channel_model_not_found channelId=" + channelId))
                         : Mono.just(selected));
+    }
+
+    /**
+     * 生图渠道候选：仅 protocol/provider=IMAGE，按模型映射 + 用户 scope 过滤。
+     * 不参与对话 Scoring 的流式 TTFT 维度，按非流式评分排序。
+     */
+    public Mono<List<SelectedChannel>> listImageCandidates(String gatewayModel, Long userId) {
+        return Mono.deferContextual(context -> {
+            AppUser authenticatedUser = context.hasKey(AuthFilter.USER_CONTEXT_KEY)
+                    ? context.get(AuthFilter.USER_CONTEXT_KEY)
+                    : null;
+            return Mono.fromCallable(() -> {
+                AppUser user = authenticatedUser != null && Objects.equals(authenticatedUser.getId(), userId)
+                        ? authenticatedUser
+                        : (userId == null ? null : appUserMapper.selectById(userId));
+                Set<String> allowedModels = stringScope(user == null ? null : user.getAllowedModels());
+                Set<Long> allowedChannels = longScope(user == null ? null : user.getAllowedChannelIds());
+                if (!allowedModels.isEmpty() && !allowedModels.contains(gatewayModel)) {
+                    return List.<SelectedChannel>of();
+                }
+
+                List<ModelMapping> mappings = modelMappingMapper.selectList(new LambdaQueryWrapper<ModelMapping>()
+                        .eq(ModelMapping::getGatewayModel, gatewayModel).eq(ModelMapping::getEnabled, 1));
+                if (mappings.isEmpty()) return List.<SelectedChannel>of();
+
+                Map<Long, Channel> channels = channelMapper.selectBatchIds(
+                                mappings.stream().map(ModelMapping::getChannelId).toList())
+                        .stream().collect(Collectors.toMap(Channel::getId, channel -> channel));
+
+                List<SelectedChannel> candidates = new ArrayList<>();
+                for (ModelMapping mapping : mappings) {
+                    if (!allowedChannels.isEmpty() && !allowedChannels.contains(mapping.getChannelId())) continue;
+                    Channel channel = channels.get(mapping.getChannelId());
+                    if (channel != null && isSelectableStatus(channel.getStatus())
+                            && channel.isImageChannel()) {
+                        candidates.add(new SelectedChannel(channel, mapping.getUpstreamModel()));
+                    }
+                }
+                if (candidates.isEmpty()) return List.<SelectedChannel>of();
+                if (scoringEnabled) {
+                    return scoringEngine.rank(candidates, false);
+                }
+                return loadBalanceStrategy.order(candidates, gatewayModel);
+            }).subscribeOn(Schedulers.boundedElastic());
+        }).flatMap(list -> list.isEmpty()
+                ? Mono.error(new GatewayException(404, "invalid_request_error", "model_not_found",
+                        "No available channel for the requested model",
+                        "no image channel for model=" + gatewayModel))
+                : Mono.just(list));
+    }
+
+    /**
+     * 指定生图渠道：要求 IMAGE 协议；优先 model_mapping，否则 channel.models 命中则上游=网关名。
+     */
+    public Mono<SelectedChannel> selectImageChannel(Long channelId, String gatewayModel) {
+        return Mono.fromCallable(() -> {
+            Channel channel = channelMapper.selectById(channelId);
+            if (channel == null) return null;
+            if (!channel.isImageChannel()) {
+                throw new GatewayException(400, "invalid_request_error", "not_image_channel",
+                        "requested channel is not an image provider",
+                        "not_image_channel channelId=" + channelId);
+            }
+            if (!isSelectableStatus(channel.getStatus())) {
+                throw new GatewayException(400, "invalid_request_error", "channel_disabled",
+                        "requested channel is not available",
+                        "channel_disabled channelId=" + channelId);
+            }
+            ModelMapping mapping = modelMappingMapper.selectOne(new LambdaQueryWrapper<ModelMapping>()
+                    .eq(ModelMapping::getChannelId, channelId)
+                    .eq(ModelMapping::getGatewayModel, gatewayModel)
+                    .eq(ModelMapping::getEnabled, 1));
+            if (mapping != null && mapping.getUpstreamModel() != null && !mapping.getUpstreamModel().isBlank()) {
+                return new SelectedChannel(channel, mapping.getUpstreamModel().trim());
+            }
+            if (channelModelsContain(channel, gatewayModel)) {
+                return new SelectedChannel(channel, gatewayModel);
+            }
+            return new SelectedChannel(channel, gatewayModel);
+        }).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(selected -> selected == null
+                        ? Mono.error(new GatewayException(404, "invalid_request_error", "channel_not_found",
+                                "requested channel is not available",
+                                "channel_not_found channelId=" + channelId))
+                        : Mono.just(selected));
+    }
+
+    private static boolean channelModelsContain(Channel channel, String model) {
+        if (channel == null || model == null || channel.getModels() == null || channel.getModels().isBlank()) {
+            return false;
+        }
+        try {
+            List<String> models = JSON.readValue(channel.getModels(), new TypeReference<List<String>>() {});
+            return models != null && models.stream().anyMatch(model::equals);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // ============================================================
@@ -172,7 +270,8 @@ public class ChannelService {
         })
                 .flatMap(list -> list.isEmpty()
                         ? Mono.error(new GatewayException(404, "invalid_request_error", "model_not_found",
-                                "No available channel for model: " + gatewayModel))
+                                "No available channel for the requested model",
+                                "no chat channel for model=" + gatewayModel))
                         : Mono.just(list));
     }
 

@@ -10,6 +10,7 @@ import com.banlan.prismgate.core.codec.impl.anthropic.AnthropicCodec;
 import com.banlan.prismgate.core.codec.impl.gemini.GeminiCodec;
 import com.banlan.prismgate.core.codec.impl.openai.OpenAIChatCodec;
 import com.banlan.prismgate.core.codec.impl.openai.OpenAIResponsesCodec;
+import com.banlan.prismgate.gateway.exception.ClientSafeErrors;
 import com.banlan.prismgate.gateway.exception.GatewayException;
 import com.banlan.prismgate.admin.dto.SelectedChannel;
 import com.banlan.prismgate.core.router.ChannelKeyService;
@@ -210,10 +211,12 @@ public class ChatService {
                                              Throwable lastError) {
         if (idx >= candidates.size()) {
             int code = extractStatus(lastError) != null ? extractStatus(lastError) : 502;
-            String msg = lastError != null ? errSummary(lastError) : "all channels failed";
+            // usage_log 保留内部摘要；对外固定安全文案
+            String internal = lastError != null ? errSummary(lastError) : "all channels failed";
             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-            logService.logComplete(fail(logId, code, msg, latency)).subscribe();
-            return Mono.error(new GatewayException(502, "upstream_error", "all_channels_failed", msg));
+            logService.logComplete(fail(logId, code, internal, latency)).subscribe();
+            return Mono.error(new GatewayException(502, "upstream_error", "all_channels_failed",
+                    ClientSafeErrors.publicAllChannelsFailed(), internal));
         }
 
         return buildCtx(candidates.get(idx), request)
@@ -303,9 +306,13 @@ public class ChatService {
                     if (e instanceof GatewayException) {
                         return Mono.error(e);
                     }
+                    // hitUrl 仅用于内部日志摘要（errSummary 已写 usage_log），不进入对外 message
                     String hitUrl = ctx.channel().getBaseUrl() + " [channelId=" + channelId
                             + ", name=" + ctx.channel().getName() + "]";
-                    return Mono.error(toGatewayException(e, hitUrl));
+                    log.warn("non-stream channel failed: {}",
+                            ClientSafeErrors.internalUnreachable(
+                                    e.getMessage(), hitUrl, ctx.channel()));
+                    return Mono.error(toGatewayException(e, ctx.channel(), hitUrl));
                 })
                 .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, channelId, null, false));
     }
@@ -419,10 +426,11 @@ public class ChatService {
                                                             Throwable lastError) {
         if (idx >= candidates.size()) {
             int code = extractStatus(lastError) != null ? extractStatus(lastError) : 502;
-            String msg = lastError != null ? errSummary(lastError) : "all channels failed";
+            String internal = lastError != null ? errSummary(lastError) : "all channels failed";
             int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
-            logService.logComplete(fail(logId, code, msg, latency)).subscribe();
-            return Flux.error(new GatewayException(502, "upstream_error", "all_channels_failed", msg));
+            logService.logComplete(fail(logId, code, internal, latency)).subscribe();
+            return Flux.error(new GatewayException(502, "upstream_error", "all_channels_failed",
+                    ClientSafeErrors.publicAllChannelsFailed(), internal));
         }
 
         return buildCtx(candidates.get(idx), request)
@@ -496,7 +504,10 @@ public class ChatService {
                     }
                     String hitUrl = ctx.channel().getBaseUrl() + " [channelId=" + channelId
                             + ", name=" + ctx.channel().getName() + "]";
-                    return Flux.error(toGatewayException(e, hitUrl));
+                    log.warn("stream channel failed: {}",
+                            ClientSafeErrors.internalUnreachable(
+                                    e.getMessage(), hitUrl, ctx.channel()));
+                    return Flux.error(toGatewayException(e, ctx.channel(), hitUrl));
                 })
                 .doOnCancel(() -> recordCancellation(logId, startNano, upstreamStatus, channelId, snapshot, emitted.get()));
     }
@@ -632,7 +643,8 @@ public class ChatService {
         StreamCodec inStream = codecRegistry.stream(ingress);
         if (inCodec == null || outCodec == null || outStream == null || inStream == null) {
             return Flux.error(new GatewayException(501, "invalid_request_error", "stream_codec_missing",
-                    "stream codec not registered: ingress=" + ingress + " egress=" + egress));
+                    "stream codec not available",
+                    "stream codec missing ingress=" + ingress + " egress=" + egress));
         }
 
         UnifiedChatRequest ir;
@@ -642,13 +654,15 @@ public class ChatService {
             ir.setStream(true);
         } catch (Exception e) {
             return Flux.error(new GatewayException(400, "invalid_request_error", "decode_failed",
-                    "failed to decode request: " + e.getMessage()));
+                    "failed to decode request",
+                    e.getMessage()));
         }
         String upstreamBody;
         try {
             upstreamBody = outCodec.encode(ir);
         } catch (Exception e) {
-            return Flux.error(new GatewayException(500, "internal_error", "encode_failed", e.getMessage()));
+            return Flux.error(new GatewayException(500, "internal_error", "encode_failed",
+                    "failed to encode request", e.getMessage()));
         }
         String url = ctx.channel().getBaseUrl().replaceAll("/+$", "") + streamPath(egress, ctx.upstreamModel());
         log.debug("stream cross -> {} ingress={} egress={} upstreamModel={} (gateway={})",
@@ -1058,7 +1072,8 @@ public class ChatService {
                     try {
                         irResp = outResp.decodeUpstream(raw);
                     } catch (Exception e) {
-                        throw new GatewayException(502, "upstream_error", "decode_upstream_failed", e.getMessage());
+                        throw new GatewayException(502, "upstream_error", "decode_upstream_failed",
+                                "failed to decode upstream response", e.getMessage());
                     }
                     // W8: 存缓存 (不含 tool_use 时, 工具调用响应难复用)
                     if (cacheEligible && !hasToolUse(irResp)) {
@@ -1068,7 +1083,8 @@ public class ChatService {
                     try {
                         clientObj = inResp.encodeClient(irResp);
                     } catch (Exception e) {
-                        throw new GatewayException(500, "internal_error", "encode_client_failed", e.getMessage());
+                        throw new GatewayException(500, "internal_error", "encode_client_failed",
+                                "failed to encode client response", e.getMessage());
                     }
                     // 成功日志/配额在此写（含 usage）；熔断/metrics 由 tryNonStreamChannels 统一记，避免 failover 双计
                     int latency = (int) Math.min(latencyMs(startNano), Integer.MAX_VALUE);
@@ -1087,11 +1103,11 @@ public class ChatService {
                 })
                 .onErrorResume(WebClientResponseException.class, e -> {
                     log.warn("upstream error: {} {}", e.getStatusCode().value(), e.getResponseBodyAsString());
-                    return Mono.error(toGatewayException(e, url));
+                    return Mono.error(toGatewayException(e, null, url));
                 })
                 .onErrorResume(e -> !(e instanceof GatewayException), e -> {
                     log.error("upstream call failed", e);
-                    return Mono.error(toGatewayException(e, url));
+                    return Mono.error(toGatewayException(e, null, url));
                 });
     }
 
@@ -1218,54 +1234,40 @@ public class ChatService {
     }
 
     private GatewayException toGatewayException(Throwable e) {
-        return toGatewayException(e, null);
+        return toGatewayException(e, null, null);
     }
 
-    private GatewayException toGatewayException(Throwable e, String requestUrl) {
+    /**
+     * 构造对客户端安全的 GatewayException。
+     * requestUrl / channel 仅用于服务端 log，不进入 exception.message。
+     */
+    private GatewayException toGatewayException(Throwable e, Channel channel, String requestUrl) {
         if (e instanceof WebClientResponseException wce) {
             int upstreamStatus = wce.getStatusCode().value();
-            // 透传上游真实 HTTP 状态码，不再统一抹成 502。客户端需据此区分：
-            //   - 429 → 重试/退避
-            //   - 400/422 → 请求体错误不重试
-            //   - 401/403 → 认证问题
-            //   - 5xx → 真实上游故障
-            // 只有真正的连接/网络错误才返回 502。
+            // HTTP 状态可透传（便于 429 退避）；message 仅安全文案
+            String internal = ClientSafeErrors.internalUpstream(
+                    upstreamStatus, wce.getResponseBodyAsString(), requestUrl, channel);
+            log.warn("upstream HTTP error: {}", internal);
             return new GatewayException(upstreamStatus, "upstream_error", "upstream_error",
-                    summarizeUpstreamError(upstreamStatus, wce.getResponseBodyAsString(), requestUrl));
+                    ClientSafeErrors.publicUpstream(upstreamStatus), internal);
         }
-        String msg = e.getMessage() == null ? "upstream stream failed" : e.getMessage();
-        if (requestUrl != null && !requestUrl.isBlank()) {
-            msg = msg + " · " + requestUrl;
-        }
-        return new GatewayException(502, "upstream_error", "upstream_unreachable", msg);
+        String internal = ClientSafeErrors.internalUnreachable(
+                e.getMessage() == null ? "upstream stream failed" : e.getMessage(),
+                requestUrl, channel);
+        log.warn("upstream unreachable: {}", internal);
+        return new GatewayException(502, "upstream_error", "upstream_unreachable",
+                ClientSafeErrors.publicUnreachable(), internal);
     }
 
-    /** 上游错误摘要：不回吐整页 HTML；附请求 URL 便于确认真实命中渠道。 */
-    private static String summarizeUpstreamError(int status, String body, String requestUrl) {
-        StringBuilder sb = new StringBuilder("upstream returned ").append(status);
-        if (requestUrl != null && !requestUrl.isBlank()) {
-            sb.append(" · ").append(requestUrl);
-        }
-        if (body != null && !body.isBlank()) {
-            String t = body.trim();
-            boolean html = t.regionMatches(true, 0, "<!DOCTYPE", 0, 9)
-                    || t.regionMatches(true, 0, "<html", 0, 5);
-            if (html) {
-                sb.append(" (HTML error page)");
-            } else {
-                String snippet = t.length() > 160 ? t.substring(0, 160) + "…" : t;
-                sb.append(": ").append(snippet.replaceAll("\\s+", " "));
-            }
-        }
-        return sb.toString();
-    }
-
+    /** 流式已向客户端吐出 chunk 后的错误帧：禁止 target / 上游 body。 */
     private String buildStreamError(Throwable e) {
         String message;
         if (e instanceof WebClientResponseException wce) {
-            message = summarizeUpstreamError(wce.getStatusCode().value(), wce.getResponseBodyAsString(), null);
+            message = ClientSafeErrors.publicUpstream(wce.getStatusCode().value());
+        } else if (e instanceof GatewayException ge) {
+            message = ClientSafeErrors.sanitizeForClient(ge.getMessage());
         } else {
-            message = e.getMessage() == null ? "upstream stream failed" : e.getMessage();
+            message = ClientSafeErrors.publicStreamFailed();
         }
         try {
             return objectMapper.writeValueAsString(Map.of(

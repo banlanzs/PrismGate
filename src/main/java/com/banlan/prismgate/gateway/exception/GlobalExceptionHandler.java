@@ -12,9 +12,9 @@ import org.springframework.web.reactive.resource.NoResourceFoundException;
  * 全局异常处理：统一转成 OpenAI 错误格式。
  *
  * 安全约束：
- * - {@code GatewayException.message} 由网关自行构造，可以外露；
- * - 其它未预期异常的 {@link Exception#getMessage()} 可能包含 SQL 片段、内部字段名或类路径，
- *   一律替换成通用文案，真实错误只写到日志（含 stacktrace）供运维排障。
+ * - 对外 {@code error.message} 经 {@link ClientSafeErrors#sanitizeForClient} 消毒，
+ *   禁止 URL / channelId / 渠道名 / 上游原始 body 等 target 信息；
+ * - 完整细节只写服务端日志与 usage_log/debug（业务层写入）。
  */
 @Slf4j
 @ControllerAdvice
@@ -24,30 +24,35 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(GatewayException.class)
     public ResponseEntity<ErrorResponse> handleGateway(GatewayException e) {
-        log.warn("GatewayException: code={}, msg={}", e.getCode(), e.getMessage());
+        // internalDetail 只进日志；HTTP 体仅 public message（构造时已消毒，再 sanitize 一次兜底）
+        log.warn("GatewayException: status={}, code={}, public={}, internal={}",
+                e.getHttpStatus(), e.getCode(), e.getPublicMessage(), e.logMessage());
+        String publicMsg = ClientSafeErrors.sanitizeForClient(e.getPublicMessage());
         ErrorResponse resp = new ErrorResponse(
-                new ErrorResponse.ErrorDetail(e.getMessage(), e.getType(), e.getCode()));
+                new ErrorResponse.ErrorDetail(publicMsg, e.getType(), e.getCode()));
         return ResponseEntity.status(e.getHttpStatus()).body(resp);
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ErrorResponse> handleNotFound(NoResourceFoundException e) {
-        // NoResourceFoundException 的 message 只含请求路径，无内部信息，可以透出。
+        // 路径本身可对调用方可见（不含渠道 target）
         ErrorResponse resp = new ErrorResponse(
-                new ErrorResponse.ErrorDetail(e.getMessage(), "not_found", "not_found"));
+                new ErrorResponse.ErrorDetail(
+                        ClientSafeErrors.sanitizeForClient(e.getMessage()),
+                        "not_found", "not_found"));
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(resp);
     }
 
     /**
-     * ChatService/AdminService 已在业务层把 WebClientResponseException 转成 GatewayException 502，
-     * 这里兜底拦一层，防止某个调用点漏掉时把上游原始 body（可能含 provider 内部 hint）直接回吐给客户端。
+     * 业务层漏转时的兜底：绝不回吐上游 body / URL。
      */
     @ExceptionHandler(WebClientResponseException.class)
     public ResponseEntity<ErrorResponse> handleUpstream(WebClientResponseException e) {
+        int status = e.getStatusCode().value();
         log.warn("Unwrapped WebClientResponseException: status={}, body={}",
-                e.getStatusCode().value(), e.getResponseBodyAsString());
+                status, e.getResponseBodyAsString());
         ErrorResponse resp = new ErrorResponse(new ErrorResponse.ErrorDetail(
-                "upstream returned " + e.getStatusCode().value(),
+                ClientSafeErrors.publicUpstream(status),
                 "upstream_error", "upstream_error"));
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(resp);
     }
