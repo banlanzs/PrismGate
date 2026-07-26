@@ -90,7 +90,7 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                 .build();
     }
 
-    /** Gemini parts[] -> IR contents. text/functionCall(functionCall->tool_use)/functionResponse(->tool_result). */
+    /** Gemini parts[] -> IR contents. text / functionCall / functionResponse / inlineData / fileData. */
     private List<UnifiedContent> parseGeminiParts(JsonNode parts) {
         List<UnifiedContent> contents = new ArrayList<>();
         if (parts == null || !parts.isArray()) {
@@ -116,6 +116,22 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                 contents.add(UnifiedContent.builder().type("tool_result")
                         .toolCallId(name).toolInput(nodeToObject(fr.path("response")))
                         .build());
+            }
+            JsonNode inline = p.path("inlineData");
+            if (!inline.isMissingNode() && !inline.isNull()) {
+                String mime = inline.path("mimeType").asText("image/png");
+                String data = inline.path("data").asText("");
+                if (!data.isEmpty()) {
+                    contents.add(UnifiedContent.builder().type("image_url")
+                            .imageUrl("data:" + mime + ";base64," + data).build());
+                }
+            }
+            JsonNode fileData = p.path("fileData");
+            if (!fileData.isMissingNode() && !fileData.isNull()) {
+                String uri = fileData.path("fileUri").asText(null);
+                if (uri != null && !uri.isBlank()) {
+                    contents.add(UnifiedContent.builder().type("image_url").imageUrl(uri).build());
+                }
             }
         }
         return contents;
@@ -207,6 +223,11 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                 body.put("tools", List.of(Map.of("function_declarations", fds)));
             }
         }
+        // 官方 toolConfig.functionCallingConfig.mode：AUTO / NONE / ANY
+        Object toolConfig = toGeminiToolConfig(req.getToolChoice());
+        if (toolConfig != null) {
+            body.put("toolConfig", toolConfig);
+        }
         return writeJson(body);
     }
 
@@ -219,7 +240,16 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
 
         List<UnifiedContent> contents = parseGeminiParts(parts);
         UnifiedMessage message = UnifiedMessage.builder().role("assistant").contents(contents).build();
-        String finishReason = mapFinishReasonFromGemini(candidate.path("finishReason").asText(null));
+        boolean hasFunctionCall = false;
+        for (UnifiedContent c : contents) {
+            if ("tool_use".equals(c.getType())) {
+                hasFunctionCall = true;
+                break;
+            }
+        }
+        String finishReason = hasFunctionCall
+                ? "tool_calls"
+                : mapFinishReasonFromGemini(candidate.path("finishReason").asText(null));
 
         UnifiedUsage usage = null;
         JsonNode u = root.path("usageMetadata");
@@ -278,18 +308,47 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
 
     // ===== StreamCodec =====
 
-    /** 上游 SSE chunk -> IR chunk. Gemini chunk: candidates[0].content.parts[].text 增量, finishReason 终止. */
+    /**
+     * 上游 SSE chunk → IR chunk.
+     * 支持 text 增量、functionCall → tool_use、finishReason；有 FC 时 finish 标 tool_calls。
+     */
     @Override
     public Flux<UnifiedStreamChunk> decodeUpstreamStream(Flux<ServerSentEvent<String>> upstream) {
-        return upstream.mapNotNull(sse -> {
+        return upstream.concatMap(sse -> {
             String data = sse.data();
             if (data == null) {
-                return null;
+                return Flux.empty();
             }
             JsonNode root = readTree(data);
             JsonNode candidate = root.path("candidates").path(0);
-            String text = extractPartsText(candidate.path("content").path("parts"));
-            String finishReason = mapFinishReasonFromGemini(candidate.path("finishReason").asText(null));
+            JsonNode parts = candidate.path("content").path("parts");
+            List<UnifiedContent> parsed = parseGeminiParts(parts);
+            String text = null;
+            List<UnifiedStreamChunk> out = new ArrayList<>();
+            boolean hasTool = false;
+            for (UnifiedContent c : parsed) {
+                if ("text".equals(c.getType()) && c.getText() != null && !c.getText().isEmpty()) {
+                    if (text == null) {
+                        text = c.getText();
+                    } else {
+                        text = text + c.getText();
+                    }
+                } else if ("tool_use".equals(c.getType())) {
+                    hasTool = true;
+                    out.add(UnifiedStreamChunk.builder().toolUseDelta(c).build());
+                }
+            }
+            if (text != null && !text.isEmpty()) {
+                out.add(0, UnifiedStreamChunk.builder().deltaText(text).build());
+            }
+            String rawFinish = candidate.path("finishReason").asText(null);
+            String finishReason = rawFinish == null ? null
+                    : (hasTool ? "tool_calls" : mapFinishReasonFromGemini(rawFinish));
+            // 仅有 FC 无显式 finish 时，仍在本 chunk 结束时标 tool_calls（官方常带 STOP）
+            if (finishReason == null && hasTool && out.stream().anyMatch(c -> c.getToolUseDelta() != null)
+                    && candidate.has("finishReason") && !candidate.path("finishReason").isNull()) {
+                finishReason = "tool_calls";
+            }
             JsonNode u = root.path("usageMetadata");
             UnifiedUsage usage = u.isMissingNode() || u.isNull() ? null : UnifiedUsage.builder()
                     .promptTokens(u.path("promptTokenCount").asInt(0))
@@ -298,18 +357,17 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                     .cacheReadTokens(u.path("cachedContentTokenCount").asInt(0))
                     .cacheWriteTokens(0)
                     .build();
-            if ((text == null || text.isEmpty()) && finishReason == null && usage == null) {
-                return null;
+            if (finishReason != null || usage != null) {
+                out.add(UnifiedStreamChunk.builder().finishReason(finishReason).usage(usage).build());
             }
-            return UnifiedStreamChunk.builder()
-                    .deltaText(text == null || text.isEmpty() ? null : text)
-                    .finishReason(finishReason)
-                    .usage(usage)
-                    .build();
+            if (out.isEmpty()) {
+                return Flux.empty();
+            }
+            return Flux.fromIterable(out);
         });
     }
 
-    /** IR chunk -> 客户端 SSE event. Gemini chunk JSON, 无 [DONE] 约定 (末尾 chunk 带 finishReason). */
+    /** IR chunk → 客户端 SSE. 支持 text / tool_use；无 [DONE]. */
     @Override
     public Flux<ServerSentEvent<String>> encodeClientStream(Flux<UnifiedStreamChunk> chunks) {
         return chunks.map(c -> {
@@ -318,7 +376,18 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                     candidate.put("index", 0);
                     Map<String, Object> content = new LinkedHashMap<>();
                     content.put("role", "model");
-                    content.put("parts", c.getDeltaText() == null ? List.of() : List.of(Map.of("text", c.getDeltaText())));
+                    List<Map<String, Object>> parts = new ArrayList<>();
+                    if (c.getDeltaText() != null) {
+                        parts.add(Map.of("text", c.getDeltaText()));
+                    }
+                    if (c.getToolUseDelta() != null) {
+                        UnifiedContent tu = c.getToolUseDelta();
+                        Map<String, Object> fc = new LinkedHashMap<>();
+                        fc.put("name", tu.getToolName());
+                        fc.put("args", tu.getToolInput() == null ? Map.of() : tu.getToolInput());
+                        parts.add(Map.of("functionCall", fc));
+                    }
+                    content.put("parts", parts);
                     candidate.put("content", content);
                     if (c.getFinishReason() != null) {
                         candidate.put("finishReason", mapFinishReasonToGemini(c.getFinishReason()));
@@ -405,9 +474,55 @@ public class GeminiCodec implements RequestCodec, ResponseCodec, StreamCodec {
                 fr.put("name", c.getToolName() == null ? c.getToolCallId() : c.getToolName());
                 fr.put("response", c.getToolInput() == null ? Map.of() : c.getToolInput());
                 parts.add(Map.of("functionResponse", fr));
+            } else if ("image_url".equals(c.getType()) && c.getImageUrl() != null && !c.getImageUrl().isBlank()) {
+                Map<String, Object> imagePart = toGeminiImagePart(c.getImageUrl());
+                if (imagePart != null) {
+                    parts.add(imagePart);
+                }
             }
         }
         return parts;
+    }
+
+    /** data URI → inlineData；http(s) URL → fileData.fileUri. */
+    private Map<String, Object> toGeminiImagePart(String imageUrl) {
+        if (imageUrl.startsWith("data:") && imageUrl.contains(";base64,")) {
+            int comma = imageUrl.indexOf(',');
+            String meta = imageUrl.substring(5, comma);
+            String data = imageUrl.substring(comma + 1);
+            String mimeType = meta.contains(";") ? meta.substring(0, meta.indexOf(';')) : meta;
+            if (mimeType.isBlank()) {
+                mimeType = "image/png";
+            }
+            Map<String, Object> inline = new LinkedHashMap<>();
+            inline.put("mimeType", mimeType);
+            inline.put("data", data);
+            return Map.of("inlineData", inline);
+        }
+        Map<String, Object> fileData = new LinkedHashMap<>();
+        fileData.put("fileUri", imageUrl);
+        return Map.of("fileData", fileData);
+    }
+
+    /** IR toolChoice → toolConfig.functionCallingConfig（含具名 allowedFunctionNames）. */
+    private Object toGeminiToolConfig(String toolChoice) {
+        if (toolChoice == null || toolChoice.isBlank()) {
+            return null;
+        }
+        String v = toolChoice.trim();
+        String lower = v.toLowerCase();
+        Map<String, Object> fcc = new LinkedHashMap<>();
+        switch (lower) {
+            case "none" -> fcc.put("mode", "NONE");
+            case "auto" -> fcc.put("mode", "AUTO");
+            case "required", "any" -> fcc.put("mode", "ANY");
+            default -> {
+                // 具名工具：ANY + allowedFunctionNames
+                fcc.put("mode", "ANY");
+                fcc.put("allowedFunctionNames", List.of(v));
+            }
+        }
+        return Map.of("functionCallingConfig", fcc);
     }
 
     /** Gemini finishReason (大写) -> IR (小写). */

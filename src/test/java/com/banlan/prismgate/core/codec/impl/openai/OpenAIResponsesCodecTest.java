@@ -366,4 +366,36 @@ class OpenAIResponsesCodecTest {
         assertThat(tool.get("name").asText()).isEqualTo("ns_tool");
         assertThat(tool.get("parameters").get("type").asText()).isEqualTo("object");
     }
+
+    @Test
+    void encode_multimodalContent_emitsInputImageParts() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("gpt-4o")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(
+                                UnifiedContent.builder().type("text").text("what?").build(),
+                                UnifiedContent.builder().type("image_url")
+                                        .imageUrl("https://example.com/a.png").build()))
+                        .build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        JsonNode content = body.get("input").get(0).get("content");
+        assertThat(content.isArray()).isTrue();
+        assertThat(content.get(0).get("type").asText()).isEqualTo("input_text");
+        assertThat(content.get(0).get("text").asText()).isEqualTo("what?");
+        assertThat(content.get(1).get("type").asText()).isEqualTo("input_image");
+        assertThat(content.get(1).get("image_url").asText()).isEqualTo("https://example.com/a.png");
+    }
+
+    @Test
+    void encode_textOnly_stillUsesStringContent() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        assertThat(body.get("input").get(0).get("content").isTextual()).isTrue();
+        assertThat(body.get("input").get(0).get("content").asText()).isEqualTo("hi");
+    }
 }

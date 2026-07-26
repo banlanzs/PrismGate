@@ -339,4 +339,93 @@ class AnthropicCodecTest {
         assertThat(body.get("tools")).hasSize(1);
         assertThat(body.get("tools").get(0).get("name").asText()).isEqualTo("weather");
     }
+
+    @Test
+    void encode_toolResultFromToolRole_usesUserMessage() throws Exception {
+        // 官方 Messages：tool_result 在 user 消息 content blocks 中，无 role=tool
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("tool")
+                        .contents(List.of(UnifiedContent.builder().type("tool_result")
+                                .toolCallId("toolu_1").toolInput("25C").build())).build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        JsonNode msg = body.get("messages").get(0);
+        assertThat(msg.get("role").asText()).isEqualTo("user");
+        assertThat(msg.get("content").get(0).get("type").asText()).isEqualTo("tool_result");
+        assertThat(msg.get("content").get(0).get("tool_use_id").asText()).isEqualTo("toolu_1");
+    }
+
+    @Test
+    void encode_imageUrl_toAnthropicImageBlock() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(
+                                UnifiedContent.builder().type("text").text("see").build(),
+                                UnifiedContent.builder().type("image_url")
+                                        .imageUrl("https://example.com/a.png").build()))
+                        .build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        JsonNode blocks = body.get("messages").get(0).get("content");
+        assertThat(blocks.get(0).get("type").asText()).isEqualTo("text");
+        assertThat(blocks.get(1).get("type").asText()).isEqualTo("image");
+        assertThat(blocks.get(1).get("source").get("type").asText()).isEqualTo("url");
+        assertThat(blocks.get(1).get("source").get("url").asText()).isEqualTo("https://example.com/a.png");
+    }
+
+    @Test
+    void encode_imageUrl_base64DataUri() throws Exception {
+        String dataUri = "data:image/png;base64,iVBORw0KGgo=";
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("image_url")
+                                .imageUrl(dataUri).build())).build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        JsonNode src = body.get("messages").get(0).get("content").get(0).get("source");
+        assertThat(src.get("type").asText()).isEqualTo("base64");
+        assertThat(src.get("media_type").asText()).isEqualTo("image/png");
+        assertThat(src.get("data").asText()).isEqualTo("iVBORw0KGgo=");
+    }
+
+    @Test
+    void decode_toolChoiceObject() {
+        String body = "{\"model\":\"m\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+                + "\"tool_choice\":{\"type\":\"tool\",\"name\":\"weather\"}}";
+        assertThat(codec.decode(body).getToolChoice()).isEqualTo("weather");
+    }
+
+    @Test
+    void encodeClient_safety_mapsToEndTurn() {
+        UnifiedChatResponse resp = UnifiedChatResponse.builder()
+                .message(UnifiedMessage.builder().role("assistant")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("").build())).build())
+                .finishReason("safety").build();
+        JsonNode node = objectMapper.valueToTree(codec.encodeClient(resp));
+        assertThat(node.get("stop_reason").asText()).isEqualTo("end_turn");
+    }
+
+    @Test
+    void decode_imageUrlBlock() {
+        String body = "{\"model\":\"m\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":["
+                + "{\"type\":\"image\",\"source\":{\"type\":\"url\",\"url\":\"https://example.com/a.png\"}},"
+                + "{\"type\":\"text\",\"text\":\"see\"}]}]}";
+        List<UnifiedContent> contents = codec.decode(body).getMessages().get(0).getContents();
+        assertThat(contents.get(0).getType()).isEqualTo("image_url");
+        assertThat(contents.get(0).getImageUrl()).isEqualTo("https://example.com/a.png");
+        assertThat(contents.get(1).getText()).isEqualTo("see");
+    }
+
+    @Test
+    void decode_imageBase64Block() {
+        String body = "{\"model\":\"m\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":["
+                + "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\","
+                + "\"data\":\"/9j/4AAQ=\"}}]}]}";
+        UnifiedContent c = codec.decode(body).getMessages().get(0).getContents().get(0);
+        assertThat(c.getType()).isEqualTo("image_url");
+        assertThat(c.getImageUrl()).isEqualTo("data:image/jpeg;base64,/9j/4AAQ=");
+    }
 }

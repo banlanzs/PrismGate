@@ -197,6 +197,11 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                                 .toolCallId(block.path("tool_use_id").asText(null))
                                 .toolInput(nodeToObject(block.path("content")))
                                 .build());
+                    } else if ("image".equals(type)) {
+                        UnifiedContent image = parseAnthropicImageBlock(block);
+                        if (image != null) {
+                            contents.add(image);
+                        }
                     }
                 }
             }
@@ -226,7 +231,7 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
         }
         boolean stream = root.path("stream").asBoolean(false);
         List<UnifiedTool> tools = parseAnthropicTools(root.path("tools"));
-        String toolChoice = root.path("tool_choice").isTextual() ? root.path("tool_choice").asText() : null;
+        String toolChoice = parseAnthropicToolChoice(root.get("tool_choice"));
         return UnifiedChatRequest.builder()
                 .model(model)
                 .messages(messages)
@@ -561,7 +566,7 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
         return sb.length() == 0 ? null : sb.toString();
     }
 
-    /** IR messages -> Anthropic messages (跳过 system, 它已抽到顶层). */
+    /** IR messages -> Anthropic messages (跳过 system；role=tool → user，因官方无 tool role). */
     private List<Map<String, Object>> toAnthropicMessages(List<UnifiedMessage> messages) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (messages == null) {
@@ -572,7 +577,9 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                 continue;
             }
             Map<String, Object> msg = new LinkedHashMap<>();
-            msg.put("role", m.getRole());
+            // 官方 Messages：tool_result 落在 user content blocks，无 role=tool
+            String role = "tool".equals(m.getRole()) ? "user" : m.getRole();
+            msg.put("role", role);
             msg.put("content", toContentBlocks(m.getContents()));
             out.add(msg);
         }
@@ -591,7 +598,6 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                 b.put("text", c.getText() == null ? "" : c.getText());
                 blocks.add(b);
             } else if ("tool_use".equals(c.getType())) {
-                // W6: tool_use block, input 是对象 (非字符串)
                 Map<String, Object> b = new LinkedHashMap<>();
                 b.put("type", "tool_use");
                 b.put("id", c.getToolCallId());
@@ -599,16 +605,93 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
                 b.put("input", c.getToolInput() == null ? Map.of() : c.getToolInput());
                 blocks.add(b);
             } else if ("tool_result".equals(c.getType())) {
-                // W6: tool_result block, tool_use_id + content
                 Map<String, Object> b = new LinkedHashMap<>();
                 b.put("type", "tool_result");
                 b.put("tool_use_id", c.getToolCallId());
                 b.put("content", c.getToolInput() == null ? "" : c.getToolInput());
                 blocks.add(b);
+            } else if ("image_url".equals(c.getType()) && c.getImageUrl() != null && !c.getImageUrl().isBlank()) {
+                Map<String, Object> imageBlock = toAnthropicImageBlock(c.getImageUrl());
+                if (imageBlock != null) {
+                    blocks.add(imageBlock);
+                }
             }
-            // image_url -> Anthropic image block 留 W5+
         }
         return blocks;
+    }
+
+    /** 官方 image source → IR image_url（url 或 data URI）. */
+    private UnifiedContent parseAnthropicImageBlock(JsonNode block) {
+        JsonNode source = block.path("source");
+        if (source.isMissingNode() || source.isNull()) {
+            return null;
+        }
+        String stype = source.path("type").asText("");
+        if ("url".equals(stype)) {
+            String url = source.path("url").asText(null);
+            if (url == null || url.isBlank()) {
+                return null;
+            }
+            return UnifiedContent.builder().type("image_url").imageUrl(url).build();
+        }
+        if ("base64".equals(stype)) {
+            String media = source.path("media_type").asText("image/png");
+            String data = source.path("data").asText("");
+            if (data.isEmpty()) {
+                return null;
+            }
+            return UnifiedContent.builder().type("image_url")
+                    .imageUrl("data:" + media + ";base64," + data).build();
+        }
+        return null;
+    }
+
+    /** 官方 image block：url source 或 base64 data URI. */
+    private Map<String, Object> toAnthropicImageBlock(String imageUrl) {
+        Map<String, Object> block = new LinkedHashMap<>();
+        block.put("type", "image");
+        Map<String, Object> source = new LinkedHashMap<>();
+        if (imageUrl.startsWith("data:") && imageUrl.contains(";base64,")) {
+            int comma = imageUrl.indexOf(',');
+            String meta = imageUrl.substring(5, comma); // image/png;base64
+            String data = imageUrl.substring(comma + 1);
+            String mediaType = meta.contains(";") ? meta.substring(0, meta.indexOf(';')) : meta;
+            if (mediaType.isBlank()) {
+                mediaType = "image/png";
+            }
+            source.put("type", "base64");
+            source.put("media_type", mediaType);
+            source.put("data", data);
+        } else {
+            source.put("type", "url");
+            source.put("url", imageUrl);
+        }
+        block.put("source", source);
+        return block;
+    }
+
+    /** 官方 tool_choice 对象或字符串 → IR 字符串语义. */
+    private String parseAnthropicToolChoice(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        if (node.isTextual()) {
+            String t = node.asText();
+            return t.isBlank() ? null : t;
+        }
+        if (!node.isObject()) {
+            return null;
+        }
+        String type = node.path("type").asText("");
+        return switch (type) {
+            case "auto", "none" -> type;
+            case "any" -> "required";
+            case "tool" -> {
+                String name = node.path("name").asText(null);
+                yield (name == null || name.isBlank()) ? null : name;
+            }
+            default -> null;
+        };
     }
 
     /** Anthropic tools[] -> IR tools. name/description 在顶层, input_schema -> inputSchema. */
@@ -661,7 +744,7 @@ public class AnthropicCodec implements RequestCodec, ResponseCodec, StreamCodec 
             case "stop" -> "end_turn";
             case "length" -> "max_tokens";
             case "tool_calls" -> "tool_use";
-            case "content_filter" -> "end_turn";
+            case "content_filter", "safety" -> "end_turn";
             default -> "end_turn";
         };
     }

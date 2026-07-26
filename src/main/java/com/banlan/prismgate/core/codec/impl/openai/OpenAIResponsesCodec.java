@@ -111,7 +111,7 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
         UnifiedGenerationConfig config = parseConfig(root);
         boolean stream = root.path("stream").asBoolean(false);
         List<UnifiedTool> tools = parseTools(root.path("tools"));
-        String toolChoice = root.path("tool_choice").isTextual() ? root.path("tool_choice").asText() : null;
+        String toolChoice = parseToolChoice(root.get("tool_choice"));
         return UnifiedChatRequest.builder()
                 .model(model).messages(messages).config(config).stream(stream)
                 .tools(tools).toolChoice(toolChoice).build();
@@ -159,11 +159,11 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
                     item.put("output", resultAsString(toolResult));
                     input.add(item);
                 } else {
-                    // message item (text) - EasyInputMessage 形式 {role, content: string}
+                    // message item：仅文本用 string；含 image 用 input_text/input_image parts
                     if (!textContents.isEmpty()) {
                         Map<String, Object> item = new LinkedHashMap<>();
                         item.put("role", m.getRole());
-                        item.put("content", toContentString(textContents));
+                        item.put("content", toResponsesContent(textContents));
                         input.add(item);
                     }
                     // function_call items (assistant tool_use)
@@ -780,6 +780,32 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
         return tools;
     }
 
+    /** tool_choice：string 或对象 → IR 字符串语义（与 Chat 对齐）. */
+    private String parseToolChoice(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        if (node.isTextual()) {
+            String t = node.asText();
+            return t.isBlank() ? null : t;
+        }
+        if (!node.isObject()) {
+            return null;
+        }
+        String type = node.path("type").asText("");
+        return switch (type) {
+            case "none", "auto", "required" -> type;
+            case "function" -> {
+                String name = node.path("function").path("name").asText(null);
+                if (name == null || name.isBlank()) {
+                    name = node.path("name").asText(null);
+                }
+                yield (name == null || name.isBlank()) ? null : name;
+            }
+            default -> null;
+        };
+    }
+
     private UnifiedGenerationConfig parseConfig(JsonNode root) {
         JsonNode temp = root.get("temperature");
         JsonNode maxTokens = root.get("max_output_tokens"); // Responses 字段名 (非 max_tokens)
@@ -839,15 +865,45 @@ public class OpenAIResponsesCodec implements RequestCodec, ResponseCodec, Stream
         return sb.length() == 0 ? null : sb.toString();
     }
 
-    /** IR text contents -> string (EasyInputMessage content). */
-    private String toContentString(List<UnifiedContent> contents) {
-        StringBuilder sb = new StringBuilder();
+    /**
+     * IR contents → Responses message content.
+     * 仅文本：EasyInputMessage string；含 image_url：input_text + input_image 数组。
+     */
+    private Object toResponsesContent(List<UnifiedContent> contents) {
+        if (contents == null || contents.isEmpty()) {
+            return "";
+        }
+        boolean hasImage = false;
         for (UnifiedContent c : contents) {
-            if ("text".equals(c.getType()) && c.getText() != null) {
-                sb.append(c.getText());
+            if ("image_url".equals(c.getType()) && c.getImageUrl() != null && !c.getImageUrl().isBlank()) {
+                hasImage = true;
+                break;
             }
         }
-        return sb.toString();
+        if (!hasImage) {
+            StringBuilder sb = new StringBuilder();
+            for (UnifiedContent c : contents) {
+                if ("text".equals(c.getType()) && c.getText() != null) {
+                    sb.append(c.getText());
+                }
+            }
+            return sb.toString();
+        }
+        List<Map<String, Object>> parts = new ArrayList<>();
+        for (UnifiedContent c : contents) {
+            if ("text".equals(c.getType())) {
+                Map<String, Object> part = new LinkedHashMap<>();
+                part.put("type", "input_text");
+                part.put("text", c.getText() == null ? "" : c.getText());
+                parts.add(part);
+            } else if ("image_url".equals(c.getType()) && c.getImageUrl() != null && !c.getImageUrl().isBlank()) {
+                Map<String, Object> part = new LinkedHashMap<>();
+                part.put("type", "input_image");
+                part.put("image_url", c.getImageUrl());
+                parts.add(part);
+            }
+        }
+        return parts;
     }
 
     /** tool_result 转字符串 (Responses function_call_output.output). */

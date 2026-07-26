@@ -56,6 +56,48 @@ class GeminiStreamCodecTest {
         assertThat(lastCand.get("finishReason")).isEqualTo("STOP");
     }
 
+    @Test
+    void decodeUpstreamStream_functionCall_emitsToolUseAndToolCallsFinish() {
+        Flux<ServerSentEvent<String>> upstream = Flux.just(
+                sse("{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":["
+                        + "{\"functionCall\":{\"name\":\"weather\",\"args\":{\"city\":\"BJ\"}}}]},"
+                        + "\"finishReason\":\"STOP\"}]}"));
+
+        StepVerifier.create(codec.decodeUpstreamStream(upstream))
+                .assertNext(c -> {
+                    assertThat(c.getToolUseDelta()).isNotNull();
+                    assertThat(c.getToolUseDelta().getType()).isEqualTo("tool_use");
+                    assertThat(c.getToolUseDelta().getToolName()).isEqualTo("weather");
+                    assertThat(((Map<?, ?>) c.getToolUseDelta().getToolInput()).get("city")).isEqualTo("BJ");
+                })
+                .assertNext(c -> assertThat(c.getFinishReason()).isEqualTo("tool_calls"))
+                .verifyComplete();
+    }
+
+    @Test
+    void encodeClientStream_toolUseDelta_emitsFunctionCallPart() throws Exception {
+        Flux<UnifiedStreamChunk> chunks = Flux.just(
+                UnifiedStreamChunk.builder()
+                        .toolUseDelta(com.banlan.prismgate.core.ir.UnifiedContent.builder()
+                                .type("tool_use").toolName("weather").toolCallId("weather")
+                                .toolInput(Map.of("city", "BJ")).build())
+                        .build(),
+                UnifiedStreamChunk.builder().finishReason("tool_calls").build());
+
+        List<String> datas = codec.encodeClientStream(chunks).map(ServerSentEvent::data).collectList().block();
+        assertThat(datas).hasSize(2);
+        Map<?, ?> first = objectMapper.readValue(datas.get(0), Map.class);
+        Map<?, ?> cand = (Map<?, ?>) ((List<?>) first.get("candidates")).get(0);
+        Map<?, ?> content = (Map<?, ?>) cand.get("content");
+        Map<?, ?> part = (Map<?, ?>) ((List<?>) content.get("parts")).get(0);
+        Map<?, ?> fc = (Map<?, ?>) part.get("functionCall");
+        assertThat(fc.get("name")).isEqualTo("weather");
+        assertThat(((Map<?, ?>) fc.get("args")).get("city")).isEqualTo("BJ");
+        Map<?, ?> last = objectMapper.readValue(datas.get(1), Map.class);
+        Map<?, ?> lastCand = (Map<?, ?>) ((List<?>) last.get("candidates")).get(0);
+        assertThat(lastCand.get("finishReason")).isEqualTo("STOP");
+    }
+
     private ServerSentEvent<String> sse(String data) {
         return ServerSentEvent.<String>builder().data(data).build();
     }

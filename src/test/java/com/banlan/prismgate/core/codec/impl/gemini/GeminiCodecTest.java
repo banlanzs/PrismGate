@@ -220,4 +220,88 @@ class GeminiCodecTest {
         assertThat(fc.get("name").asText()).isEqualTo("weather");
         assertThat(fc.get("args").get("city").asText()).isEqualTo("BJ");
     }
+
+    @Test
+    void decodeUpstream_functionCall_finishReasonIsToolCalls() {
+        // 官方无独立 tool finishReason；有 functionCall 时应标 IR tool_calls
+        String upstream = "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":["
+                + "{\"functionCall\":{\"name\":\"weather\",\"args\":{\"city\":\"BJ\"}}}]},"
+                + "\"finishReason\":\"STOP\"}]}";
+        assertThat(codec.decodeUpstream(upstream).getFinishReason()).isEqualTo("tool_calls");
+    }
+
+    @Test
+    void encode_imageUrl_toInlineDataOrFileUri() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(
+                                UnifiedContent.builder().type("text").text("see").build(),
+                                UnifiedContent.builder().type("image_url")
+                                        .imageUrl("https://example.com/a.png").build()))
+                        .build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        JsonNode parts = body.get("contents").get(0).get("parts");
+        assertThat(parts.get(0).get("text").asText()).isEqualTo("see");
+        // 远程 URL：fileData.fileUri（官方支持 fileData）
+        assertThat(parts.get(1).get("fileData").get("fileUri").asText()).isEqualTo("https://example.com/a.png");
+    }
+
+    @Test
+    void encode_imageUrl_dataUri_toInlineData() throws Exception {
+        String dataUri = "data:image/jpeg;base64,/9j/4AAQ=";
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("image_url")
+                                .imageUrl(dataUri).build())).build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        JsonNode inline = body.get("contents").get(0).get("parts").get(0).get("inlineData");
+        assertThat(inline.get("mimeType").asText()).isEqualTo("image/jpeg");
+        assertThat(inline.get("data").asText()).isEqualTo("/9j/4AAQ=");
+    }
+
+    @Test
+    void encode_toolChoice_writesToolConfig() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .tools(List.of(com.banlan.prismgate.core.ir.UnifiedTool.builder().name("weather").build()))
+                .toolChoice("none")
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        assertThat(body.get("toolConfig").get("functionCallingConfig").get("mode").asText())
+                .isEqualTo("NONE");
+    }
+
+    @Test
+    void encode_namedToolChoice_writesAllowedFunctionNames() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .tools(List.of(com.banlan.prismgate.core.ir.UnifiedTool.builder().name("weather").build()))
+                .toolChoice("weather")
+                .build();
+        JsonNode fcc = objectMapper.readTree(codec.encode(ir)).get("toolConfig").get("functionCallingConfig");
+        assertThat(fcc.get("mode").asText()).isEqualTo("ANY");
+        assertThat(fcc.get("allowedFunctionNames").get(0).asText()).isEqualTo("weather");
+    }
+
+    @Test
+    void decode_inlineData_toImageUrlDataUri() {
+        String body = "{\"contents\":[{\"role\":\"user\",\"parts\":["
+                + "{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"abc123\"}}]}]}";
+        UnifiedContent c = codec.decode(body).getMessages().get(0).getContents().get(0);
+        assertThat(c.getType()).isEqualTo("image_url");
+        assertThat(c.getImageUrl()).isEqualTo("data:image/png;base64,abc123");
+    }
+
+    @Test
+    void decode_fileData_toImageUrl() {
+        String body = "{\"contents\":[{\"role\":\"user\",\"parts\":["
+                + "{\"fileData\":{\"fileUri\":\"https://example.com/a.png\",\"mimeType\":\"image/png\"}}]}]}";
+        UnifiedContent c = codec.decode(body).getMessages().get(0).getContents().get(0);
+        assertThat(c.getType()).isEqualTo("image_url");
+        assertThat(c.getImageUrl()).isEqualTo("https://example.com/a.png");
+    }
 }

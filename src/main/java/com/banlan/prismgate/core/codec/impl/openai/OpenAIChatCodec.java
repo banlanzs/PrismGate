@@ -98,7 +98,7 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
         UnifiedGenerationConfig config = parseConfig(root);
         boolean stream = root.path("stream").asBoolean(false);
         List<UnifiedTool> tools = parseTools(root.path("tools"));
-        String toolChoice = root.path("tool_choice").isTextual() ? root.path("tool_choice").asText() : null;
+        String toolChoice = parseToolChoice(root.get("tool_choice"));
         return UnifiedChatRequest.builder()
                 .model(model)
                 .messages(messages)
@@ -147,7 +147,7 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
                 }
                 if ("assistant".equals(m.getRole()) && !toolCalls.isEmpty()) {
                     // assistant 调工具时 content 设 null, tool_calls 独立
-                    msg.put("content", nonToolUseContents.isEmpty() ? null : toOpenAiContentString(nonToolUseContents));
+                    msg.put("content", nonToolUseContents.isEmpty() ? null : toOpenAiContent(nonToolUseContents));
                     msg.put("tool_calls", toolCalls);
                 } else if (isToolResultMessage) {
                     // role:tool message: tool_call_id + content (结果字符串)
@@ -156,7 +156,7 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
                     msg.put("content", resultContent == null ? "" : resultAsString(resultContent));
                     msg.put("tool_call_id", resultContent == null ? null : resultContent.getToolCallId());
                 } else {
-                    msg.put("content", toOpenAiContentString(nonToolUseContents));
+                    msg.put("content", toOpenAiContent(nonToolUseContents));
                 }
                 messages.add(msg);
             }
@@ -239,7 +239,7 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
         }
         UnifiedMessage msg = UnifiedMessage.builder().role("assistant").contents(contents).build();
 
-        String finishReason = choice.path("finish_reason").asText(null);
+        String finishReason = mapFinishReasonFromOpenAi(choice.path("finish_reason").asText(null));
 
         UnifiedUsage usage = null;
         JsonNode u = root.path("usage");
@@ -291,7 +291,7 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
             message.put("tool_calls", toolCalls);
         }
         choice.put("message", message);
-        choice.put("finish_reason", resp.getFinishReason() == null ? "stop" : resp.getFinishReason());
+        choice.put("finish_reason", mapFinishReasonToOpenAi(resp.getFinishReason()));
         List<Map<String, Object>> choices = new ArrayList<>();
         choices.add(choice);
         body.put("choices", choices);
@@ -311,10 +311,12 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
 
     private UnifiedGenerationConfig parseConfig(JsonNode root) {
         JsonNode temp = root.get("temperature");
+        // 官方新字段 max_completion_tokens 优先于 legacy max_tokens
+        JsonNode maxCompletion = root.get("max_completion_tokens");
         JsonNode maxTokens = root.get("max_tokens");
         JsonNode topP = root.get("top_p");
         JsonNode stop = root.get("stop");
-        if (temp == null && maxTokens == null && topP == null && stop == null) {
+        if (temp == null && maxCompletion == null && maxTokens == null && topP == null && stop == null) {
             return null;
         }
         List<String> stopList = null;
@@ -328,9 +330,15 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
                 }
             }
         }
+        Integer maxTok = null;
+        if (maxCompletion != null && !maxCompletion.isNull()) {
+            maxTok = maxCompletion.asInt();
+        } else if (maxTokens != null && !maxTokens.isNull()) {
+            maxTok = maxTokens.asInt();
+        }
         return UnifiedGenerationConfig.builder()
                 .temperature(temp != null && !temp.isNull() ? temp.asDouble() : null)
-                .maxTokens(maxTokens != null && !maxTokens.isNull() ? maxTokens.asInt() : null)
+                .maxTokens(maxTok)
                 .topP(topP != null && !topP.isNull() ? topP.asDouble() : null)
                 .stop(stopList)
                 .build();
@@ -364,7 +372,7 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
             JsonNode delta = choice.path("delta");
             String text = delta.path("content").asText("");
             String finishReason = choice.has("finish_reason") && !choice.path("finish_reason").isNull()
-                    ? choice.path("finish_reason").asText(null) : null;
+                    ? mapFinishReasonFromOpenAi(choice.path("finish_reason").asText(null)) : null;
 
             JsonNode toolCalls = delta.path("tool_calls");
             if (toolCalls.isArray()) {
@@ -461,7 +469,8 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
                     Map<String, Object> choice = new LinkedHashMap<>();
                     choice.put("index", 0);
                     choice.put("delta", delta);
-                    choice.put("finish_reason", c.getFinishReason());
+                    choice.put("finish_reason", c.getFinishReason() == null
+                            ? null : mapFinishReasonToOpenAi(c.getFinishReason()));
                     body.put("choices", List.of(choice));
                     if (c.getUsage() != null) {
                         UnifiedUsage u = c.getUsage();
@@ -578,18 +587,92 @@ public class OpenAIChatCodec implements RequestCodec, ResponseCodec, StreamCodec
         return sb.toString();
     }
 
-    /** IR contents -> OpenAI content string (W4 仅文本, 多模态留 W5+). */
-    private String toOpenAiContentString(List<UnifiedContent> contents) {
-        if (contents == null) {
+    /**
+     * IR contents → OpenAI message content.
+     * 仅文本：官方允许 string；含 image_url：必须 content parts 数组。
+     */
+    private Object toOpenAiContent(List<UnifiedContent> contents) {
+        if (contents == null || contents.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder();
+        boolean hasImage = false;
         for (UnifiedContent c : contents) {
-            if ("text".equals(c.getType()) && c.getText() != null) {
-                sb.append(c.getText());
+            if ("image_url".equals(c.getType()) && c.getImageUrl() != null && !c.getImageUrl().isBlank()) {
+                hasImage = true;
+                break;
             }
         }
-        return sb.toString();
+        if (!hasImage) {
+            StringBuilder sb = new StringBuilder();
+            for (UnifiedContent c : contents) {
+                if ("text".equals(c.getType()) && c.getText() != null) {
+                    sb.append(c.getText());
+                }
+            }
+            return sb.toString();
+        }
+        List<Map<String, Object>> parts = new ArrayList<>();
+        for (UnifiedContent c : contents) {
+            if ("text".equals(c.getType())) {
+                Map<String, Object> part = new LinkedHashMap<>();
+                part.put("type", "text");
+                part.put("text", c.getText() == null ? "" : c.getText());
+                parts.add(part);
+            } else if ("image_url".equals(c.getType()) && c.getImageUrl() != null && !c.getImageUrl().isBlank()) {
+                Map<String, Object> part = new LinkedHashMap<>();
+                part.put("type", "image_url");
+                part.put("image_url", Map.of("url", c.getImageUrl()));
+                parts.add(part);
+            }
+        }
+        return parts;
+    }
+
+    /** 官方 tool_choice：string 或 {type,function.name} / {type:none|auto|required} → IR 字符串语义. */
+    private String parseToolChoice(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        if (node.isTextual()) {
+            String t = node.asText();
+            return t.isBlank() ? null : t;
+        }
+        if (!node.isObject()) {
+            return null;
+        }
+        String type = node.path("type").asText("");
+        return switch (type) {
+            case "none", "auto", "required" -> type;
+            case "function" -> {
+                String name = node.path("function").path("name").asText(null);
+                yield (name == null || name.isBlank()) ? null : name;
+            }
+            case "allowed_tools" -> "auto";
+            default -> null;
+        };
+    }
+
+    /** 官方 finish_reason → IR：content_filter→safety；function_call(deprecated)→tool_calls. */
+    private String mapFinishReasonFromOpenAi(String finishReason) {
+        if (finishReason == null) {
+            return null;
+        }
+        return switch (finishReason) {
+            case "content_filter" -> "safety";
+            case "function_call" -> "tool_calls";
+            default -> finishReason;
+        };
+    }
+
+    /** IR finishReason → 官方 Chat finish_reason. */
+    private String mapFinishReasonToOpenAi(String finishReason) {
+        if (finishReason == null) {
+            return "stop";
+        }
+        return switch (finishReason) {
+            case "safety" -> "content_filter";
+            default -> finishReason;
+        };
     }
 
     private String writeJson(Map<String, Object> body) {

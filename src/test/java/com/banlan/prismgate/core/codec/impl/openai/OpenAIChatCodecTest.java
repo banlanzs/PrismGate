@@ -267,4 +267,86 @@ class OpenAIChatCodecTest {
         assertThat(fn.get("parameters").get("type").asText()).isEqualTo("object");
         assertThat(fn.get("parameters").get("properties").isObject()).isTrue();
     }
+
+    @Test
+    void encode_multimodalContent_emitsOpenAiContentParts() throws Exception {
+        // 官方 Chat：user content 可为 text + image_url parts 数组
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("gpt-4o")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(
+                                UnifiedContent.builder().type("text").text("what is this?").build(),
+                                UnifiedContent.builder().type("image_url")
+                                        .imageUrl("https://example.com/a.png").build()))
+                        .build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        JsonNode content = body.get("messages").get(0).get("content");
+        assertThat(content.isArray()).isTrue();
+        assertThat(content.get(0).get("type").asText()).isEqualTo("text");
+        assertThat(content.get(0).get("text").asText()).isEqualTo("what is this?");
+        assertThat(content.get(1).get("type").asText()).isEqualTo("image_url");
+        assertThat(content.get(1).get("image_url").get("url").asText()).isEqualTo("https://example.com/a.png");
+    }
+
+    @Test
+    void encode_textOnly_stillUsesStringContent() throws Exception {
+        UnifiedChatRequest ir = UnifiedChatRequest.builder()
+                .model("m")
+                .messages(List.of(UnifiedMessage.builder().role("user")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("hi").build())).build()))
+                .build();
+        JsonNode body = objectMapper.readTree(codec.encode(ir));
+        assertThat(body.get("messages").get(0).get("content").isTextual()).isTrue();
+        assertThat(body.get("messages").get(0).get("content").asText()).isEqualTo("hi");
+    }
+
+    @Test
+    void decodeUpstream_contentFilter_mapsToSafety() {
+        // 官方 finish_reason 含 content_filter；跨协议 IR 规范为 safety
+        String upstream = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"\"},"
+                + "\"finish_reason\":\"content_filter\"}]}";
+        assertThat(codec.decodeUpstream(upstream).getFinishReason()).isEqualTo("safety");
+    }
+
+    @Test
+    void encodeClient_safety_mapsToContentFilter() {
+        UnifiedChatResponse resp = UnifiedChatResponse.builder()
+                .message(UnifiedMessage.builder().role("assistant")
+                        .contents(List.of(UnifiedContent.builder().type("text").text("").build())).build())
+                .finishReason("safety").build();
+        JsonNode node = objectMapper.valueToTree(codec.encodeClient(resp));
+        assertThat(node.get("choices").get(0).get("finish_reason").asText()).isEqualTo("content_filter");
+    }
+
+    @Test
+    void decode_toolChoiceObject_namedFunction() {
+        // 官方 tool_choice 可为 {"type":"function","function":{"name":"weather"}}
+        String body = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+                + "\"tool_choice\":{\"type\":\"function\",\"function\":{\"name\":\"weather\"}}}";
+        UnifiedChatRequest ir = codec.decode(body);
+        assertThat(ir.getToolChoice()).isEqualTo("weather");
+    }
+
+    @Test
+    void decode_toolChoiceObject_none() {
+        String body = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+                + "\"tool_choice\":{\"type\":\"none\"}}";
+        assertThat(codec.decode(body).getToolChoice()).isEqualTo("none");
+    }
+
+    @Test
+    void decode_maxCompletionTokens_preferredOverMaxTokens() {
+        // 新模型官方推荐 max_completion_tokens；与 max_tokens 并存时优先前者
+        String body = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+                + "\"max_tokens\":50,\"max_completion_tokens\":200}";
+        assertThat(codec.decode(body).getConfig().getMaxTokens()).isEqualTo(200);
+    }
+
+    @Test
+    void decode_maxCompletionTokens_alone() {
+        String body = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+                + "\"max_completion_tokens\":128}";
+        assertThat(codec.decode(body).getConfig().getMaxTokens()).isEqualTo(128);
+    }
 }
