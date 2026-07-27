@@ -100,7 +100,7 @@ public class ScoringEngine {
         final boolean useTtft = streaming;
         return candidates.stream()
                 .sorted(Comparator.<SelectedChannel, Double>comparing(c ->
-                        score(c, useTtft, exploreTarget)).reversed())
+                        score(c, useTtft, exploreTarget) + jitter()).reversed())
                 .toList();
     }
 
@@ -174,6 +174,11 @@ public class ScoringEngine {
     // ============================================================
     // 探索机制
     // ============================================================
+
+    /** 微量随机扰动（±0.04），打散同分渠道的固定顺序，避免流量永远集中到 DB 返回的第一条。 */
+    private static double jitter() {
+        return (ThreadLocalRandom.current().nextDouble() - 0.5) * 0.08;
+    }
 
     /** 每 N 个请求触发一次探索。 */
     private boolean shouldExplore() {
