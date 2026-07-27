@@ -1561,6 +1561,10 @@ public class ChatService {
         if (rawRequestBody != null && !rawRequestBody.isEmpty()) {
             log.setRequestBody(rawRequestBody.length() <= REQUEST_BODY_MAX_CHARS
                     ? rawRequestBody : rawRequestBody.substring(0, REQUEST_BODY_MAX_CHARS));
+            // 粗略估算输入 token：4 chars/token(E)~1.5(ZH) 折中 3.5，成功时真实 usage 覆盖，失败时保留估算
+            long estimated = Math.round(rawRequestBody.length() / 3.5);
+            log.setPromptTokens(estimated);
+            log.setTotalTokens(estimated);
         }
         return log;
     }

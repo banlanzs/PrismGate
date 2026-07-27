@@ -337,6 +337,9 @@ public class ImageService {
         if (rawBody != null && !rawBody.isEmpty()) {
             entry.setRequestBody(rawBody.length() <= REQUEST_BODY_MAX_CHARS
                     ? rawBody : rawBody.substring(0, REQUEST_BODY_MAX_CHARS));
+            long estimated = Math.round(rawBody.length() / 3.5);
+            entry.setPromptTokens(estimated);
+            entry.setTotalTokens(estimated);
         }
         return entry;
     }
