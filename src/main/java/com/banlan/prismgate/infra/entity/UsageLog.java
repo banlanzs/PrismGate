@@ -53,6 +53,8 @@ public class UsageLog {
     private String apiKeyHash;
     /** 日志来源 proxy / manual_test 等，默认 proxy。 */
     private String logSource;
+    /** 客户端原始请求体（截断至 64KB），失败时无需开启 debug_log 即可排障。 */
+    private String requestBody;
     private String userAgent;                   // 客户端 User-Agent
     private String clientIp;                    // 客户端 IP (X-Forwarded-For 优先)
     private LocalDateTime createdAt;

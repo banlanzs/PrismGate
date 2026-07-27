@@ -94,6 +94,8 @@ public class ChatService {
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {};
     private static final int DEBUG_BODY_LIMIT = 512 * 1024;
+    /** usage_log.request_body 截断上限（UTF-8 字符数），平衡排障信息与存储成本。 */
+    private static final int REQUEST_BODY_MAX_CHARS = 65536;
 
     /**
      * 非流式: ingress == egress 透传 (W2), 否则走 IR 转换链路.
@@ -151,7 +153,8 @@ public class ChatService {
                         .flatMap(candidates -> buildCtx(candidates.get(0), request)
                                 .flatMap(seedCtx -> {
                                     UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto, seedCtx.channel().getProtocol(),
-                                            null, false, resolveKeyValue(seedCtx), userAgent, clientIp, logSource);
+                                            null, false, resolveKeyValue(seedCtx), userAgent, clientIp, logSource,
+                                            request.rawBody());
                                     return logService.logStart(seed)
                                             .flatMap(logId -> tryNonStreamChannels(
                                                     ingressProto, candidates, 0, logId, startNano, userId,
@@ -197,7 +200,8 @@ public class ChatService {
                                 .flatMap(seedCtx -> {
                                     UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto,
                                             seedCtx.channel().getProtocol(), null, false,
-                                            resolveKeyValue(seedCtx), userAgent, clientIp, logSource);
+                                            resolveKeyValue(seedCtx), userAgent, clientIp, logSource,
+                                            request.rawBody());
                                     return logService.logStart(seed)
                                             .flatMap(logId -> tryNonStreamChannels(
                                                     ingressProto, List.of(selected), 0, logId, startNano, userId,
@@ -364,7 +368,8 @@ public class ChatService {
                         .flatMapMany(candidates -> buildCtx(candidates.get(0), request)
                                 .flatMapMany(seedCtx -> {
                                     UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto, seedCtx.channel().getProtocol(),
-                                            null, true, resolveKeyValue(seedCtx), userAgent, clientIp, logSource);
+                                            null, true, resolveKeyValue(seedCtx), userAgent, clientIp, logSource,
+                                            request.rawBody());
                                     return logService.logStart(seed)
                                             .flatMapMany(logId -> tryStreamChannels(
                                                     ingressProto, candidates, 0, logId, startNano, userId,
@@ -410,7 +415,8 @@ public class ChatService {
                                 .flatMapMany(seedCtx -> {
                                     UsageLog seed = buildUsageLog(userId, seedCtx, ingressProto,
                                             seedCtx.channel().getProtocol(), null, true,
-                                            resolveKeyValue(seedCtx), userAgent, clientIp, logSource);
+                                            resolveKeyValue(seedCtx), userAgent, clientIp, logSource,
+                                            request.rawBody());
                                     return logService.logStart(seed)
                                             .flatMapMany(logId -> tryStreamChannels(
                                                     ingressProto, List.of(selected), 0, logId, startNano, userId,
@@ -1536,7 +1542,8 @@ public class ChatService {
     /** 构造一条 "处理中" 种子日志（请求开始时调用，仅含标识字段，不设 latency/tokens/status）. */
     private UsageLog buildUsageLog(Long userId, SelectedContext ctx, String ingress, String egress,
                                   UnifiedUsage usageIgnored, boolean isStreaming, String apiKey,
-                                  String userAgent, String clientIp, String logSource) {
+                                  String userAgent, String clientIp, String logSource,
+                                  String rawRequestBody) {
         UsageLog log = new UsageLog();
         log.setUserId(userId);
         log.setChannelId(ctx.channel().getId());
@@ -1551,6 +1558,10 @@ public class ChatService {
         log.setCostMultiplier(BigDecimal.ONE);
         log.setUserAgent(userAgent);
         log.setClientIp(clientIp);
+        if (rawRequestBody != null && !rawRequestBody.isEmpty()) {
+            log.setRequestBody(rawRequestBody.length() <= REQUEST_BODY_MAX_CHARS
+                    ? rawRequestBody : rawRequestBody.substring(0, REQUEST_BODY_MAX_CHARS));
+        }
         return log;
     }
 

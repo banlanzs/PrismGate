@@ -45,6 +45,8 @@ import java.util.Optional;
 public class ImageService {
 
     public static final String PROTOCOL = Channel.PROTOCOL_IMAGE;
+    /** usage_log.request_body 截断上限（UTF-8 字符数），生图 prompt 通常很短。 */
+    private static final int REQUEST_BODY_MAX_CHARS = 65536;
 
     private final ChannelService channelService;
     private final WebClient webClient;
@@ -164,7 +166,7 @@ public class ImageService {
         }
 
         UsageLog seed = buildSeedLog(userId, channel, key, req.gatewayModel(), selected.upstreamModel(),
-                apiKey, userAgent, clientIp, logSource);
+                apiKey, userAgent, clientIp, logSource, req.rawBody());
 
         return logService.logStart(seed).flatMap(logId -> {
             DebugLogPolicy.CaptureMode captureMode = DebugLogPolicy.mode(settingService,
@@ -316,7 +318,8 @@ public class ImageService {
 
     private UsageLog buildSeedLog(Long userId, Channel channel, ChannelKey key,
                                   String gatewayModel, String upstreamModel, String apiKey,
-                                  String userAgent, String clientIp, String logSource) {
+                                  String userAgent, String clientIp, String logSource,
+                                  String rawBody) {
         UsageLog entry = new UsageLog();
         entry.setUserId(userId);
         entry.setChannelId(channel.getId());
@@ -331,6 +334,10 @@ public class ImageService {
         entry.setCostMultiplier(BigDecimal.ONE);
         entry.setUserAgent(userAgent);
         entry.setClientIp(clientIp);
+        if (rawBody != null && !rawBody.isEmpty()) {
+            entry.setRequestBody(rawBody.length() <= REQUEST_BODY_MAX_CHARS
+                    ? rawBody : rawBody.substring(0, REQUEST_BODY_MAX_CHARS));
+        }
         return entry;
     }
 
@@ -533,7 +540,7 @@ public class ImageService {
     /**
      * 生图请求：公开入口透传可选字段；测试场由字段拼装。
      */
-    record ImageRequest(String gatewayModel, String prompt, ObjectNode optionalFields) {
+    record ImageRequest(String gatewayModel, String prompt, ObjectNode optionalFields, String rawBody) {
 
         static ImageRequest parse(ObjectMapper mapper, String rawBody) {
             if (rawBody == null || rawBody.isBlank()) {
@@ -567,7 +574,7 @@ public class ImageService {
             // 网关内部字段不转发
             optional.remove("channelId");
             optional.remove("stream");
-            return new ImageRequest(model, prompt, optional);
+            return new ImageRequest(model, prompt, optional, rawBody);
         }
 
         static ImageRequest fromParts(ObjectMapper mapper, String model, String prompt, String size, Integer n,
@@ -580,7 +587,7 @@ public class ImageService {
             if (size != null && !size.isBlank()) optional.put("size", size.trim());
             if (aspectRatio != null && !aspectRatio.isBlank()) optional.put("aspect_ratio", aspectRatio.trim());
             if (resolution != null && !resolution.isBlank()) optional.put("resolution", resolution.trim());
-            return new ImageRequest(model, prompt, optional);
+            return new ImageRequest(model, prompt, optional, null); // 测试场无原始客户端请求体
         }
 
         String toUpstreamJson(ObjectMapper mapper, String upstreamModel) throws Exception {
