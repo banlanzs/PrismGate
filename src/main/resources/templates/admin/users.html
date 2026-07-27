@@ -713,6 +713,11 @@
         });
         GW.openOverlay('#edit-user-modal');
     }
+
+    // 新建弹窗默认选中「按 Token」，但 radio checked 不会触发 onchange，
+    // 导致隐藏的 quotaRequests 仍带着 HTML 里的 min="1" + value="0"，浏览器校验失败且无法聚焦。
+    // 页面加载即同步一次隐藏字段状态。
+    setQuotaMode('create', 'token');
 </script>
 </body>
 </html>
