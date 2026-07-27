@@ -68,6 +68,10 @@ public class RateLimiter {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SettingService settingService;
 
+    // 全局开关关闭时改读令牌级策略
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TokenPolicyService tokenPolicyService;
+
     /**
      * Lite 模式构造：无 Redis，纯本地 Caffeine 限流。
      */
@@ -111,16 +115,37 @@ public class RateLimiter {
                 liteMode ? "lite" : "full", userEnabled, userMax, userWindow, ipEnabled, ipMax, ipWindow);
     }
 
-    /** 检查 userId 是否允许通过 (用户 RPM). 禁用时放行. */
+    /**
+     * 用户 RPM。全局开关开启时按全局参数限流；关闭时改用该令牌自己的配置（未配置则放行）。
+     * 两种模式用不同 key 前缀，避免切换配置后沿用上一模式的窗口计数。
+     */
     public Mono<Boolean> allow(Long userId) {
-        if (userId == null || !userEnabled) return Mono.just(true);
-        return checkRate("rate_limit:" + userId, userMax, userWindow);
+        if (userId == null) return Mono.just(true);
+        if (userEnabled) {
+            return checkRate("rate_limit:" + userId, userMax, userWindow);
+        }
+        TokenPolicyService.TokenPolicy policy = policyOf(userId);
+        if (!policy.userRateEnabled()) return Mono.just(true);
+        return checkRate("rate_limit:tok:" + userId, policy.userRateMax(), policy.userRateWindow());
     }
 
-    /** 按来源 IP 限流. 禁用时放行. */
-    public Mono<Boolean> allowIp(String clientIp) {
-        if (clientIp == null || clientIp.isBlank() || !ipEnabled) return Mono.just(true);
-        return checkRate("rate_limit:ip:" + clientIp.trim(), ipMax, ipWindow);
+    /**
+     * IP RPM。全局开关开启时按来源 IP 全局限流；关闭时按「该令牌下的每个来源 IP」限流。
+     */
+    public Mono<Boolean> allowIp(Long userId, String clientIp) {
+        if (clientIp == null || clientIp.isBlank()) return Mono.just(true);
+        String ip = clientIp.trim();
+        if (ipEnabled) {
+            return checkRate("rate_limit:ip:" + ip, ipMax, ipWindow);
+        }
+        if (userId == null) return Mono.just(true);
+        TokenPolicyService.TokenPolicy policy = policyOf(userId);
+        if (!policy.ipRateEnabled()) return Mono.just(true);
+        return checkRate("rate_limit:tok:" + userId + ":ip:" + ip, policy.ipRateMax(), policy.ipRateWindow());
+    }
+
+    private TokenPolicyService.TokenPolicy policyOf(Long userId) {
+        return tokenPolicyService == null ? TokenPolicyService.NONE : tokenPolicyService.get(userId);
     }
 
     private Mono<Boolean> checkRate(String key, int max, int windowSec) {

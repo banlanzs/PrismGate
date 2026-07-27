@@ -134,6 +134,29 @@ class AdminTemplateStructureTest {
     }
 
     @Test
+    void users_exposePerTokenLimitAndClientControls() throws Exception {
+        String html = readTemplate("/templates/admin/users.html");
+
+        // 开关状态靠同名 hidden 提交：checkbox 未勾选时浏览器不发送该字段，
+        // 少了 hidden 就会让「取消勾选后保存」静默保持原值
+        for (String field : new String[]{
+                "rateUserEnabled", "rateIpEnabled", "concurrencyEnabled", "uaAllowlistEnabled"}) {
+            assertThat(html).contains("<input type=\"hidden\" name=\"" + field + "\" id=\"create");
+            assertThat(html).contains("<input type=\"hidden\" name=\"" + field + "\" id=\"edit");
+        }
+        for (String field : new String[]{
+                "rateUserMax", "rateUserWindow", "rateIpMax", "rateIpWindow",
+                "concurrencyMax", "uaAllowlist"}) {
+            assertThat(html).contains("name=\"" + field + "\"");
+        }
+        // 编辑弹窗回填依赖行内 data-*
+        assertThat(html).contains("th:data-rate-user-enabled=\"${u.rateUserEnabled}\"");
+        assertThat(html).contains("th:data-ua-allowlist=\"${u.uaAllowlist}\"");
+        assertThat(html).contains("data-limit=\"createRateUser\"");
+        assertThat(html).contains("data-limit=\"editUaAllowlist\"");
+    }
+
+    @Test
     void users_labelCostColumnAsConsumed() throws Exception {
         String html = readTemplate("/templates/admin/users.html");
 
@@ -180,7 +203,7 @@ class AdminTemplateStructureTest {
     void settings_exposesClientUserAgentAllowlist() throws Exception {
         String html = readTemplate("/templates/admin/settings.html");
 
-        assertThat(html).contains("启用客户端白名单");
+        assertThat(html).contains("启用全局客户端白名单");
         assertThat(html).contains("id=\"uaAllowlistEnabled\"");
         assertThat(html).contains("id=\"uaAllowlist\"");
         assertThat(html).contains("ua_allowlist_enabled");

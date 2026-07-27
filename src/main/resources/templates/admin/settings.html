@@ -137,9 +137,10 @@
                         <label style="display:flex;align-items:center;gap:12px;cursor:pointer">
                             <input type="checkbox" id="uaAllowlistEnabled" style="width:18px;height:18px;accent-color:var(--accent)">
                             <div>
-                                <div style="font-weight:500">启用客户端白名单</div>
+                                <div style="font-weight:500">启用全局客户端白名单</div>
                                 <div style="font-size:12px;color:var(--muted);margin-top:2px">
-                                    启用后，仅白名单中的 User-Agent 可以访问外部 API。
+                                    启用后，仅下方白名单中的 User-Agent 可以访问外部 API，各令牌自身的白名单被忽略；
+                                    关闭则改由令牌管理里各令牌自行配置（未配置的令牌不受限）。
                                 </div>
                             </div>
                         </label>
@@ -161,6 +162,10 @@
             <div class="card" style="max-width:640px;margin-top:20px">
                 <div class="card-header">
                     <h3>限流配置</h3>
+                </div>
+                <div style="padding:16px 20px 0;font-size:12px;color:var(--muted);line-height:1.6">
+                    每个维度独立控制生效范围：勾选表示按下方全局参数限流，各令牌自身的同名配置被忽略；
+                    取消勾选则改由令牌管理里各令牌自行配置（未配置的令牌不受限）。
                 </div>
                 <div style="padding:20px;display:grid;gap:20px">
 
@@ -356,13 +361,18 @@
     }
 
     function updateUaAllowBadge(enabled) {
-        uaAllowStatusText.textContent = enabled ? '已启用' : '已关闭';
-        uaAllowStatusBadge.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
+        updateScopeBadge(uaAllowStatusBadge, uaAllowStatusText, enabled);
     }
 
     function updateRateBadge(badgeEl, textEl, enabled) {
         textEl.textContent = enabled ? '已启用' : '已关闭';
         badgeEl.className = 'badge ' + (enabled ? 'healthy' : 'disabled');
+    }
+
+    // 这些开关既开关功能也决定生效范围：关掉不是「不限制」，而是下放给各令牌自行配置
+    function updateScopeBadge(badgeEl, textEl, enabled) {
+        textEl.textContent = enabled ? '全局生效' : '按令牌配置';
+        badgeEl.className = enabled ? 'badge healthy' : 'badge';
     }
 
     function syncProxyUrlVisibility() {
@@ -493,18 +503,18 @@
             rateLimitUserEnabled.checked = ruEnabled;
             rateLimitUserMax.value = parseInt(data.rate_limit_user_max || '60', 10);
             rateLimitUserWindow.value = parseInt(data.rate_limit_user_window || '60', 10);
-            updateRateBadge(rateLimitUserBadge, rateLimitUserBadgeText, ruEnabled);
+            updateScopeBadge(rateLimitUserBadge, rateLimitUserBadgeText, ruEnabled);
 
             const riEnabled = !data.rate_limit_ip_enabled || data.rate_limit_ip_enabled === 'true';
             rateLimitIpEnabled.checked = riEnabled;
             rateLimitIpMax.value = parseInt(data.rate_limit_ip_max || '30', 10);
             rateLimitIpWindow.value = parseInt(data.rate_limit_ip_window || '60', 10);
-            updateRateBadge(rateLimitIpBadge, rateLimitIpBadgeText, riEnabled);
+            updateScopeBadge(rateLimitIpBadge, rateLimitIpBadgeText, riEnabled);
 
             const ccEnabled = !data.concurrency_enabled || data.concurrency_enabled === 'true';
             concurrencyEnabled.checked = ccEnabled;
             concurrencyMax.value = Math.min(200, Math.max(1, parseInt(data.concurrency_max || '5', 10)));
-            updateRateBadge(concurrencyBadge, concurrencyBadgeText, ccEnabled);
+            updateScopeBadge(concurrencyBadge, concurrencyBadgeText, ccEnabled);
 
             const cbEnabled = !data.circuit_breaker_enabled || data.circuit_breaker_enabled === 'true' || data.circuit_breaker_enabled === '1';
             circuitBreakerEnabled.checked = cbEnabled;
@@ -582,18 +592,18 @@
             rateLimitUserEnabled.checked = ru2;
             rateLimitUserMax.value = parseInt(data.rate_limit_user_max || '60', 10);
             rateLimitUserWindow.value = parseInt(data.rate_limit_user_window || '60', 10);
-            updateRateBadge(rateLimitUserBadge, rateLimitUserBadgeText, ru2);
+            updateScopeBadge(rateLimitUserBadge, rateLimitUserBadgeText, ru2);
 
             const ri2 = !data.rate_limit_ip_enabled || data.rate_limit_ip_enabled === 'true';
             rateLimitIpEnabled.checked = ri2;
             rateLimitIpMax.value = parseInt(data.rate_limit_ip_max || '30', 10);
             rateLimitIpWindow.value = parseInt(data.rate_limit_ip_window || '60', 10);
-            updateRateBadge(rateLimitIpBadge, rateLimitIpBadgeText, ri2);
+            updateScopeBadge(rateLimitIpBadge, rateLimitIpBadgeText, ri2);
 
             const cc2 = !data.concurrency_enabled || data.concurrency_enabled === 'true';
             concurrencyEnabled.checked = cc2;
             concurrencyMax.value = Math.min(200, Math.max(1, parseInt(data.concurrency_max || '5', 10)));
-            updateRateBadge(concurrencyBadge, concurrencyBadgeText, cc2);
+            updateScopeBadge(concurrencyBadge, concurrencyBadgeText, cc2);
 
             const cb2 = !data.circuit_breaker_enabled || data.circuit_breaker_enabled === 'true' || data.circuit_breaker_enabled === '1';
             circuitBreakerEnabled.checked = cb2;

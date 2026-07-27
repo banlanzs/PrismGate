@@ -173,7 +173,7 @@ class ChatServiceRequestParsingTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(anyString())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), anyString())).thenReturn(Mono.just(true));
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
         when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
@@ -185,7 +185,7 @@ class ChatServiceRequestParsingTest {
         KeySelector keySelector = mock(KeySelector.class);
         when(keySelector.selectForChannel(anyLong(), nullable(String.class))).thenReturn(Optional.empty());
         ConcurrencyGuard concurrencyGuard = mock(ConcurrencyGuard.class);
-        when(concurrencyGuard.tryAcquire(anyString())).thenReturn(true);
+        when(concurrencyGuard.acquire(any(), anyString())).thenReturn("permit");
         HealthService healthService = mock(HealthService.class);
         ChatService chatService = new ChatService(
                 channelService,
@@ -238,7 +238,7 @@ class ChatServiceRequestParsingTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(anyString())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), anyString())).thenReturn(Mono.just(true));
         QuotaService quotaService = mock(QuotaService.class);
         when(quotaService.hasQuota(1L)).thenReturn(Mono.just(true));
         when(quotaService.hasRequestQuota(1L)).thenReturn(Mono.just(true));
@@ -252,7 +252,7 @@ class ChatServiceRequestParsingTest {
         KeySelector keySelector = mock(KeySelector.class);
         when(keySelector.selectForChannel(anyLong(), nullable(String.class))).thenReturn(Optional.empty());
         ConcurrencyGuard concurrencyGuard = mock(ConcurrencyGuard.class);
-        when(concurrencyGuard.tryAcquire(anyString())).thenReturn(true);
+        when(concurrencyGuard.acquire(any(), anyString())).thenReturn("permit");
         return new ChatService(
                 channelService,
                 WebClient.builder().build(),

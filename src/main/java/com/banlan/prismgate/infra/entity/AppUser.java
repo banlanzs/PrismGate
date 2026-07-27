@@ -26,5 +26,21 @@ public class AppUser {
     private String allowedChannelIds;
     /** JSON arrays; blank means unrestricted. */
     private String allowedModels;
+
+    // ===== 令牌级限流 / 客户端控制 =====
+    // 仅在系统设置里对应维度的全局开关关闭时生效；全局开启时这些列被忽略。
+
+    private Integer rateUserEnabled;      // 1=该令牌启用用户 RPM
+    private Integer rateUserMax;
+    private Integer rateUserWindow;
+    private Integer rateIpEnabled;        // 1=该令牌启用 IP RPM（该令牌下的每个来源 IP）
+    private Integer rateIpMax;
+    private Integer rateIpWindow;
+    private Integer concurrencyEnabled;   // 1=该令牌启用并发限制（该令牌下的每个来源 IP）
+    private Integer concurrencyMax;
+    private Integer uaAllowlistEnabled;   // 1=该令牌启用 UA 白名单
+    /** 逗号分隔的 UA 前缀；启用但为空视为全部拒绝，与全局语义一致。 */
+    private String uaAllowlist;
+
     private LocalDateTime createdAt;
 }

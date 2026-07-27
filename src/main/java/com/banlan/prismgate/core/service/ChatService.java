@@ -142,7 +142,8 @@ public class ChatService {
 
     private Mono<String> executeNonStream(String ingressProto, ChatRequestContext request, Long userId,
                                           String userAgent, String clientIp, String logSource) {
-        if (!concurrencyGuard.tryAcquire(clientIp)) return concurrencyGuard.exceeded();
+        String permit = concurrencyGuard.acquire(userId, clientIp);
+        if (permit == null) return concurrencyGuard.exceeded();
         long startNano = System.nanoTime();
         beginRouteMetrics();
         return checkRateAndQuota(userId, clientIp).doOnSuccess(v -> recordRequestQuotaUsage(userId)).then(
@@ -158,7 +159,7 @@ public class ChatService {
                                 })))
                 .doFinally(sig -> {
                     finishRouteMetrics(ingressProto, false, startNano, sig);
-                    concurrencyGuard.release(clientIp);
+                    concurrencyGuard.release(permit);
                 });
     }
 
@@ -354,7 +355,8 @@ public class ChatService {
     private Flux<ServerSentEvent<String>> executeStream(String ingressProto, ChatRequestContext request,
                                                         Long userId, String userAgent, String clientIp,
                                                         String logSource) {
-        if (!concurrencyGuard.tryAcquire(clientIp)) return Flux.error(concurrencyGuard.exceededException());
+        String permit = concurrencyGuard.acquire(userId, clientIp);
+        if (permit == null) return Flux.error(concurrencyGuard.exceededException());
         long startNano = System.nanoTime();
         beginRouteMetrics();
         return checkRateAndQuota(userId, clientIp).doOnSuccess(v -> recordRequestQuotaUsage(userId)).thenMany(
@@ -370,7 +372,7 @@ public class ChatService {
                                 })))
                 .doFinally(sig -> {
                     finishRouteMetrics(ingressProto, true, startNano, sig);
-                    concurrencyGuard.release(clientIp);
+                    concurrencyGuard.release(permit);
                 });
     }
 
@@ -824,7 +826,7 @@ public class ChatService {
     private Mono<Void> checkRateAndQuota(Long userId, String clientIp) {
         return rateLimiter.allow(userId)
                 .flatMap(allowed -> allowed
-                        ? rateLimiter.allowIp(clientIp)
+                        ? rateLimiter.allowIp(userId, clientIp)
                         : Mono.error(new GatewayException(429, "invalid_request_error",
                                 "rate_limit_exceeded", "rate limit exceeded, retry later")))
                 .flatMap(ipAllowed -> ipAllowed

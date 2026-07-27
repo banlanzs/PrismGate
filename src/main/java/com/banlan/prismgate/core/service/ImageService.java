@@ -292,7 +292,7 @@ public class ImageService {
     private Mono<Void> checkRateAndQuota(Long userId, String clientIp) {
         return rateLimiter.allow(userId)
                 .flatMap(allowed -> allowed
-                        ? rateLimiter.allowIp(clientIp)
+                        ? rateLimiter.allowIp(userId, clientIp)
                         : Mono.error(new GatewayException(429, "invalid_request_error",
                                 "rate_limit_exceeded", "rate limit exceeded, retry later")))
                 .flatMap(ipAllowed -> ipAllowed

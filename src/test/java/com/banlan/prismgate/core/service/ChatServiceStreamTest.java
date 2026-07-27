@@ -86,7 +86,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(1L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -155,7 +155,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(42L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -242,7 +242,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(77L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -313,7 +313,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(51L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -382,7 +382,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(61L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -449,7 +449,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(71L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -512,7 +512,7 @@ class ChatServiceStreamTest {
                 .thenReturn(Mono.just(List.of(new SelectedChannel(channel, "upstream-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(72L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -584,7 +584,7 @@ class ChatServiceStreamTest {
                         new SelectedChannel(second, "second-model"))));
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         LogService logService = mock(LogService.class);
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(73L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
@@ -662,7 +662,7 @@ class ChatServiceStreamTest {
 
     private static ConcurrencyGuard allowAllConcurrency() {
         ConcurrencyGuard guard = mock(ConcurrencyGuard.class);
-        when(guard.tryAcquire(any())).thenReturn(true);
+        when(guard.acquire(any(), any())).thenReturn("permit");
         return guard;
     }
 }

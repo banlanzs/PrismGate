@@ -94,6 +94,10 @@
                                                 th:data-id="${u.id}" th:data-username="${u.username}"
                                                 th:data-quota="${u.quotaToken}" th:data-status="${u.status}" th:data-channel-ids="${u.allowedChannelIds}" th:data-models="${u.allowedModels}"
                                                 th:data-quota-requests="${u.quotaRequests}" th:data-used-requests="${u.usedRequests}"
+                                                th:data-rate-user-enabled="${u.rateUserEnabled}" th:data-rate-user-max="${u.rateUserMax}" th:data-rate-user-window="${u.rateUserWindow}"
+                                                th:data-rate-ip-enabled="${u.rateIpEnabled}" th:data-rate-ip-max="${u.rateIpMax}" th:data-rate-ip-window="${u.rateIpWindow}"
+                                                th:data-concurrency-enabled="${u.concurrencyEnabled}" th:data-concurrency-max="${u.concurrencyMax}"
+                                                th:data-ua-allowlist-enabled="${u.uaAllowlistEnabled}" th:data-ua-allowlist="${u.uaAllowlist}"
                                                 onclick="openEditUser(this)">编辑</button>
                                         <button type="button" class="btn btn-ghost btn-sm user-delete-btn"
                                                 style="color:var(--danger)"
@@ -204,6 +208,74 @@
                                     </select>
                                 </div>
                             </div>
+
+                            <!-- 令牌级限流与客户端控制：开关状态由 data-limit 事件委托写进同名 hidden，
+                                 未勾选的 checkbox 不会提交，靠 hidden 保证「取消勾选」也能存成 0 -->
+                            <div class="form-field" style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px">
+                                <label>限流与客户端控制</label>
+                                <div class="help" style="margin-bottom:12px">
+                                    仅当系统设置中对应维度的全局开关<strong>关闭</strong>时生效；全局开启时以全局参数为准，此处配置被忽略。
+                                </div>
+
+                                <input type="hidden" name="rateUserEnabled" id="createRateUserEnabled" value="0">
+                                <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+                                    <input type="checkbox" data-limit="createRateUser" style="width:16px;height:16px;accent-color:var(--accent)">
+                                    用户 RPM
+                                </label>
+                                <div id="createRateUserParams" style="display:none;gap:14px;margin:6px 0 12px 24px;flex-wrap:wrap">
+                                    <label style="font-size:12px;color:var(--muted)">每窗口最多
+                                        <input type="number" name="rateUserMax" value="60" min="1" max="10000" style="width:88px">
+                                        次
+                                    </label>
+                                    <label style="font-size:12px;color:var(--muted)">窗口
+                                        <input type="number" name="rateUserWindow" value="60" min="1" max="3600" style="width:88px">
+                                        秒
+                                    </label>
+                                </div>
+
+                                <input type="hidden" name="rateIpEnabled" id="createRateIpEnabled" value="0">
+                                <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+                                    <input type="checkbox" data-limit="createRateIp" style="width:16px;height:16px;accent-color:var(--accent)">
+                                    IP RPM
+                                </label>
+                                <div id="createRateIpParams" style="display:none;gap:14px;margin:6px 0 12px 24px;flex-wrap:wrap">
+                                    <label style="font-size:12px;color:var(--muted)">每窗口最多
+                                        <input type="number" name="rateIpMax" value="30" min="1" max="10000" style="width:88px">
+                                        次
+                                    </label>
+                                    <label style="font-size:12px;color:var(--muted)">窗口
+                                        <input type="number" name="rateIpWindow" value="60" min="1" max="3600" style="width:88px">
+                                        秒
+                                    </label>
+                                </div>
+
+                                <input type="hidden" name="concurrencyEnabled" id="createConcurrencyEnabled" value="0">
+                                <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+                                    <input type="checkbox" data-limit="createConcurrency" style="width:16px;height:16px;accent-color:var(--accent)">
+                                    并发限制
+                                </label>
+                                <div id="createConcurrencyParams" style="display:none;gap:14px;margin:6px 0 12px 24px;flex-wrap:wrap">
+                                    <label style="font-size:12px;color:var(--muted)">最大并发
+                                        <input type="number" name="concurrencyMax" value="5" min="1" max="200" style="width:88px">
+                                        请求
+                                    </label>
+                                </div>
+
+                                <input type="hidden" name="uaAllowlistEnabled" id="createUaAllowlistEnabled" value="0">
+                                <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+                                    <input type="checkbox" data-limit="createUaAllowlist" style="width:16px;height:16px;accent-color:var(--accent)">
+                                    客户端白名单
+                                </label>
+                                <div id="createUaAllowlistParams" style="display:none;flex-direction:column;margin:6px 0 0 24px">
+                                    <input type="text" name="uaAllowlist" placeholder="claude-code, codex, opencode"
+                                           maxlength="1024" style="width:100%;font-family:var(--font-mono);font-size:12px">
+                                    <div class="help">按 User-Agent 前缀匹配，不区分大小写；留空表示拒绝全部客户端</div>
+                                </div>
+
+                                <div class="help" style="margin-top:12px">
+                                    IP RPM 与并发限制在令牌级的含义是「该令牌下的每个来源 IP」
+                                </div>
+                            </div>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-ghost" data-toggle="close">取消</button>
@@ -284,6 +356,74 @@
                                         <option value="0">禁用</option>
                                     </select>
                                 </div>
+                            </div>
+
+                            <!-- 令牌级限流与客户端控制：结构同新建弹窗，值由 openEditUser 从行内 data-* 回填 -->
+                            <div class="form-field" style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px">
+                                <label>限流与客户端控制</label>
+                                <div class="help" style="margin-bottom:12px">
+                                    仅当系统设置中对应维度的全局开关<strong>关闭</strong>时生效；全局开启时以全局参数为准，此处配置被忽略。
+                                </div>
+
+                                <input type="hidden" name="rateUserEnabled" id="editRateUserEnabled" value="0">
+                                <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+                                    <input type="checkbox" id="editRateUserCheck" data-limit="editRateUser" style="width:16px;height:16px;accent-color:var(--accent)">
+                                    用户 RPM
+                                </label>
+                                <div id="editRateUserParams" style="display:none;gap:14px;margin:6px 0 12px 24px;flex-wrap:wrap">
+                                    <label style="font-size:12px;color:var(--muted)">每窗口最多
+                                        <input type="number" name="rateUserMax" id="editRateUserMax" value="60" min="1" max="10000" style="width:88px">
+                                        次
+                                    </label>
+                                    <label style="font-size:12px;color:var(--muted)">窗口
+                                        <input type="number" name="rateUserWindow" id="editRateUserWindow" value="60" min="1" max="3600" style="width:88px">
+                                        秒
+                                    </label>
+                                </div>
+
+                                <input type="hidden" name="rateIpEnabled" id="editRateIpEnabled" value="0">
+                                <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+                                    <input type="checkbox" id="editRateIpCheck" data-limit="editRateIp" style="width:16px;height:16px;accent-color:var(--accent)">
+                                    IP RPM
+                                </label>
+                                <div id="editRateIpParams" style="display:none;gap:14px;margin:6px 0 12px 24px;flex-wrap:wrap">
+                                    <label style="font-size:12px;color:var(--muted)">每窗口最多
+                                        <input type="number" name="rateIpMax" id="editRateIpMax" value="30" min="1" max="10000" style="width:88px">
+                                        次
+                                    </label>
+                                    <label style="font-size:12px;color:var(--muted)">窗口
+                                        <input type="number" name="rateIpWindow" id="editRateIpWindow" value="60" min="1" max="3600" style="width:88px">
+                                        秒
+                                    </label>
+                                </div>
+
+                                <input type="hidden" name="concurrencyEnabled" id="editConcurrencyEnabled" value="0">
+                                <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+                                    <input type="checkbox" id="editConcurrencyCheck" data-limit="editConcurrency" style="width:16px;height:16px;accent-color:var(--accent)">
+                                    并发限制
+                                </label>
+                                <div id="editConcurrencyParams" style="display:none;gap:14px;margin:6px 0 12px 24px;flex-wrap:wrap">
+                                    <label style="font-size:12px;color:var(--muted)">最大并发
+                                        <input type="number" name="concurrencyMax" id="editConcurrencyMax" value="5" min="1" max="200" style="width:88px">
+                                        请求
+                                    </label>
+                                </div>
+
+                                <input type="hidden" name="uaAllowlistEnabled" id="editUaAllowlistEnabled" value="0">
+                                <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+                                    <input type="checkbox" id="editUaAllowlistCheck" data-limit="editUaAllowlist" style="width:16px;height:16px;accent-color:var(--accent)">
+                                    客户端白名单
+                                </label>
+                                <div id="editUaAllowlistParams" style="display:none;flex-direction:column;margin:6px 0 0 24px">
+                                    <input type="text" name="uaAllowlist" id="editUaAllowlist" placeholder="claude-code, codex, opencode"
+                                           maxlength="1024" style="width:100%;font-family:var(--font-mono);font-size:12px">
+                                    <div class="help">按 User-Agent 前缀匹配，不区分大小写；留空表示拒绝全部客户端</div>
+                                </div>
+
+                                <div class="help" style="margin-top:12px">
+                                    IP RPM 与并发限制在令牌级的含义是「该令牌下的每个来源 IP」
+                                </div>
+                            </div>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-ghost" data-toggle="close">取消</button>
@@ -510,6 +650,34 @@
         if (delBtn && !delBtn.disabled) return void removeUser(delBtn);
     });
 
+    /**
+     * 令牌级限流开关：checkbox 本身不参与提交（未勾选时浏览器根本不发送该字段），
+     * 状态统一写进同名 hidden，否则「取消勾选后保存」会因字段缺失而保持原值。
+     */
+    document.addEventListener('change', (e) => {
+        const key = e.target.dataset && e.target.dataset.limit;
+        if (key) syncLimitRow(key, e.target.checked);
+    });
+
+    function syncLimitRow(key, on) {
+        const flag = document.getElementById(key + 'Enabled');
+        if (flag) flag.value = on ? '1' : '0';
+        const params = document.getElementById(key + 'Params');
+        if (params) params.style.display = on ? 'flex' : 'none';
+    }
+
+    /** 回填一个限流维度：勾选状态 + 参数输入框，并同步 hidden 与显隐。 */
+    function restoreLimit(key, enabled, fields) {
+        const on = String(enabled) === '1';
+        const check = document.getElementById(key + 'Check');
+        if (check) check.checked = on;
+        Object.keys(fields).forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = fields[id];
+        });
+        syncLimitRow(key, on);
+    }
+
     function openEditUser(button) {
         const quota = Number(button.dataset.quota || 0);
         const qr = Number(button.dataset.quotaRequests || 0);
@@ -529,6 +697,20 @@
         const kind = quotaModeOf(quota, qr);
         document.querySelector('input[name="editQuotaMode"][value="' + kind + '"]').checked = true;
         setQuotaMode('edit', kind);
+        restoreLimit('editRateUser', button.dataset.rateUserEnabled, {
+            editRateUserMax: button.dataset.rateUserMax || '60',
+            editRateUserWindow: button.dataset.rateUserWindow || '60'
+        });
+        restoreLimit('editRateIp', button.dataset.rateIpEnabled, {
+            editRateIpMax: button.dataset.rateIpMax || '30',
+            editRateIpWindow: button.dataset.rateIpWindow || '60'
+        });
+        restoreLimit('editConcurrency', button.dataset.concurrencyEnabled, {
+            editConcurrencyMax: button.dataset.concurrencyMax || '5'
+        });
+        restoreLimit('editUaAllowlist', button.dataset.uaAllowlistEnabled, {
+            editUaAllowlist: button.dataset.uaAllowlist || ''
+        });
         GW.openOverlay('#edit-user-modal');
     }
 </script>

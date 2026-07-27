@@ -2,6 +2,7 @@ package com.banlan.prismgate.gateway.filter;
 
 import com.banlan.prismgate.gateway.exception.ErrorResponse;
 import com.banlan.prismgate.gateway.resilience.SettingService;
+import com.banlan.prismgate.gateway.resilience.TokenPolicyService;
 import com.banlan.prismgate.infra.entity.AppUser;
 import com.banlan.prismgate.infra.mapper.AppUserMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -46,6 +47,7 @@ public class AuthFilter implements WebFilter {
     private final AppUserMapper appUserMapper;
     private final ObjectMapper objectMapper;
     private final SettingService settingService;
+    private final TokenPolicyService tokenPolicyService;
 
     private static final String BEARER = "Bearer ";
     public static final String USER_ID_ATTR = "userId";
@@ -75,8 +77,11 @@ public class AuthFilter implements WebFilter {
                 return chain.filter(exchange);
             }
         }
-        // 客户端 UA 白名单检查（仅外部 API 路径；管理后台和公开端点已在上方放行）
-        if (!isUaAllowed(exchange)) {
+        // 客户端 UA 白名单（仅外部 API 路径；管理后台和公开端点已在上方放行）。
+        // 全局白名单开启时在鉴权前拦截，行为与历史一致（不泄漏 key 是否有效）。
+        // 全局关闭时改用令牌级白名单——那必须先知道是哪个令牌，故推迟到 dispatch()。
+        if (settingService.getBool("ua_allowlist_enabled", false)
+                && !uaMatches(settingService.get("ua_allowlist", ""), userAgentOf(exchange))) {
             return writeError(exchange, HttpStatus.FORBIDDEN, "client_not_allowed",
                     "client user agent is not in the allowlist");
         }
@@ -126,6 +131,15 @@ public class AuthFilter implements WebFilter {
                     "API key not found or disabled");
         }
         AppUser authenticatedUser = user.get();
+        // 预热令牌策略：随后的限流 / 并发判定在 Reactor 事件循环上同步取值，不能查库
+        TokenPolicyService.TokenPolicy policy = tokenPolicyService.prime(authenticatedUser);
+        // 令牌级 UA 白名单：仅在全局白名单关闭时生效（开启时已在 filter() 里判过）
+        if (policy.uaAllowlistEnabled()
+                && !settingService.getBool("ua_allowlist_enabled", false)
+                && !uaMatches(policy.uaAllowlist(), userAgentOf(exchange))) {
+            return writeError(exchange, HttpStatus.FORBIDDEN, "client_not_allowed",
+                    "client user agent is not in the allowlist");
+        }
         exchange.getAttributes().put(USER_ID_ATTR, authenticatedUser.getId());
         exchange.getAttributes().put(USER_ATTR, authenticatedUser);
         return chain.filter(exchange)
@@ -139,12 +153,13 @@ public class AuthFilter implements WebFilter {
                 || path.startsWith("/prices") || path.startsWith("/settings") || "/logout".equals(path) || path.startsWith("/api/");
     }
 
-    /** 白名单关闭时不限制；开启后缺失 UA、空白名单或未匹配前缀均拒绝。 */
-    private boolean isUaAllowed(ServerWebExchange exchange) {
-        if (!settingService.getBool("ua_allowlist_enabled", false)) return true;
-        String ua = exchange.getRequest().getHeaders().getFirst("User-Agent");
+    private static String userAgentOf(ServerWebExchange exchange) {
+        return exchange.getRequest().getHeaders().getFirst("User-Agent");
+    }
+
+    /** 白名单已启用时的匹配：缺失 UA、空白名单或未匹配任一前缀均拒绝。 */
+    private static boolean uaMatches(String list, String ua) {
         if (ua == null || ua.isBlank()) return false;
-        String list = settingService.get("ua_allowlist", "");
         if (list == null || list.isBlank()) return false;
         String lowerUa = ua.trim().toLowerCase(Locale.ROOT);
         return Arrays.stream(list.split(","))

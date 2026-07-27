@@ -88,6 +88,8 @@ public class AdminService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RateLimiter rateLimiter;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.banlan.prismgate.gateway.resilience.TokenPolicyService tokenPolicyService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.banlan.prismgate.core.service.LogService logService;
 
     // 管理后台聚合查询缓存（15s TTL，减少单核下切页面时的重复 SQL 开销）
@@ -622,6 +624,7 @@ public class AdminService {
                 user.setQuotaToken(1_000_000L);
             }
             validateQuota(user.getQuotaToken(), user.getQuotaRequests());
+            normalizeLocalLimits(user);
             if (user.getStatus() == null) {
                 user.setStatus(1);
             }
@@ -639,6 +642,7 @@ public class AdminService {
                 user.setApiKey(null);
             }
             validateQuota(user.getQuotaToken(), user.getQuotaRequests());
+            normalizeLocalLimits(user);
             appUserMapper.updateById(user);
             // 更新可能改了 api_key/状态：立即失效 AuthFilter 缓存（Codex P1 修复）
             invalidateAuthCache();
@@ -656,6 +660,52 @@ public class AdminService {
             throw new GatewayException(
                     400, "invalid_request_error", "invalid_quota",
                     "quotaRequests must be between 0 and " + MAX_QUOTA_REQUESTS);
+        }
+    }
+
+    /** UA 白名单列宽（与 V24 迁移的 VARCHAR(1024) 一致）. */
+    private static final int MAX_UA_ALLOWLIST_LENGTH = 1024;
+
+    /**
+     * 令牌级限流 / 客户端控制的入参归一化：
+     * 开关统一成 0/1；启用的维度校验参数范围（与设置页输入框上下限一致）。
+     * null 字段保持不动 —— updateById 会跳过，语义即「本次不修改该项」。
+     */
+    private static void normalizeLocalLimits(AppUser user) {
+        user.setRateUserEnabled(normalizeFlag(user.getRateUserEnabled()));
+        user.setRateIpEnabled(normalizeFlag(user.getRateIpEnabled()));
+        user.setConcurrencyEnabled(normalizeFlag(user.getConcurrencyEnabled()));
+        user.setUaAllowlistEnabled(normalizeFlag(user.getUaAllowlistEnabled()));
+
+        if (isEnabled(user.getRateUserEnabled())) {
+            validateLimit("rateUserMax", user.getRateUserMax(), 1, 10_000);
+            validateLimit("rateUserWindow", user.getRateUserWindow(), 1, 3_600);
+        }
+        if (isEnabled(user.getRateIpEnabled())) {
+            validateLimit("rateIpMax", user.getRateIpMax(), 1, 10_000);
+            validateLimit("rateIpWindow", user.getRateIpWindow(), 1, 3_600);
+        }
+        if (isEnabled(user.getConcurrencyEnabled())) {
+            validateLimit("concurrencyMax", user.getConcurrencyMax(), 1, 200);
+        }
+        if (user.getUaAllowlist() != null && user.getUaAllowlist().length() > MAX_UA_ALLOWLIST_LENGTH) {
+            throw new GatewayException(400, "invalid_request_error", "invalid_limit",
+                    "uaAllowlist must not exceed " + MAX_UA_ALLOWLIST_LENGTH + " characters");
+        }
+    }
+
+    private static Integer normalizeFlag(Integer flag) {
+        return flag == null ? null : (flag == 1 ? 1 : 0);
+    }
+
+    private static boolean isEnabled(Integer flag) {
+        return flag != null && flag == 1;
+    }
+
+    private static void validateLimit(String field, Integer value, int min, int max) {
+        if (value == null || value < min || value > max) {
+            throw new GatewayException(400, "invalid_request_error", "invalid_limit",
+                    field + " must be between " + min + " and " + max + " when enabled");
         }
     }
 
@@ -712,6 +762,14 @@ public class AdminService {
     private void invalidateAuthCache() {
         if (authFilter != null) {
             authFilter.invalidateUserCache();
+        }
+        // 令牌级限流 / 客户端控制随令牌一起变，缓存必须同步失效
+        if (tokenPolicyService != null) {
+            tokenPolicyService.invalidateAll();
+        }
+        // 并发上限固化在 Semaphore 容量里，改了要丢弃重建
+        if (concurrencyGuard != null) {
+            concurrencyGuard.reset();
         }
     }
 

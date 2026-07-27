@@ -223,7 +223,7 @@ class ChatServiceUpstreamErrorPayloadTest {
 
         RateLimiter rateLimiter = mock(RateLimiter.class);
         when(rateLimiter.allow(1L)).thenReturn(Mono.just(true));
-        when(rateLimiter.allowIp(any())).thenReturn(Mono.just(true));
+        when(rateLimiter.allowIp(any(), any())).thenReturn(Mono.just(true));
         when(logService.logStart(any(UsageLog.class))).thenReturn(Mono.just(31887L));
         when(logService.logComplete(any(UsageLog.class))).thenReturn(Mono.empty());
         SettingService settingService = mock(SettingService.class);
@@ -245,7 +245,7 @@ class ChatServiceUpstreamErrorPayloadTest {
                 List.of(chatCodec, responsesCodec));
 
         ConcurrencyGuard guard = mock(ConcurrencyGuard.class);
-        when(guard.tryAcquire(any())).thenReturn(true);
+        when(guard.acquire(any(), any())).thenReturn("permit");
         return new ChatService(
                 channelService,
                 WebClient.builder().build(),
