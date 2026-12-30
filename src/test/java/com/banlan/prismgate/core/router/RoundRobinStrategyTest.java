@@ -49,6 +49,7 @@ class RoundRobinStrategyTest {
         assertThat(strategy.select(candidates, "gpt-4o-mini")).isSameAs(c);
         // 第四次回到 a
         assertThat(strategy.select(candidates, "gpt-4o-mini")).isSameAs(a);
+        assertThat(strategy.select(candidates, "gpt-4o-mini")).isSameAs(b);
     }
 
     @Test
