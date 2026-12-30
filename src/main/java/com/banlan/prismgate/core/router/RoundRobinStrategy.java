@@ -59,7 +59,7 @@ public class RoundRobinStrategy implements LoadBalanceStrategy {
         int n = group.size();
         if (n == 1) return group;
         String groupKey = gatewayModel + "::p" + bucket;
-        int idx = Math.floorMod(counter.next(groupKey), n);
+        int idx = 0;
         List<SelectedChannel> result = new ArrayList<>(n);
         result.add(group.get(idx));
         for (int i = 0; i < n; i++) {
